@@ -131,6 +131,30 @@ flowchart LR
 
 Code: `packages/control/src/findings/flow.ts`, `repro-layers.ts`, `repro-plan.ts`; agent side `packages/agent/src/repro/`.
 
+## Verification boundary
+
+Verification decides what to replay. It never writes a job row or drives the scheduler: every repro job goes through one `JobQueue` (`packages/control/src/runs/job-queue.ts`).
+
+```mermaid
+flowchart LR
+  P["FindingsPipeline<br/>(status, dedupe, filing)"] --> L["ReproLayers<br/>(what to replay)"]
+  L -- "enqueue / cancel / schedule" --> Q[JobQueue]
+  Q --> R["RunsJobQueue:<br/>jobs table + Runs dispatcher"]
+  R -- "job.updated" --> Q
+  Q -- "onReproJob" --> P
+```
+
+| `JobQueue` method | Does | Default (`RunsJobQueue`) |
+|---|---|---|
+| `enqueue(spec, after?)` | Store a queued repro job for a finding (no run) | A `jobs` row as the reporting session's persona, else the project's first; `job.updated` through `after` |
+| `cancel(jobId, why, after?)` | Cancel a job that is still queued; `null` for a missing or handed-out one | Status `cancelled`, `outcome_summary` = `why` |
+| `status(jobId)` | The job's status, `null` when there is none | Read from `jobs` |
+| `schedule()` | Hand queued jobs to agents now | `Runs.tick()` |
+| `onReproJob(projectId, fn)` | Every change of a finding's repro jobs | Event bus `job.updated`, kind `repro` with a `finding_id` |
+
+> [!NOTE]
+> Writes inside a layer transaction pass their own `after`: the `job.updated` event waits for the commit, so a write that rolls back announces nothing.
+
 ## Layers
 
 The winning layer says what the bug needs, not which steps were recorded. Code: `packages/control/src/findings/repro-layers.ts`, agent side `packages/agent/src/repro/analysis.ts`.

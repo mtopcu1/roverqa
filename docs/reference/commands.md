@@ -68,6 +68,7 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_JOIN_TOKEN` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_JOIN_TOKEN_FILE` | host | [host/src/env.ts](../../packages/host/src/env.ts) |
 | `ROVERQA_LOG_LEVEL` | shared (logger) | [shared/src/log.ts](../../packages/shared/src/log.ts) |
+| `ROVERQA_MAP_STARTUP_MAINTENANCE` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_MIDSCENE_DIR` | agent | [agent/src/hands/browser.ts](../../packages/agent/src/hands/browser.ts) |
 | `ROVERQA_PLATFORM` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |
 | `ROVERQA_PORT` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |

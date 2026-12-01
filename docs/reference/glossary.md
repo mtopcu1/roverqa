@@ -14,6 +14,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Brain** | Claude Code (`claude` CLI) driving one agent through MCP tools. Sees text only. The Rover agent image does not include the CLI: you add it ([quickstart](../quickstart.md#add-the-claude-cli-to-the-agent-image)). | LLM, planner |
 | **Vision model** | The model that reads screenshots: describes screens, locates elements, checks symptoms. | VLM (in user docs) |
 | **Vision endpoint** | An OpenAI-compatible URL + model + key ref that serves the vision model (`vep_…`). | vision server, provider |
+| **Engine** | An optional, separate service control calls to raise leads from action facts and to plan and judge replays. Off by default ([engine-contract.md](engine-contract.md)). | |
 | **Embedder** | The small text model in control that turns screen descriptions into vectors (e5). | |
 
 ## Projects and runs
@@ -76,6 +77,9 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Repro** | Verifying a suspect on a fresh app: the layers (shortest path first), then the full recorded path, 3 attempts each by default. [findings.md](findings.md#repro) |
 | **Inconclusive** | A repro round that says nothing about the bug: no attempt reached the trigger (lost job, broken path, wrong screen, stuck at sign-in), or a timed replay ran on a busy host. Retried. |
 | **Repro layer** | What a bug needs, the path that verified the bug: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained` (only the full recorded path). [findings.md](findings.md#layers) |
+| **Action fact** | One act and what the screen did after it, with its timing (`afc_…`). [engine-contract.md](engine-contract.md#action-fact) |
+| **Lead** | A possible bug an engine found in action facts; it reaches control as a suspect (`led_…`). [engine-contract.md](engine-contract.md#lead) |
+| **RAVE plan / report** | How an engine verifies one lead or suspect on a fresh app (`rvp_…`) / its verdict with the deciding round. [engine-contract.md](engine-contract.md#rave-plan) |
 | **Short path / full path** | The shortest path that confirmed the bug (at least 2 of 3 replays by default) / everything the agent did up to the trigger. |
 | **Direct path** | The short path of the winning layer, shown first in every view. None while not computed, and none for **cause not found**. |
 | **Status line** | One line saying where a finding is: in the pipeline (`Queued · position 4`, `Repro · layer 1 · attempt 2/3 · running on agent-1`), else its status and direct path. [findings.md](../findings.md#the-status-line) |

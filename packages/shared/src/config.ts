@@ -2,6 +2,7 @@
 // Rule: secret values never appear here. Config holds SecretRefs (`env:NAME` / `secret:name`) and credential names.
 import { z } from 'zod';
 import { CredentialName, DEFAULT_VIEWPORT, id, named, SecretRef, Timestamp, Viewport } from './common.js';
+import { DEFAULT_ENGINE_SETTINGS, EngineSettings } from './engine/settings.js';
 import { Severity } from './model/findings.js';
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -686,6 +687,7 @@ export const ControlConfig = named(
     timeouts: Timeouts.default(DEFAULT_TIMEOUTS),
     usage_caps: UsageCaps.default(UsageCaps.parse({})),
     findings: FindingsPolicy.default(FindingsPolicy.parse({})),
+    engine: EngineSettings.default(DEFAULT_ENGINE_SETTINGS),
   }),
   'Control server config file (roverqa-control.json). The admin password is set at first start, not here.',
 );

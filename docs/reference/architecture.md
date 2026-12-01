@@ -50,6 +50,7 @@ Screenshots go from the agent to the vision model and to control's blob store. T
 
 - **Raw (append-only, the source of truth):** runs, jobs, agent sessions (with start state and environment), steps with sub-steps, screen observations (structured description, canonical text, embedding), user corrections, findings and their events, usage records, account-limit samples.
 - **Derived (recomputable):** screens, `screen_members` (observation → screen), transitions (edges), flows, uncertain pairs. Each row carries the `derivation_id` that wrote it.
+- **One interface:** everything outside the map reads and writes it through `MapProvider` ([map.md](map.md)).
 - **Recompute** = clear the derived tables, replay observations in capture order through the matcher, then apply corrections. Corrections are anchored on observation ids, so they survive. `map_version` tells the dashboard to refetch.
 
 SQLite schema: `packages/control/migrations/` (`0001_init.sql`, then the numbered migrations after it). Vectors live in sqlite-vec `vec0` tables (`vec_observations`, `vec_flow_intents`, `vec_findings`), partitioned by project. Their rowids match the owning tables.

@@ -58,6 +58,14 @@ The describer's words are kept for display. Matching compares a normalised form.
 
 The app's name is the project's name. Control's map and the agent build the same key context from it (`projectKeyContext`), so the agent's own screen keys (ledger, coverage, `exit`/`local`) agree with the map.
 
+One area rule and one name builder serve every package (`shared/src/identity.ts`):
+
+| Function | Does | Used for |
+|---|---|---|
+| `sameArea(a, b)` | Compares the area buckets above | Matcher, steering brake, claims, the agent's "move on" check |
+| `screenName(key)` | Builds `Area › Kind [› overlay]` from the key | Screen names in the map, the agent's name while control is offline |
+| `screenNameArea(name)` | Reads the area back from a name | Agent steering |
+
 > [!NOTE]
 > The area is a **hint**, not a filter. A screen in another area can still match: same layout, and the text at the grey-zone floor after `cross_area_penalty`.
 

@@ -158,6 +158,31 @@ export function overlaysMatch(a: string | null | undefined, b: string | null | u
   return sub(wx, wy) || sub(wy, wx);
 }
 
+/**
+ * Same area, the one rule for everything that compares areas (matcher, steering brake, claims, the agent's "move on"
+ * check): equal buckets, so case, plurals and synonym groups fold ("Tasks" = "task", "Login" = "Sign In").
+ */
+export function sameArea(a: string | null | undefined, b: string | null | undefined): boolean {
+  return areaBucket(a) === areaBucket(b);
+}
+
+/** Separates the parts of a screen name. Agent steering reads the area back from a name (`screenNameArea`). */
+const NAME_SEPARATOR = ' › ';
+
+const titleCase = (s: string) => s.replace(/(^|[\s-])(\p{L})/gu, (_m, p: string, c: string) => p + c.toUpperCase());
+
+/** A screen's display name from its key: "Tasks › Detail", "Tasks › List › delete task". */
+export function screenName(key: IdentityKey): string {
+  const parts = [titleCase(key.area.trim() || 'Unknown'), titleCase(key.kind.replace(/-/g, ' '))];
+  if (key.overlay) parts.push(key.overlay);
+  return parts.join(NAME_SEPARATOR);
+}
+
+/** The area part of a screen name ("Tasks" of "Tasks › List"). */
+export function screenNameArea(name: string): string {
+  return name.split(NAME_SEPARATOR)[0] ?? '';
+}
+
 /** The identity key of a raw description: the exact-match pre-filter (decision M2). */
 export function identityKey(d: ScreenDescription, ctx: KeyContext): IdentityKey {
   return { area: normaliseArea(d, ctx), kind: d.screen_kind, overlay: normaliseOverlay(d.overlay) };

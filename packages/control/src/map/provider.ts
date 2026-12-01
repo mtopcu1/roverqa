@@ -1,0 +1,272 @@
+// The map behind one interface (M2 phase 1). Everything outside the map (agent hub, RPCs, HTTP routes, CLIs, run
+// briefings, repro paths) talks to a `MapProvider`; `DefaultMapProvider` is today's map: MapEngine (identity, the
+// derived map, corrections, rebuilds) + Memory (recall, find screen, route, claims) + Steering (frontier feed,
+// outcomes, broken edges, run metrics) + MapViews (the HTTP read views). Another engine replaces the map by
+// implementing this interface; nothing else has to change.
+import type {
+  ApiResponse,
+  Derivation,
+  ElementOutcome,
+  MapCorrection,
+  RouteEdgeBroken,
+  RpcParams,
+  RpcResult,
+  RunSteeringMetrics,
+  Screen,
+  ScreenObservation,
+  SessionBriefing,
+  Step,
+  UncertainPair,
+} from '@roverqa/shared';
+import type { Db } from '../db/migrate.js';
+import type { Memory, RouteOptions } from '../memory/memory.js';
+import type { MapEngine } from './engine.js';
+import type { ObservationFilter } from './views.js';
+import { MapViews } from './views.js';
+
+type ObservationPage = { items: ApiResponse<'getScreen'>['observations']; total: number };
+type Brief = Pick<SessionBriefing, 'known_areas' | 'gaps' | 'open_suspects' | 'other_agents' | 'overlay_vocabulary'>;
+type Log = (level: 'info' | 'warn' | 'error', msg: string, fields?: Record<string, unknown>) => void;
+
+/** Screen identity: which screen an observation shows, and the step that led there. */
+export interface MapIdentity {
+  /** Match an observation to a screen (new, existing or grey zone). Idempotent by observation id. */
+  identify(obs: ScreenObservation, predictedScreenId?: string | null): Promise<RpcResult<'screen.identify'>>;
+  /** The agent's (or a human's) answer for a grey-zone observation: a screen id, or null for "a new screen". */
+  resolveGreyZone(observationId: string, choiceScreenId: string | null): Promise<RpcResult<'screen.resolve_grey_zone'>>;
+  /** A stored step: the transition it records (from screen, action, to screen). */
+  onStep(step: Step): Promise<void>;
+}
+
+/** Read side of the map: the screens, the version the dashboard keys its live view on, and the HTTP views. */
+export interface MapReads {
+  version(projectId: string): number;
+  derivation(projectId: string): Derivation | null;
+  screens(projectId: string): Screen[];
+  snapshot(projectId: string): ApiResponse<'getMap'>;
+  screen(screenId: string): ApiResponse<'getScreen'>;
+  observations(projectId: string, filter: ObservationFilter, page: { offset: number; limit: number }): ObservationPage;
+}
+
+/** Human edits of the map and their undo, the grey-zone review queue, rebuilds. */
+export interface MapEditing {
+  corrections(projectId: string): MapCorrection[];
+  createCorrection(projectId: string, change: MapCorrection['change'], createdBy: string): Promise<MapCorrection>;
+  undoCorrection(correctionId: string): Promise<MapCorrection>;
+  uncertainPairs(projectId: string, status?: UncertainPair['status'] | null): UncertainPair[];
+  resolvePair(pairId: string, same: boolean, by: string): Promise<UncertainPair>;
+  reopenPair(pairId: string): Promise<UncertainPair>;
+  /** Re-derive the project's map from its raw inputs. */
+  rebuild(projectId: string, reason?: Derivation['reason']): Promise<Derivation>;
+}
+
+/** Transitions: how to get from one screen to another with replayable actions. */
+export interface MapRoutes {
+  route(p: RpcParams<'memory.route'>, opts?: RouteOptions): RpcResult<'memory.route'>;
+  /** The screen most sessions start on, or null. */
+  startScreen(projectId: string): string | null;
+  /** A route edge that broke during a replay (`route.edge_broken`). */
+  recordEdgeBroken(e: RouteEdgeBroken): void;
+}
+
+/** What the brain is told to explore next, and what it learned about elements. */
+export interface MapSteeringFeed {
+  shortlist(p: RpcParams<'steer.shortlist'>): RpcResult<'steer.shortlist'>;
+  pick(p: RpcParams<'steer.pick'>): RpcResult<'steer.pick'>;
+  vocabulary(jobId: string): RpcResult<'memory.vocabulary'>;
+  brief(jobId: string): Brief;
+  recordOutcome(o: ElementOutcome): void;
+}
+
+/** Memory for the brain: what it has seen, area claims between agents. */
+export interface MapRecall {
+  recall(p: RpcParams<'memory.recall'>): RpcResult<'memory.recall'>;
+  findScreen(projectId: string, p: RpcParams<'memory.find_screen'>): Promise<RpcResult<'memory.find_screen'>>;
+  activeClaims(projectId: string): ApiResponse<'getMap'>['active_claims'];
+  acquireClaim(p: RpcParams<'claim.acquire'>): RpcResult<'claim.acquire'>;
+  renewClaim(p: RpcParams<'claim.renew'>): RpcResult<'claim.renew'>;
+  releaseClaim(p: RpcParams<'claim.release'>): RpcResult<'claim.release'>;
+  /** Release every claim a job holds (job end). */
+  releaseJobClaims(jobId: string): void;
+}
+
+/** Coverage of a run: screens and areas reached, steering use (run report, Overview). */
+export interface MapCoverage {
+  runMetrics(runId: string): RunSteeringMetrics;
+}
+
+/** Upkeep of the map's own store. */
+export interface MapMaintenance {
+  /**
+   * The one-off upgrades control runs at boot (identity re-keying, duplicate and layout-variant merges). Each step
+   * logs and swallows its own error. Off when the `mapMaintenanceOnStart` option is false.
+   */
+  startupMaintenance(log: Log): Promise<void>;
+  /** Merge screens the current identity rule says are the same (operator rebuild, `rebuild-map`). */
+  mergeDuplicates(projectId: string, opts: { force?: boolean }): Promise<{ merged: number; groups: string[][] } | null>;
+  close(): void;
+}
+
+export interface MapProvider
+  extends MapIdentity,
+    MapReads,
+    MapEditing,
+    MapRoutes,
+    MapSteeringFeed,
+    MapRecall,
+    MapCoverage,
+    MapMaintenance {}
+
+/** Today's map behind the interface. Delegates only: no behaviour of its own. */
+export class DefaultMapProvider implements MapProvider {
+  private readonly views: MapViews;
+
+  constructor(
+    private readonly engine: MapEngine,
+    private readonly memory: Memory,
+    deps: { db: Db; model: () => string },
+  ) {
+    this.views = new MapViews(deps.db, deps.model);
+  }
+
+  private get steering() {
+    return this.memory.steering;
+  }
+
+  // identity
+  identify(obs: ScreenObservation, predictedScreenId: string | null = null) {
+    return this.engine.ingestObservation(obs, predictedScreenId);
+  }
+  resolveGreyZone(observationId: string, choiceScreenId: string | null) {
+    return this.engine.resolveGreyZone(observationId, choiceScreenId);
+  }
+  onStep(step: Step) {
+    return this.engine.onStep(step);
+  }
+
+  // reads
+  version(projectId: string) {
+    return this.engine.mapVersion(projectId);
+  }
+  derivation(projectId: string) {
+    return this.engine.currentDerivation(projectId);
+  }
+  screens(projectId: string) {
+    return this.engine.screens(projectId);
+  }
+  snapshot(projectId: string) {
+    const head = { map_version: this.version(projectId), derivation: this.derivation(projectId), screens: this.screens(projectId) };
+    return this.views.snapshot(projectId, head, this.activeClaims(projectId));
+  }
+  screen(screenId: string) {
+    return this.views.screen(screenId);
+  }
+  observations(projectId: string, filter: ObservationFilter, page: { offset: number; limit: number }) {
+    return this.views.observations(projectId, filter, page);
+  }
+
+  // editing
+  corrections(projectId: string) {
+    return this.views.corrections(projectId);
+  }
+  createCorrection(projectId: string, change: MapCorrection['change'], createdBy: string) {
+    return this.engine.createCorrection(projectId, change, createdBy);
+  }
+  undoCorrection(correctionId: string) {
+    return this.engine.undoCorrection(correctionId);
+  }
+  uncertainPairs(projectId: string, status?: UncertainPair['status'] | null) {
+    return this.views.uncertainPairs(projectId, status);
+  }
+  resolvePair(pairId: string, same: boolean, by: string) {
+    return this.engine.resolvePair(pairId, same, by);
+  }
+  reopenPair(pairId: string) {
+    return this.engine.reopenPair(pairId);
+  }
+  rebuild(projectId: string, reason: Derivation['reason'] = 'manual') {
+    return this.engine.rebuild(projectId, reason);
+  }
+
+  // routes
+  route(p: RpcParams<'memory.route'>, opts: RouteOptions = {}) {
+    return this.memory.route(p, opts);
+  }
+  startScreen(projectId: string) {
+    return this.memory.startScreen(projectId);
+  }
+  recordEdgeBroken(e: RouteEdgeBroken) {
+    this.steering.recordEdgeBroken(e);
+  }
+
+  // steering feed
+  shortlist(p: RpcParams<'steer.shortlist'>) {
+    return this.steering.shortlist(p);
+  }
+  pick(p: RpcParams<'steer.pick'>) {
+    return this.steering.pick(p);
+  }
+  vocabulary(jobId: string) {
+    return this.steering.vocabularyForJob(jobId);
+  }
+  brief(jobId: string) {
+    return this.steering.brief(jobId);
+  }
+  recordOutcome(o: ElementOutcome) {
+    this.steering.recordOutcome(o);
+  }
+
+  // recall + claims
+  recall(p: RpcParams<'memory.recall'>) {
+    return this.memory.recall(p);
+  }
+  findScreen(projectId: string, p: RpcParams<'memory.find_screen'>) {
+    return this.memory.findScreen(projectId, p);
+  }
+  activeClaims(projectId: string) {
+    return this.memory.activeClaims(projectId);
+  }
+  acquireClaim(p: RpcParams<'claim.acquire'>) {
+    return this.memory.acquireClaim(p);
+  }
+  renewClaim(p: RpcParams<'claim.renew'>) {
+    return this.steering.renewClaim(p);
+  }
+  releaseClaim(p: RpcParams<'claim.release'>) {
+    return this.memory.releaseClaim(p);
+  }
+  releaseJobClaims(jobId: string) {
+    this.memory.releaseJobClaims(jobId);
+  }
+
+  // coverage
+  runMetrics(runId: string) {
+    return this.steering.runMetrics(runId);
+  }
+
+  // maintenance
+  async startupMaintenance(log: Log): Promise<void> {
+    // Maps built by an older matcher: replay with identity v3 once and keep the merges as corrections (undoable).
+    await this.engine.mergeIdentityDuplicates().then(
+      (r) => r.some((p) => p.merged > 0) && log('info', 'identity v3: duplicate screens merged', { projects: r }),
+      (e: unknown) => log('error', 'identity v3 cleanup failed', { error: String(e) }),
+    );
+    // Identity keys from an older control version are re-derived from the raw descriptions (spec §22).
+    await this.engine.upgradeIdentity().then(
+      (r) => r.length > 0 && log('info', 'identity keys re-derived', { projects: r }),
+      (e: unknown) => log('error', 'identity upgrade failed', { error: String(e) }),
+    );
+    // Maps built before the layout rule: merge filtered/query variants of a page once, as merge corrections.
+    await this.engine.mergeLayoutVariants().then(
+      (r) => r.some((p) => p.merged > 0) && log('info', 'layout variants merged', { projects: r }),
+      (e: unknown) => log('error', 'layout variant merge failed', { error: String(e) }),
+    );
+  }
+  async mergeDuplicates(projectId: string, opts: { force?: boolean }) {
+    const [r] = await this.engine.mergeIdentityDuplicates({ projectIds: [projectId], force: !!opts.force });
+    return r ? { merged: r.merged, groups: r.groups } : null;
+  }
+  close() {
+    this.engine.close();
+  }
+}

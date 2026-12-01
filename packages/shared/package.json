@@ -17,11 +17,13 @@
       "default": "./dist/repro-pdf.js"
     },
     "./openapi.json": "./openapi.json",
+    "./engine-openapi.json": "./engine-openapi.json",
     "./fixtures/*": "./fixtures/*"
   },
   "files": [
     "dist",
     "openapi.json",
+    "engine-openapi.json",
     "fixtures"
   ],
   "scripts": {
