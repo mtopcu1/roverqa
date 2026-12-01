@@ -171,6 +171,55 @@ export interface TableRows {
     updated_at: string;
     note: string | null;
   };
+  engine_map_state: {
+    project_id: string;
+    map_version: number;
+    state_json: string;
+    fetched_at: string;
+  };
+  engine_screen_ids: {
+    observation_id: string;
+    project_id: string;
+    screen_id: string;
+    recorded_at: string;
+  };
+  engine_screens: {
+    id: string;
+    project_id: string;
+    name: string;
+    key_area: string;
+    key_kind: string;
+    key_overlay: string | null;
+    seed_only: number;
+  };
+  engine_verifications: {
+    finding_id: string;
+    project_id: string;
+    state: string;
+    plan_id: string | null;
+    plan_json: string | null;
+    report_json: string | null;
+    error: string | null;
+    created_at: string;
+    updated_at: string;
+  };
+  engine_verify_attempts: {
+    job_id: string;
+    attempt_index: number;
+    plan_id: string;
+    attempt_json: string;
+    sent: number;
+    received_at: string;
+  };
+  engine_verify_jobs: {
+    job_id: string;
+    finding_id: string;
+    plan_id: string;
+    strategy: number;
+    job_end: string | null;
+    handled: number;
+    created_at: string;
+  };
   finding_events: {
     id: number;
     finding_id: string;

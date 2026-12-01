@@ -51,6 +51,7 @@ import { ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import type { Findings } from './findings.js';
 import { VERIFYING } from './findings.js';
+import { clearPendingVerdict, pendingVerdict, setPendingVerdict, type Verdict } from './pending-verdict.js';
 import { type AttemptResult, commonReason, type ReplayVerdict, replayVerdict, verdictLine } from './replay-verdict.js';
 import {
   fromScreen,
@@ -483,15 +484,6 @@ interface LayerJobRow {
   created_at: string;
 }
 
-/** The finding-level outcome of a verification, stored on the finding and applied by the findings flow (`pendingVerdict`). */
-export interface Verdict {
-  status: 'reproduced' | 'flaky' | 'not_reproduced' | 'inconclusive';
-  /** One line for the finding's history ("layer 1 (direct): 3/3 attempts reproduced"). */
-  summary: string;
-  /** inconclusive: why no attempt reached the trigger. */
-  reason: string | null;
-}
-
 const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 const NEXT: Record<ReproAnalysis['stage'] & string, 'recorded' | 'inferred' | null> = {
   direct: 'recorded',
@@ -583,16 +575,15 @@ export class ReproLayers {
    * calls clearVerdict in the same transaction). It is stored on the finding, so a restart or a throw does not lose it.
    */
   pendingVerdict(findingId: string): Verdict | null {
-    const r = one<{ v: string | null }>(this.d.db, 'SELECT pending_verdict_json AS v FROM findings WHERE id = ?', findingId);
-    return r?.v ? (JSON.parse(r.v) as Verdict) : null;
+    return pendingVerdict(this.d.db, findingId);
   }
 
   clearVerdict(findingId: string): void {
-    this.d.db.prepare('UPDATE findings SET pending_verdict_json = NULL WHERE id = ?').run(findingId);
+    clearPendingVerdict(this.d.db, findingId);
   }
 
   private setVerdict(findingId: string, v: Verdict): void {
-    this.d.db.prepare('UPDATE findings SET pending_verdict_json = ? WHERE id = ?').run(json(v), findingId);
+    setPendingVerdict(this.d.db, findingId, v);
   }
 
   /** The recorded session the paths are built from: the finding's own, or the sighting `path_source` names. */

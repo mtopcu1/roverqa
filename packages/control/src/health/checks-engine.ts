@@ -39,11 +39,14 @@ export async function checkEngine(d: EngineCheckDeps): Promise<CheckResult> {
   if (!d.engineCheck) return { status: 'unknown', detail: `engine at ${origin}: not probed`, metric: null };
   const c = await d.engineCheck();
   const status = engineHealthStatus(c) ?? 'unknown';
-  const detail = `engine at ${origin}: ${c.detail}`;
+  // Answers, but on no contract version control speaks: say so first, then which versions each side speaks.
+  const mismatch = c.reachable && c.contract_version === null;
+  const speaks = c.detail.match(/the engine speaks contract [^)]+/)?.[0] ?? c.detail;
+  const detail = `engine at ${origin}: ${mismatch ? `version mismatch: ${speaks}` : c.detail}`;
   if (status === 'ok') return { status, detail, metric: c.contract_version ? `contract v${c.contract_version}` : null };
   const fix = !c.reachable
     ? `curl -sS ${origin}/engine/v1/health -H "authorization: Bearer $TOKEN"   # check the engine runs and control can reach it. ${ENGINE_OFF_FIX}`
-    : c.contract_version === null
+    : mismatch
       ? `Upgrade the engine or control so they share a contract version. ${ENGINE_OFF_FIX}`
       : `See the engine's own logs. ${ENGINE_OFF_FIX}`;
   return { status, detail, metric: null, fix };

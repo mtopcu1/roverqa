@@ -8,7 +8,17 @@
 // hold one across an await). An engine in another process keeps a local record of its verifications here (state and
 // verdict, as ReproLayers does in repro_layer_jobs) and syncs it in the background; it reads the map only through
 // the `map` it is given (map/provider.ts).
-import type { Finding, FindingsPolicy, Job, JobAssignment, ReproAnalysisRequest, ReproAnalysisResult } from '@roverqa/shared';
+import type {
+  Finding,
+  FindingsPolicy,
+  Job,
+  JobAssignment,
+  ReproAnalysisRequest,
+  ReproAnalysisResult,
+  ReproAttempt,
+  VerifyAssignment,
+  VerifyAttempt,
+} from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { JobQueue } from '../runs/job-queue.js';
@@ -16,7 +26,8 @@ import type { RawStore } from '../store/raw.js';
 import { all } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import type { Findings } from './findings.js';
-import { ReproLayers, type ReproLayersDeps, setupPath, type Verdict } from './repro-layers.js';
+import type { Verdict } from './pending-verdict.js';
+import { ReproLayers, type ReproLayersDeps, setupPath } from './repro-layers.js';
 import { phashLookup } from './repro-plan.js';
 import { responseCheck } from './timing.js';
 import { type VerificationReport, verificationReport } from './verification-report.js';
@@ -27,6 +38,8 @@ const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']
 
 /** What control asks of a verification engine. Every call is synchronous and atomic: a throw leaves nothing behind. */
 export interface VerificationEngine {
+  /** The engine this one hands every finding it doesn't verify itself to, when it has one. */
+  readonly fallback?: VerificationEngine;
   /** Start verifying a lead: a finding control moved to `repro_queued`. The verdict comes later (`verdict`). */
   verify(findingId: string): void;
   /** Shorten the repro path of a confirmed or filed finding (`force`: again, even when it was done). */
@@ -37,6 +50,13 @@ export interface VerificationEngine {
   plan(job: Job): ReproPlan | null;
   /** The brain request of an analysis job for its JobAssignment; null for every other job. */
   analysisRequest(job: Job): ReproAnalysisRequest | null;
+  /** An engine replay job's plan and strategy for its JobAssignment; null (or missing) for every other job. */
+  verifyAssignment?(job: Job): VerifyAssignment | null;
+  /**
+   * An agent's attempt of an engine replay job (`verify.attempt`): kept for the engine, and returned as the finding's
+   * repro attempt for control to store. Null when it is not one of the engine's jobs.
+   */
+  onAttempt?(attempt: VerifyAttempt): ReproAttempt | null;
   /** One of the engine's jobs changed (started, ended). The attempts of a replay are stored before it ends. */
   onJob(job: Job): void;
   /** The brain's answer to an analysis job (`repro.analysis`). */
@@ -67,6 +87,8 @@ export interface VerificationEngineDeps {
   log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
   /** Called once shortening a filed finding's path is done (its issue follows). Errors are logged, never thrown. */
   onDone: (f: Finding) => Promise<void>;
+  /** An engine that reaches a verdict outside `onJob` and `onAnalysis` (in the background) has control apply it now. */
+  onVerdict: (findingId: string) => Promise<void>;
 }
 
 /** How Control builds its engine: `ControlOptions.verificationEngine`, `layeredVerification` by default. */

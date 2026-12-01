@@ -21,6 +21,7 @@ import type {
   ReproAnalysisRequest,
   ReproAnalysisResult,
   ReproAttempt,
+  VerifyAttempt,
 } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
@@ -132,13 +133,15 @@ export class FindingsPipeline implements FindingsFlow {
       ...(d.log ? { log: d.log } : {}),
       // A filed finding's issue follows the analysis: same issue, shorter steps (docs/issue-format.md).
       onDone: (f) => this.serial(f.id, () => this.updateIssueRepro(f.id)),
+      onVerdict: (id) => this.serial(id, () => this.applyVerdict(id)),
     });
     for (const p of all<Pick<RowOf<'projects'>, 'id'>>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
   }
 
   /** The default engine's layers (tests reach into them); a throw with any other engine. */
   get layers(): ReproLayers {
-    if (this.engine instanceof LayeredVerification) return this.engine.layers;
+    const e = this.engine.fallback ?? this.engine;
+    if (e instanceof LayeredVerification) return e.layers;
     throw new Error('the verification engine is not the layered one');
   }
 
@@ -282,6 +285,18 @@ export class FindingsPipeline implements FindingsFlow {
   /** The analysis request of a layer-2/3 analysis job, for its JobAssignment (null for every other job). */
   reproAnalysis(job: Job): ReproAnalysisRequest | null {
     return this.engine.analysisRequest(job);
+  }
+
+  /** A repro job's share of its JobAssignment: the plan, the analysis request and, for an engine replay, its plan. */
+  jobAssignment(job: Job): Pick<JobAssignment, 'repro' | 'repro_analysis' | 'verify'> {
+    const verify = this.engine.verifyAssignment?.(job) ?? null;
+    return { repro: this.reproAssignment(job), repro_analysis: this.reproAnalysis(job), ...(verify ? { verify } : {}) };
+  }
+
+  /** An attempt of an engine replay job (`verify.attempt`): the engine keeps it; it is stored as a repro attempt. */
+  async onVerifyAttempt(a: VerifyAttempt): Promise<void> {
+    const attempt = this.engine.onAttempt?.(a) ?? null;
+    if (attempt) await this.f.storeReproResult(a.finding_id, attempt);
   }
 
   // ------------------------------------------------------------------------------------------ steps
