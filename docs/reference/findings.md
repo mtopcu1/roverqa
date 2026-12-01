@@ -129,6 +129,24 @@ flowchart LR
 
 `Finding.inconclusive_reason` holds the reason while the finding is `inconclusive`; `ReproAttempt.reason` holds it per attempt.
 
+The dashboard shows these reasons in plain words (`verificationWording`, `packages/dashboard/src/data/verification-wording.ts`) and keeps the stored line under a collapsed **Details** on the finding. The stored line itself doesn't change.
+
+| Stored shape | Shown as |
+|---|---|
+| `<strategy>: not decided on the agent: <kind>: <detail>; …` | `Replay of the <strategy in words> reached the step, but <each open check>` |
+| `rule <id>: checked by the engine on the after frame[: <reason>]` | `the rule check (<rule name, else id>) could not run on the replay screenshot`; the trailing reason as the engine's |
+| `engine[, strategy N (<kind>)][: a/b attempts reproduced]: <reason>` | `Engine verdict, …`; `<reason>` in plain words as the engine's |
+| `<kind>: met \| not met \| could not tell (<detail>); …` (an engine attempt's vision check) | Each check named, the open ones as above |
+| `a typed value did not stick: …`, `host busy (…)`, `the plan's deadline passed …` | One plain sentence each |
+| Anything else | The line, whitespace collapsed |
+
+| Strategy | In words |
+|---|---|
+| `shortened_full_path` | Shortened recorded path |
+| `shortest_visible_path` | Shortest visible path |
+| `brain_hypothesis` | Path from a cause hypothesis |
+| `full_path` | Full recorded path |
+
 Code: `packages/control/src/findings/flow.ts`, `repro-layers.ts`, `repro-plan.ts`; agent side `packages/agent/src/repro/`.
 
 ## Verification boundary
