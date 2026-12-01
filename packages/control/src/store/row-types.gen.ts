@@ -147,6 +147,30 @@ export interface TableRows {
     failures: number;
     last_error: string | null;
   };
+  engine_fact_refs: {
+    fact_id: string;
+    project_id: string;
+    job_id: string;
+    session_id: string | null;
+    step_id: string | null;
+    received_at: string;
+  };
+  engine_lead_cursors: {
+    project_id: string;
+    cursor: string | null;
+    polled_at: string;
+  };
+  engine_leads: {
+    lead_id: string;
+    project_id: string;
+    status: string;
+    finding_id: string | null;
+    lead_json: string;
+    raised_at: string;
+    pulled_at: string;
+    updated_at: string;
+    note: string | null;
+  };
   finding_events: {
     id: number;
     finding_id: string;
