@@ -33,8 +33,8 @@ import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
 import { GitHubTokenProvider } from './github/token.js';
-import type { CheckDeps, ClaudeTokenValidator, FetchFn } from './health/checks.js';
-import { HealthService } from './health/service.js';
+import type { ClaudeTokenValidator, FetchFn } from './health/checks.js';
+import { type HealthDeps, HealthService } from './health/service.js';
 import { cliTokenValidator } from './health/token-validator.js';
 import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
@@ -164,7 +164,7 @@ export class Control {
   readonly codeDiscovery: CodeDiscovery;
   readonly health: HealthService;
   /** What the health checks read and call (the injected fetch, secrets, clock): the checks' one seam. */
-  readonly healthDeps: CheckDeps;
+  readonly healthDeps: HealthDeps;
   /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
   readonly periodic: PeriodicTasks;
   readonly log: NonNullable<ControlOptions['log']>;
@@ -344,10 +344,7 @@ export class Control {
       secrets: this.secrets,
       embedder: this.embedder,
       isConnected: (id) => this.hub.isConnected(id),
-      hostSlots: () => {
-        const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
-        return { hosts: online.length, free: online.reduce((n, h) => n + freeSlots(h), 0) };
-      },
+      hostSlots: () => this.hostSlots(),
       hosts: () => this.hosts.list(),
       blobRoom: () => this.blobs.room(),
       visionActive: () => this.runs.visionLoad(),
@@ -357,12 +354,26 @@ export class Control {
       fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
       validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin, env),
       githubTokens: this.githubTokens,
+      engine: () => this.config.engine,
     };
+    this.warnEnginePending();
     this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
     this.assertWired();
     this.dirLock?.ready();
+  }
+
+  /** Online, not draining hosts and their free slots (the Hosts health row). */
+  private hostSlots(): { hosts: number; free: number } {
+    const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
+    return { hosts: online.length, free: online.reduce((n, h) => n + freeSlots(h), 0) };
+  }
+
+  /** The engine's transport isn't built yet: an enabled engine shows on the health page and here, and gets nothing. */
+  private warnEnginePending(): void {
+    const url = this.config.engine.enabled ? this.config.engine.url : null;
+    if (url) this.log('warn', 'engine configured, transport pending: control sends it nothing yet', { url: new URL(url).origin });
   }
 
   /** Files and updates issues: GitHub App installation token when one is connected, else the project's PAT (github/token.ts). */

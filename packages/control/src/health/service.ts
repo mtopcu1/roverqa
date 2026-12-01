@@ -26,6 +26,10 @@ import {
   type VisionFacts,
   type VisionPaidProbe,
 } from './checks.js';
+import { checkEngine, type EngineCheckDeps } from './checks-engine.js';
+
+/** What the health checks read: every check's deps, the engine row's included. */
+export type HealthDeps = CheckDeps & EngineCheckDeps;
 
 /**
  * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
@@ -107,7 +111,7 @@ export class HealthService {
   private visionPaid = new Map<string, { config: string; keyRef: string; probe: VisionPaidProbe }>();
 
   constructor(
-    private d: CheckDeps,
+    private d: HealthDeps,
     private store: RawStore,
     private bus: EventBus,
     private log: Logger = () => {},
@@ -276,6 +280,10 @@ export class HealthService {
         .filter((p) => p.github)
         .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
       { id: 'embedder', kind: 'embedder', name: 'Embedder', run: () => checkEmbedder(this.d) },
+      // A disabled engine has no row: an install without one looks exactly as before.
+      ...(this.d.engine?.().enabled
+        ? [{ id: 'engine', kind: 'engine' as const, name: 'Engine', run: async () => checkEngine(this.d) }]
+        : []),
     ];
   }
 
