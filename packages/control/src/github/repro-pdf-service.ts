@@ -1,12 +1,13 @@
-// Builds the repro PDF of a finding from the database (docs/findings.md): the same steps the dashboard shows first
-// (the direct path once one is computed, else the recorded repro path, with the screenshots of the latest repro
-// session, else the recorded ones, else the map's thumbnails), the full path in an appendix when it is longer, and
-// the facts from the issue context on the cover. Cached in memory by evidence hash: the same evidence gives the same bytes.
+// Builds the repro PDF of a finding from the database (docs/findings.md): the same steps the issue shows (the
+// verification report's path: the verified short path, else the recorded repro path without the steps that changed
+// nothing, with the screenshots of the latest repro session, else the recorded ones, else the map's thumbnails), the
+// full path in an appendix when it is longer, and the facts from the issue context on the cover. Cached in memory by evidence hash: the same evidence gives the same bytes.
 import { createHash } from 'node:crypto';
-import { directPath, evidenceSteps, type Finding, fullPathAppendix, type ImageRef, type ProjectConfig } from '@roverqa/shared';
+import { evidenceSteps, type Finding, fullPathAppendix, type ImageRef, type ProjectConfig } from '@roverqa/shared';
 import { buildReproPdf, type ReproPdfInput, reproPdfPageCount } from '@roverqa/shared/repro-pdf';
 import type { Db } from '../db/migrate.js';
 import { issueContext } from '../findings/issue-context.js';
+import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import { maskFinding } from './evidence.js';
 
@@ -20,6 +21,8 @@ export interface ReproPdfDeps {
   readBlob: (sha256: string) => Buffer | null;
   project: (id: string) => ProjectConfig;
   publicUrl: () => string;
+  /** The verification engine's report of a finding (VerificationEngine.report); read from the finding when absent. */
+  report?: (f: Finding) => VerificationReport;
 }
 
 export interface ReproPdf {
@@ -38,15 +41,16 @@ export class ReproPdfService {
 
   /**
    * Everything on the pages except the image bytes. Built from the masked finding: the PDF is downloaded and committed
-   * with the issue evidence, so it names no credential (evidence.ts `maskFinding`).
+   * with the issue evidence, so it names no credential (evidence.ts `maskFinding`). `given` is the report the issue
+   * was built from, so both show the same steps.
    */
-  input(stored: Finding): Omit<ReproPdfInput, 'readImage'> {
+  input(stored: Finding, given?: VerificationReport): Omit<ReproPdfInput, 'readImage'> {
     const f = maskFinding(stored);
+    const report = given ?? this.d.report?.(stored) ?? verificationReport(stored);
     const ctx = issueContext(this.d.db, this.d.project(f.project_id), f);
     const env = ctx.environment;
     const environment = env ? [env.build_id, `${env.viewport.width}×${env.viewport.height}`, env.locale].filter(Boolean).join(' · ') : null;
-    const direct = directPath(f);
-    const shown = direct ?? f.repro_path;
+    const shown = report.path;
     const thumbs = this.thumbs([...shown, ...f.repro_path]);
     const run = [ctx.run ? `run #${ctx.run.number}` : null, ctx.persona ? `persona "${ctx.persona}"` : null].filter(Boolean).join(' · ');
     return {
@@ -60,12 +64,12 @@ export class ReproPdfService {
         link: `${this.d.publicUrl().replace(/\/+$/, '')}/findings/${f.id}`,
         issue: f.issue?.url ?? null,
       },
-      // Live repro screenshots line up with the recorded repro path only.
+      // Live repro screenshots line up with the recorded repro path only: each shown step takes its recorded one's.
       steps: evidenceSteps(
         { ...f, repro_path: shown },
-        { ...(direct ? {} : { sessionShots: this.sessionShots(f) }), screenThumb: (id) => thumbs.get(id) ?? null },
+        { ...(report.recorded ? { sessionShots: this.shotsFor(f, report.recorded) } : {}), screenThumb: (id) => thumbs.get(id) ?? null },
       ),
-      appendix: fullPathAppendix(f, shown),
+      appendix: fullPathAppendix({ repro_path: report.fullPath ?? [], repro_analysis: null }, shown),
     };
   }
 
@@ -75,8 +79,8 @@ export class ReproPdfService {
       .digest('hex');
   }
 
-  async render(f: Finding): Promise<ReproPdf> {
-    const input = this.input(f);
+  async render(f: Finding, report?: VerificationReport): Promise<ReproPdf> {
+    const input = this.input(f, report);
     const hash = this.hash(input);
     const pages = reproPdfPageCount(input.steps, input.appendix);
     const hit = this.cache.get(hash);
@@ -94,6 +98,12 @@ export class ReproPdfService {
   }
 
   /** Screenshot after each act step (not `look`) of the latest repro attempt's first session. */
+  /** The live screenshot of each shown step, by its index in the recorded repro path. */
+  private shotsFor(f: Finding, recorded: readonly number[]): (ImageRef | null)[] {
+    const shots = this.sessionShots(f);
+    return recorded.map((i) => shots[i] ?? null);
+  }
+
   private sessionShots(f: Finding): (ImageRef | null)[] {
     const last = f.repro_attempts.at(-1);
     if (!last) return [];
