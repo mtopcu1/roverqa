@@ -1,5 +1,5 @@
-// Agent lists on the sample dataset: ephemeral agents from earlier runs stay behind a quiet "+N offline"
-// toggle on the Overview table and the Live feed chips; the Overview header has no second launch button.
+// Agent lists on the sample dataset: ephemeral agents from earlier runs stay behind a quiet "+N offline" toggle on the
+// Overview table; the Live feed lists only live agents. The Overview header has no second launch button.
 import { expect, test } from '@playwright/test';
 
 // The fixture API adds six offline agents: host-b-3 was seen a minute ago, the other five hours ago.
@@ -33,22 +33,19 @@ test('Overview has Stop run but no Launch in its header; the sidebar Launch butt
   await expect(page.getByTestId('launch-sheet')).toBeVisible();
 });
 
-test('Live feed shows a chip per recent agent and hides old offline ones behind +N offline', async ({ page }) => {
+test('Live feed lists only live agents: offline ones, recent or old, get no chip and no toggle', async ({ page }) => {
   await page.goto('/live');
   const chips = page.locator('.chips').first();
   await expect(chips.getByRole('button', { name: /^rover-agent-1/ })).toBeVisible();
-  await expect(chips.getByRole('button', { name: /^host-b-3/ })).toBeVisible();
+  await expect(chips.getByRole('button', { name: /^host-b-3/ })).toHaveCount(0);
   for (const name of OLD) await expect(chips.getByRole('button', { name })).toHaveCount(0);
-
-  const toggle = chips.getByTestId('offline-toggle');
-  await expect(toggle).toHaveText('+5 offline');
-  await toggle.click();
-  for (const name of OLD) await expect(chips.getByRole('button', { name })).toBeVisible();
+  await expect(chips.getByTestId('offline-toggle')).toHaveCount(0);
 });
 
-test('Live feed keeps the chip of an old offline agent opened by link', async ({ page }) => {
+test('Live feed says an offline agent opened by link is not live, and points at Runs', async ({ page }) => {
   await page.goto('/live?agent=agt_oldcomposeagent3');
-  const chips = page.locator('.chips').first();
-  await expect(chips.getByRole('button', { name: 'compose-agent-3' })).toHaveClass(/active/);
-  await expect(chips.getByTestId('offline-toggle')).toHaveText('+4 offline');
+  const note = page.getByTestId('agent-not-live');
+  await expect(note).toContainText("compose-agent-3 isn't live any more");
+  await expect(note.getByRole('link')).toHaveAttribute('href', '/runs');
+  await expect(page.locator('.chips').first().getByRole('button', { name: 'compose-agent-3' })).toHaveCount(0);
 });
