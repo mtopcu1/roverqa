@@ -161,6 +161,11 @@ export function factReplayActions(a: FactAction): ReplayAction[] | null {
   return out;
 }
 
+/** Is this fact the act of its step (what a replay performs), not a retry? Facts from older agents are acts. */
+export function isActFact(f: { role?: FactRole | undefined }): boolean {
+  return f.role !== 'retry';
+}
+
 /** Where the target was found on the before frame. Data only: a replay locates by `prompt` again. */
 export const LocatedTarget = named(
   'LocatedTarget',
@@ -195,6 +200,33 @@ export type OutcomeClass = z.infer<typeof OutcomeClass>;
 /** Whether the input happened: `not_located` = the target wasn't found, `failed` = the input errored or timed out. */
 export const ActStatus = named('ActStatus', z.enum(['ok', 'not_located', 'failed']));
 export type ActStatus = z.infer<typeof ActStatus>;
+
+/**
+ * What a fact is within its intent (one step: one instruction can take several tries). `act`: the inputs that got
+ * there, what a replay performs. `retry`: a try that didn't get there, kept as evidence; a replay skips it.
+ */
+export const FACT_ROLES = ['act', 'retry'] as const;
+export const FactRole = named('FactRole', z.enum(FACT_ROLES));
+export type FactRole = z.infer<typeof FactRole>;
+
+/**
+ * Why a try was a retry: `no_reaction` = nothing visible changed (another input on the same target followed),
+ * `undone` = a later input of the same act brought the screen back to where it was before this one (a menu opened
+ * and closed again), `missed_target` = nothing changed and the next try hit another element. Open: a newer agent may
+ * add reasons.
+ */
+export const RETRY_REASONS = ['no_reaction', 'undone', 'missed_target'] as const;
+export const RetryReason = named('RetryReason', openEnum(RETRY_REASONS));
+export type RetryReason = z.infer<typeof RetryReason>;
+
+/**
+ * Signals about the act, measured, not judged: `repeated_input` = the act's helper gave the same target a second
+ * pointer input within one intent; `first_input_no_reaction` = and the first of them changed nothing visible (the
+ * "needs two clicks" symptom). Open: a newer agent may add signals.
+ */
+export const FACT_SIGNALS = ['repeated_input', 'first_input_no_reaction'] as const;
+export const FactSignal = named('FactSignal', openEnum(FACT_SIGNALS));
+export type FactSignal = z.infer<typeof FactSignal>;
 
 const at = (t: string | null | undefined) => (t == null ? null : Date.parse(t));
 
@@ -272,8 +304,19 @@ export const ActionFact = named(
       /** Observations of the before and after frames, when the map identified them (anchors that survive rebuilds). */
       before_observation_id: id('observation').nullable().optional(),
       after_observation_id: id('observation').nullable().optional(),
+      /**
+       * The fact's role within its step (`FACT_ROLES`). Missing on facts from older agents: then the fact is the act.
+       * A step's facts in `seq` order end with its act; its retries come before it.
+       */
+      role: FactRole.optional(),
+      /** Why this try was a retry; only with `role: retry`. */
+      retry_reason: RetryReason.nullable().optional(),
+      /** Measured signals about the act (`FACT_SIGNALS`); missing or empty = none. */
+      signals: z.array(FactSignal).optional(),
     })
     .superRefine((f, ctx) => {
+      if (f.retry_reason != null && f.role !== 'retry')
+        ctx.addIssue({ code: 'custom', path: ['retry_reason'], message: 'a retry reason goes only with role retry' });
       if (f.session_id === null && (f.source !== 'replay' || f.attempt == null))
         ctx.addIssue({ code: 'custom', path: ['session_id'], message: 'only a replay fact goes without a session, keyed by its attempt' });
       const acted = at(f.timestamps.acted_at) as number;
