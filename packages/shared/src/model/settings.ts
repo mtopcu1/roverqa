@@ -62,7 +62,7 @@ export type HealthStatus = z.infer<typeof HealthStatus>;
 
 export const HealthCheckKind = named(
   'HealthCheckKind',
-  z.enum(['control', 'vision', 'agents', 'hosts', 'brain', 'target', 'github', 'embedder']),
+  z.enum(['control', 'vision', 'agents', 'hosts', 'brain', 'target', 'github', 'embedder', 'engine']),
 );
 export type HealthCheckKind = z.infer<typeof HealthCheckKind>;
 

@@ -11,6 +11,7 @@ export { type FindingsFlow, noopFindingsFlow } from './findings/findings.js';
 export { HealthService } from './health/service.js';
 export { createApp } from './http/app.js';
 export { MapEngine } from './map/engine.js';
+export { DefaultMapProvider, type MapProvider } from './map/provider.js';
 export { MATCHER_VERSION } from './map/state.js';
 export { type RunningControl, startControl } from './server.js';
 export { type Clock, ManualClock, systemClock } from './util/clock.js';
