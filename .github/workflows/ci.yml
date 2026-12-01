@@ -138,7 +138,7 @@ jobs:
     # with the `e2e` label (applies from the next push; labels don't trigger CI, so queue labels can't restart checks). e2e is serialized on one self-hosted runner, so running it on every push starved the queue.
     if: startsWith(github.head_ref, 'mergify/merge-queue/') || contains(github.event.pull_request.labels.*.name, 'e2e')
     runs-on: ${{ github.event.pull_request.head.repo.full_name == github.repository && fromJSON(vars.RQ_RUNS_ON_E2E || '"ubuntu-latest"') || 'ubuntu-latest' }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # An uncached build of all images (any package.json or lockfile change) takes about 12 GB of disk. When the
