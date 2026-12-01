@@ -294,7 +294,7 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `pac
 | Method | Path | Body → answer |
 |---|---|---|
 | POST | `/engine/v1/map/observations` | `EngineIdentifyRequest` → the `screen.identify` result |
-| GET | `/engine/v1/map/snapshot` | `project_id` → `EngineMapState`: a `MapSnapshot` plus `start_screen_id` |
+| GET | `/engine/v1/map/snapshot` | `project_id` → `EngineMapState`: a `MapSnapshot` plus `start_screen_id`. Control sets the snapshot's `derived_by` itself, so the engine doesn't send it |
 | POST | `/engine/v1/map/route` | `EngineRouteRequest` → the `memory.route` result |
 | POST | `/engine/v1/map/broken-edges` | `RouteEdgeBroken` → `{ recorded: true }` |
 | POST | `/engine/v1/map/recall` | `EngineRecallRequest` → the `memory.recall` result |

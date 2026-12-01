@@ -8858,6 +8858,18 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 16
+          },
+          "verification_burst": {
+            "default": 3,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "engine_lead_suspects_per_screen": {
+            "default": 5,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
           }
         },
         "required": [
@@ -8868,7 +8880,9 @@
           "known_limits",
           "personas",
           "vision_roles",
-          "reserve_verification_slots"
+          "reserve_verification_slots",
+          "verification_burst",
+          "engine_lead_suspects_per_screen"
         ],
         "additionalProperties": false
       },
@@ -8923,6 +8937,18 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 16
+          },
+          "verification_burst": {
+            "default": 3,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "engine_lead_suspects_per_screen": {
+            "default": 5,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
           }
         },
         "required": [
@@ -15376,6 +15402,13 @@
             "items": {
               "$ref": "#/components/schemas/Claim"
             }
+          },
+          "derived_by": {
+            "type": "string",
+            "enum": [
+              "control",
+              "engine"
+            ]
           }
         },
         "required": [
@@ -16526,6 +16559,18 @@
             "minimum": 0,
             "maximum": 16
           },
+          "verification_burst": {
+            "default": 3,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "engine_lead_suspects_per_screen": {
+            "default": 5,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
           "created_at": {
             "$ref": "#/components/schemas/Timestamp"
           }
@@ -16540,6 +16585,8 @@
           "personas",
           "vision_roles",
           "reserve_verification_slots",
+          "verification_burst",
+          "engine_lead_suspects_per_screen",
           "created_at"
         ],
         "additionalProperties": false
@@ -16742,6 +16789,16 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 16
+          },
+          "verification_burst": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "engine_lead_suspects_per_screen": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
           }
         },
         "additionalProperties": false
@@ -16938,6 +16995,16 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 16
+          },
+          "verification_burst": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "engine_lead_suspects_per_screen": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
           }
         },
         "additionalProperties": false

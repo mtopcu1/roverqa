@@ -256,6 +256,12 @@ export const DEFAULT_MISSION_TIMEOUT_MINUTES = 30;
 /** Default of `ProjectConfig.reserve_verification_slots` (capacity.ts). */
 export const DEFAULT_RESERVE_VERIFICATION_SLOTS = 1;
 
+/** Default of `ProjectConfig.verification_burst` (capacity.ts). */
+export const DEFAULT_VERIFICATION_BURST = 3;
+
+/** Default of `ProjectConfig.engine_lead_suspects_per_screen`. */
+export const DEFAULT_ENGINE_LEAD_SUSPECTS_PER_SCREEN = 5;
+
 export const MissionMode = named(
   'MissionMode',
   z.object({
@@ -508,6 +514,17 @@ export const ProjectConfig = named(
      * verified during long runs (docs/agent-hosts.md#reserved-slots). Applies from 2 slots in total; never all of them.
      */
     reserve_verification_slots: z.number().int().min(0).max(16).default(DEFAULT_RESERVE_VERIFICATION_SLOTS),
+    /**
+     * Verification jobs that may start in a row while a discovery or mission job waits. After that many, the waiting
+     * job takes the next free slot, reserved or not, so a burst of replays can't hold discovery back. 0 = verification
+     * always goes first (docs/agent-hosts.md#reserved-slots).
+     */
+    verification_burst: z.number().int().min(0).max(100).default(DEFAULT_VERIFICATION_BURST),
+    /**
+     * Engine leads per run and screen that go to verification. Leads past it are kept but not verified; a warning a
+     * user files is always verified. 0 = no engine lead is verified unless a user files it.
+     */
+    engine_lead_suspects_per_screen: z.number().int().min(0).max(1000).default(DEFAULT_ENGINE_LEAD_SUSPECTS_PER_SCREEN),
     created_at: Timestamp,
   }),
 );

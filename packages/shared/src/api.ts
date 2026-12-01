@@ -148,6 +148,11 @@ export const MapSnapshot = named(
     flows: z.array(Flow),
     open_uncertain_pairs: z.number().int().nonnegative(),
     active_claims: z.array(Claim),
+    /**
+     * Who derives this map: `control` (its matcher; Re-run matching and map edits work) or `engine` (the engine
+     * serves it; control can't rebuild or edit it). Missing from an older control, which always derives it itself.
+     */
+    derived_by: z.enum(['control', 'engine']).optional(),
   }),
 );
 export type MapSnapshot = z.infer<typeof MapSnapshot>;

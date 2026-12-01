@@ -22,7 +22,8 @@ const project = id('project');
 /** The engine's map of a project: the public MapSnapshot, plus the screen most sessions start on. */
 export const EngineMapState = named(
   'EngineMapState',
-  MapSnapshot.extend({
+  // `derived_by` is what control tells the dashboard; the engine's map is always the engine's.
+  MapSnapshot.omit({ derived_by: true }).extend({
     /** Routes from a fresh start begin here; null while the map has no session start. */
     start_screen_id: id('screen').nullable(),
   }),
