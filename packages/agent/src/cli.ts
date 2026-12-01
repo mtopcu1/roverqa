@@ -1,4 +1,4 @@
-// roverqa-agent: `run` (take jobs from control), `mcp` (stdio MCP server for the brain), `doctor` (machine checks).
+// roverqa-agent: `run` (take jobs from control), `warm` (wait for a job's launch file, then run it), `mcp` (stdio MCP server for the brain), `doctor` (machine checks).
 import { execFileSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
@@ -7,6 +7,7 @@ import { AgentRejectedError, runAgent } from './agent.js';
 import { CLAUDE_CLI_DOC } from './brain/find-cli.js';
 import { AgentConfigError, loadAgentConfig, visionFromEnv } from './config.js';
 import { formatDoctorJson, formatDoctorTable, runDoctor } from './doctor.js';
+import { applyLaunch, waitForLaunch } from './host/launch.js';
 import { bridgeHandler } from './mcp/bridge.js';
 import { createMcpServer } from './mcp/server.js';
 import { AGENT_VERSION } from './transport/client.js';
@@ -15,13 +16,14 @@ const USAGE = `roverqa-agent ${AGENT_VERSION}
 
 Usage:
   roverqa-agent run [--config <file>] [--once] [--max-minutes <n>]
+  roverqa-agent warm [--config <file>] [--max-minutes <n>]
   roverqa-agent mcp
   roverqa-agent doctor [--config <file>] [--json]
 
 Environment: ROVERQA_CONTROL_URL, ROVERQA_AGENT_TOKEN, ROVERQA_APP_URL (or APP_READY), ROVERQA_BUFFER_DIR,
 ROVERQA_CLAUDE_BIN, ROVERQA_VISION_BASE_URL / _MODEL / _API_KEY / _FAMILY (doctor), ROVERQA_DOCTOR_PER_JOB=1
 (doctor on an agent host: skip what control hands out per job), ROVERQA_DOCTOR_JSON=1 (same as --json),
-ROVERQA_HEADFUL=1.`;
+ROVERQA_HEADFUL=1, ROVERQA_LAUNCH_FILE (warm: where the host writes the job's launch file).`;
 
 // Startup errors as the same JSON lines as the running agent, so a log shipper keeps them. warn and error go to stderr
 // (stdout is the MCP protocol in `mcp` mode).
@@ -29,7 +31,7 @@ const logger = makeLogger('agent');
 const log = (msg: string) => logger(/^(warning|doctor):/.test(msg) ? 'warn' : 'error', msg);
 
 async function main(argv: string[]): Promise<number> {
-  const [cmd, ...rest] = argv;
+  let [cmd, ...rest] = argv;
   if (cmd === '--help' || cmd === '-h') {
     process.stdout.write(`${USAGE}\n`);
     return 0;
@@ -57,6 +59,13 @@ async function main(argv: string[]): Promise<number> {
     await server.connect(new StdioServerTransport());
     await new Promise<void>((resolve) => process.stdin.on('close', resolve));
     return 0;
+  }
+
+  if (cmd === 'warm') {
+    const code = await takeLaunch();
+    if (code !== null) return code;
+    cmd = 'run';
+    values.once = true;
   }
 
   const config = loadConfig(values.config ?? null);
@@ -111,6 +120,26 @@ async function main(argv: string[]): Promise<number> {
   }
 
   return usageError(`unknown command: ${cmd}`);
+}
+
+/**
+ * `warm`: a warm container's app booted ahead of time; wait for the job's launch file and put its token in the
+ * environment. Null: go on with `run --once`; a number: the exit code.
+ */
+async function takeLaunch(): Promise<number | null> {
+  const file = process.env.ROVERQA_LAUNCH_FILE;
+  if (!file) {
+    log('warm: ROVERQA_LAUNCH_FILE is not set (the host supervisor sets it on warm containers).');
+    return 2;
+  }
+  logger('info', 'warm: waiting for a job', { launch_file: file });
+  try {
+    applyLaunch(await waitForLaunch(file), process.env);
+    return null;
+  } catch (e) {
+    log(`warm: ${errorMessage(e)}`);
+    return 1;
+  }
 }
 
 /** `doctor`: every check as a row, with what is wrong in the config as failed rows instead of a crash. */
