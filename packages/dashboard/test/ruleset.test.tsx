@@ -32,7 +32,12 @@ const none = { disabled_rules: [], enabled_rules: [], user_rules: [], intuition:
 
 describe('shipped rules', () => {
   it('group in the contract order; a group a newer engine adds comes last, in words', () => {
-    const groups = groupShipped([shipped('a', 'timing'), shipped('b', 'accessibility_hints'), shipped('c', 'screen'), shipped('d', 'timing')]);
+    const groups = groupShipped([
+      shipped('a', 'timing'),
+      shipped('b', 'accessibility_hints'),
+      shipped('c', 'screen'),
+      shipped('d', 'timing'),
+    ]);
     expect(groups.map((g) => [g.label, g.rules.map((r) => r.id)])).toEqual([
       ['Screen', ['c']],
       ['Timing', ['a', 'd']],
@@ -57,16 +62,23 @@ describe('the own-rule form', () => {
 
   it('says what to fix first, in words', () => {
     expect(ruleOf(draft({ text: 'x' }), [])).toEqual({ error: 'Give the rule a name.' });
-    expect(ruleOf(draft({ name: 'A', where: 'screens' }), [])).toMatchObject({ error: expect.stringContaining('Pick at least one screen') });
+    expect(ruleOf(draft({ name: 'A', where: 'screens' }), [])).toMatchObject({
+      error: expect.stringContaining('Pick at least one screen'),
+    });
     expect(ruleOf(draft({ name: 'A' }), [])).toMatchObject({ error: expect.stringContaining('text to look for') });
-    expect(ruleOf(draft({ name: 'A', what: 'response_time', limit: '0' }), [])).toMatchObject({ error: expect.stringContaining('milliseconds') });
-    expect(ruleOf(draft({ name: 'A', what: 'count', subject: 'rows', limit: '2.5' }), [])).toMatchObject({ error: expect.stringContaining('whole number') });
+    expect(ruleOf(draft({ name: 'A', what: 'response_time', limit: '0' }), [])).toMatchObject({
+      error: expect.stringContaining('milliseconds'),
+    });
+    expect(ruleOf(draft({ name: 'A', what: 'count', subject: 'rows', limit: '2.5' }), [])).toMatchObject({
+      error: expect.stringContaining('whole number'),
+    });
   });
 
   it('builds a rule control accepts, with an id from its name that no other rule has', () => {
-    const r = ruleOf(draft({ name: 'Board loads fast!', where: 'name_contains', nameText: ' Board ', what: 'response_time', limit: '2000' }), [
-      'u-board-loads-fast',
-    ]);
+    const r = ruleOf(
+      draft({ name: 'Board loads fast!', where: 'name_contains', nameText: ' Board ', what: 'response_time', limit: '2000' }),
+      ['u-board-loads-fast'],
+    );
     expect('rule' in r && r.rule).toEqual({
       id: 'u-board-loads-fast-2',
       name: 'Board loads fast!',
@@ -75,8 +87,14 @@ describe('the own-rule form', () => {
       what: { kind: 'response_time' },
       limit: { value: 2000, unit: 'ms' },
     });
-    const count = ruleOf(draft({ name: 'Five', where: 'screens', screenIds: ['scr_board'], what: 'count', subject: 'columns', op: 'lte', limit: '5' }), []);
-    expect('rule' in count && UserRule.parse(count.rule)).toMatchObject({ what: { kind: 'count', op: 'lte' }, limit: { value: 5, unit: null } });
+    const count = ruleOf(
+      draft({ name: 'Five', where: 'screens', screenIds: ['scr_board'], what: 'count', subject: 'columns', op: 'lte', limit: '5' }),
+      [],
+    );
+    expect('rule' in count && UserRule.parse(count.rule)).toMatchObject({
+      what: { kind: 'count', op: 'lte' },
+      limit: { value: 5, unit: null },
+    });
   });
 
   it('an edited rule keeps its id and reads back the same', () => {
@@ -171,7 +189,9 @@ describe('the Ruleset tab', () => {
     expect(host.querySelector('[data-testid="ruleset-conflict"]')?.textContent).toContain('Changed elsewhere');
     const reload = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Reload')!;
     await act(async () => reload.click());
-    await settle(() => !host.querySelector('[data-testid="ruleset-conflict"]') && !host.querySelector('[data-testid="rule-u-no-undefined"]'));
+    await settle(
+      () => !host.querySelector('[data-testid="ruleset-conflict"]') && !host.querySelector('[data-testid="rule-u-no-undefined"]'),
+    );
     expect(host.querySelector('[data-testid="ruleset-conflict"]')).toBeNull();
     expect(host.querySelector('[data-testid="rule-u-no-undefined"]')).toBeNull();
   });
