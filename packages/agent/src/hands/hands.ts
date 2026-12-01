@@ -3,17 +3,15 @@
 // without changing what they do; the fixes that make discovery and replay measure alike come after the move.
 import { GRACE_CHECK_MS, type ReplayAction, type ResponseTiming, type SetupAction, type SubStep } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
-import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { imageRefFor } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { hostLoad } from '../util/load.js';
 import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
 import { inputMoment, watchForChange } from './probe.js';
 import type { ReplayDriver } from './recorded.js';
+import { sameScreen } from './screen.js';
 import { type BrowserAction, mayBeInvisible } from './timed.js';
 import type { Action, ActResult, Frame, Hands, Located, PlannedAction, PlannedResult, Shot, Watched, WatchSpec } from './types.js';
-
-/** A screen within this distance (64-bit dHash Hamming) of the expected one is that screen. */
-export const REPLAY_BREAK_DISTANCE = 12;
 
 /** Pointer actions: replayed at the located position of `locate_prompt`, never at the recorded one. */
 export const POINTER = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'DragAndDrop']);
@@ -321,9 +319,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const t0 = this.now();
     for (;;) {
       const frame = await this.peek();
-      const done = expected
-        ? hammingDistance(perceptualHash(frame.png), expected) <= REPLAY_BREAK_DISTANCE
-        : !before || classifyChange(pixelDiff(before, frame.png)) !== 'none';
+      const done = expected ? sameScreen(frame.png, expected) : !before || classifyChange(pixelDiff(before, frame.png)) !== 'none';
       const elapsed = this.now() - t0;
       if (done || elapsed >= this.graceMs || this.stopped()) return frame;
       await this.sleep(Math.min(GRACE_CHECK_MS, this.graceMs - elapsed));

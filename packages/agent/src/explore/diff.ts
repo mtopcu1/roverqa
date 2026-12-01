@@ -1,6 +1,7 @@
 // Cheap pixel diff (no vision call) between two screenshots: classifies what an action did (spec §21.3) and backs
 // the act-outcome check (spec §22). Pure JS on decoded RGBA; ~10 ms for a 1280×720 pair.
 import type { Rect } from '@roverqa/shared';
+import { SAME_SCREEN_PHASH_DISTANCE } from '../hands/screen.js';
 import { type DecodedImage, decodePng, hammingDistance, padRect, perceptualHash } from '../image/png.js';
 
 /** A pixel counts as changed when any channel moved more than this (absorbs anti-aliasing and JPEG-ish noise). */
@@ -12,8 +13,6 @@ export const CHANNEL_DELTA = 24;
 export const INERT_MAX_PIXELS = 24;
 /** A change box this thin (px) is a caret or a 1-px line: noise. */
 export const INERT_MAX_THIN_PX = 3;
-/** dHash distance at or above which the screen counts as replaced, even before identification. */
-export const EXIT_PHASH_DISTANCE = 12;
 /** Share of changed pixels at or above which the screen counts as replaced. */
 export const EXIT_MIN_SHARE = 0.45;
 
@@ -87,7 +86,8 @@ export function classifyChange(d: PixelDiff): ChangeClass {
   if (!d.box || d.changedPixels < INERT_MAX_PIXELS || d.box.width <= INERT_MAX_THIN_PX || d.box.height <= INERT_MAX_THIN_PX) {
     return 'none';
   }
-  if (d.phashDistance >= EXIT_PHASH_DISTANCE || d.share >= EXIT_MIN_SHARE) return 'major';
+  // Not the same screen any more (one rule with the replay), or most of it repainted: replaced, even before identification.
+  if (d.phashDistance > SAME_SCREEN_PHASH_DISTANCE || d.share >= EXIT_MIN_SHARE) return 'major';
   return 'local';
 }
 

@@ -23,10 +23,11 @@ import {
   type ClickTarget,
   POINTER,
   parseScrollInstruction,
-  REPLAY_BREAK_DISTANCE,
   type ReplayDriver,
+  SAME_SCREEN_PHASH_DISTANCE,
   SharedHands,
   type Shot,
+  sameScreen,
 } from '../hands/index.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, perceptualHash } from '../image/png.js';
@@ -42,7 +43,6 @@ type Attempt = z.infer<typeof ReproAttempt>;
 type Plan = NonNullable<JobAssignment['repro']>;
 
 /** A screen further than this (64-bit dHash Hamming) from the recording after a step means the replay broke. */
-export { REPLAY_BREAK_DISTANCE };
 
 /**
  * An attempt's hands (hands/): the browser behind the credential seam (references in and out, typed credential
@@ -337,7 +337,7 @@ export class ReproRunner {
         // The route has to end on the screen the trigger was recorded on; anywhere else proves nothing.
         const want = s.from_screen?.phash ?? null;
         const frame = want ? await h.waitForScreen(null, want) : await h.peek().catch(() => null);
-        if (want && frame && hammingDistance(perceptualHash(frame.png), want) > REPLAY_BREAK_DISTANCE) {
+        if (want && frame && !sameScreen(frame.png, want)) {
           const name = s.from_screen?.name ? ` (expected ${s.from_screen.name})` : '';
           return { ok: false, at: diverged?.at ?? i, why: `${WRONG_SCREEN}${name}`, wrongScreen: true };
         }
@@ -358,7 +358,7 @@ export class ReproRunner {
       if (s.capture_before) this.captured = after;
       if (!diverged && !s.trigger && s.expected_phash) {
         const dist = hammingDistance(perceptualHash(after.png), s.expected_phash);
-        if (dist > REPLAY_BREAK_DISTANCE)
+        if (dist > SAME_SCREEN_PHASH_DISTANCE)
           diverged = { at: i, why: `screen after step ${i + 1} differs from the recording (distance ${dist})` };
       }
     }
