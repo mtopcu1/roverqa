@@ -164,6 +164,12 @@ export const ActionFact = named(
       act_status: ActStatus,
       /** The masked viewport frame right before the input. */
       before: ImageRef,
+      /**
+       * A second, earlier frame of the same screen, taken `delay_ms` before `before` with nothing done in between: the
+       * regions that differ between the two move on their own (a clock, a spinner, a rotating banner), not because of
+       * the act. Only on the first act on a newly reached screen. Missing = none taken (an older agent, or turned off).
+       */
+      baseline: z.object({ image: ImageRef, delay_ms: z.number().int().positive() }).nullable().optional(),
       /** The masked frame the settle ended on; null when the act didn't happen. */
       after: ImageRef.nullable(),
       timestamps: FactTimings,
