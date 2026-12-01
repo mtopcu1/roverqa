@@ -118,10 +118,29 @@ export const AgentLaunch = named(
 );
 export type AgentLaunch = z.infer<typeof AgentLaunch>;
 
+/** The supervisor's warm single-use app containers (docs/app-modes.md#warm-containers), since it started. */
+export const WarmPoolStatus = named(
+  'WarmPoolStatus',
+  z.object({
+    /** Warm containers per project profile it keeps (ROVERQA_WARM_APPS); 0 = none. */
+    size: z.number().int().nonnegative(),
+    /** Warm containers now: ready for a job, and booting. */
+    ready: z.number().int().nonnegative(),
+    booting: z.number().int().nonnegative(),
+    /** Jobs that took a ready warm container, of all jobs (0 to 1); null before the first job. */
+    warm_hit_rate: z.number().min(0).max(1).nullable(),
+    /** From a job's start request to its container, 95th percentile (ms); null before the first job. */
+    claim_p95_ms: z.number().nonnegative().nullable(),
+  }),
+);
+export type WarmPoolStatus = z.infer<typeof WarmPoolStatus>;
+
 const HostStatusPayload = z.object({
   resources: HostResources,
   docker: HostDocker,
   containers: z.array(AgentContainer),
+  /** Missing from older supervisors. */
+  warm: WarmPoolStatus.optional(),
 });
 
 export const HostMessage = named(
