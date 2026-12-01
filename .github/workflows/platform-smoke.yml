@@ -407,6 +407,32 @@ jobs:
             if (-not ($calls -like '*down -v --rmi all')) { exit 1 }
             if (Test-Path (Join-Path $dir 'roverqa')) { "::error::the repo folder is still there"; exit 1 }
           }
+      - name: PowerShell web checks use 127.0.0.1 (localhost is ::1 first on Windows)
+        run: |
+          # The stacks bind 127.0.0.1 only. Invoke-RestMethod doesn't fall back from ::1 the way browsers and curl do.
+          $bad = Select-String -Path docs/*.md, docs/reference/*.md -Pattern '(Invoke-WebRequest|Invoke-RestMethod|\biwr\b|\birm\b)\s+\S*localhost'
+          if ($bad) { $bad | ForEach-Object { "::error file=$($_.Path),line=$($_.LineNumber)::PowerShell web call to localhost times out on Windows: use 127.0.0.1" }; exit 1 }
+          # Run the documented check against a server that, like the stacks, listens on 127.0.0.1 only.
+          $m = Select-String -Path docs/quickstart.md -Pattern '`(Invoke-RestMethod http://127\.0\.0\.1:8640/api/v1/health)`'
+          if (-not $m) { "::error::the quickstart has no PowerShell health check"; exit 1 }
+          $line = $m.Matches[0].Groups[1].Value
+          if (-not (Select-String -Path docs/reference/platform-checks.md -SimpleMatch $line)) { "::error::platform-checks.md has no '$line'"; exit 1 }
+          $py = Join-Path $env:RUNNER_TEMP 'health.py'
+          Set-Content -Path $py -Value @'
+          import http.server
+          class H(http.server.BaseHTTPRequestHandler):
+              def do_GET(self):
+                  b = b'{"ok":true,"version":"dev","protocol_version":1}'
+                  self.send_response(200); self.send_header('content-type', 'application/json'); self.send_header('content-length', str(len(b))); self.end_headers(); self.wfile.write(b)
+          http.server.HTTPServer(('127.0.0.1', 8640), H).serve_forever()
+          '@
+          $srv = Start-Process python -PassThru -NoNewWindow -ArgumentList $py
+          try {
+            Start-Sleep -Seconds 2
+            $r = Invoke-Expression $line
+            "response: $($r | ConvertTo-Json -Compress)"
+            if ($r.ok -ne $true -or -not $r.version) { "::error::'$line' didn't show ok and version"; exit 1 }
+          } finally { Stop-Process -Id $srv.Id -Force }
 
   # Best effort: Docker in Colima (QEMU) on an Intel macOS runner. Apple Silicon runners can't run a VM inside the
   # VM, so the linux arm64 job stays the proof for Apple Silicon. Never blocks a merge.
