@@ -25,7 +25,8 @@ encode() {
   local dur
   dur=$(awk '/^duration/{s+=$2} END{printf "%.3f", s}' "$dir/frames.txt")
   dur=$(awk -v d="$dur" -v s="$speed" 'BEGIN{printf "%.3f", d/s}')
-  local fade="fade=t=in:st=0:d=0.3,fade=t=out:st=$(awk -v d="$dur" 'BEGIN{printf "%.3f", d-0.3}'):d=0.3"
+  local fade
+  fade="fade=t=in:st=0:d=0.3,fade=t=out:st=$(awk -v d="$dur" 'BEGIN{printf "%.3f", d-0.3}'):d=0.3"
   local base="setpts=PTS/$speed,fps=30,scale=1600:900:flags=lanczos,format=yuv420p"
   ffmpeg -loglevel error -y -f concat -safe 0 -i "$dir/frames.txt" -vf "$base,$fade" \
     -c:v libx264 -preset slow -crf 24 -tune animation -movflags +faststart -an "$OUT/$name.mp4"
