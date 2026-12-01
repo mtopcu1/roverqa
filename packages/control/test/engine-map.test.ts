@@ -71,6 +71,7 @@ describe('engine map: off', () => {
         .sort(),
     ).toEqual(ownScreens(ctl));
     expect(ctl.mapProvider.snapshot(PROJECT).transitions.length).toBeGreaterThan(0);
+    expect(ctl.mapProvider.snapshot(PROJECT).derived_by).toBe('control');
     await ctl.engineMap.sync();
     expect(engine.requests).toEqual([]);
   });
@@ -130,6 +131,8 @@ describe('engine map: on', () => {
     expect(snap.screens.map((s) => s.id).sort()).toEqual(theirs);
     expect(snap.map_version).toBe(engine.map(PROJECT).map_version);
     expect(snap.open_uncertain_pairs).toBe(0);
+    // The dashboard hides Re-run matching for it.
+    expect(snap.derived_by).toBe('engine');
     expect(ctl.mapProvider.version(PROJECT)).toBe(snap.map_version);
   });
 

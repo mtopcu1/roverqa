@@ -100,6 +100,19 @@ describe('actions that cannot be used are not rendered', () => {
     expect(buttons()).not.toContain('Export');
   });
 
+  it('Map: no Re-run matching while the engine derives the map; Export stays', async () => {
+    const api = sample();
+    const map = await api.call('getMap', { params: { project_id: 'prj_taskboard' } });
+    await render(sample(undefined, { getMap: { ...map, derived_by: 'engine' } }), <MapPage />, '/map');
+    expect(buttons()).not.toContain('Re-run matching');
+    expect(buttons()).toContain('Export');
+  });
+
+  it('Map: Re-run matching while control derives the map', async () => {
+    await render(sample(), <MapPage />, '/map');
+    expect(buttons()).toContain('Re-run matching');
+  });
+
   it('sidebar: "Create a project" instead of a dead Launch button', async () => {
     await render(
       sample(undefined, { listProjects: [] }),
