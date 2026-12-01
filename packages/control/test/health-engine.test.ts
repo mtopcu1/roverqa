@@ -77,6 +77,23 @@ describe('engine health row', () => {
     expect(row!.detail).not.toContain('/base');
     expect(JSON.stringify(report)).not.toContain(engine0Token);
     expect(engine.paths()).toEqual(['POST /hello', 'GET /health']);
+    expect(row!.detail).not.toContain('own map');
+  });
+
+  it('an engine without the map capability: the row stays ok and says control keeps its own map', async () => {
+    const { row } = await engineRowWith((e) => {
+      e.capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports'];
+    });
+    expect(row).toMatchObject({ status: 'ok' });
+    expect(row!.detail).toContain("Control keeps its own map: the engine doesn't offer the map capability");
+  });
+
+  it('an engine with the map but no steering: the row says control steers over its map itself', async () => {
+    const { row } = await engineRowWith((e) => {
+      e.capabilities = e.capabilities.filter((c) => c !== 'steering');
+    });
+    expect(row).toMatchObject({ status: 'ok' });
+    expect(row!.detail).toContain("Control steers over the engine's map itself");
   });
 
   it('degraded is warn; not answering or no common version is fail, with a fix', async () => {

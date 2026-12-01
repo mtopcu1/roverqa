@@ -510,7 +510,7 @@ export class Control {
     return { map, memory, provider: new DefaultMapProvider(map, memory, { db: this.db, model: () => this.embedder.model }) };
   }
 
-  /** The engine's map while engine.enabled, control's own (`fallback`) otherwise: read on every call (engine/map.ts). */
+  /** The engine's map while an enabled engine offers `map`, control's own (`fallback`) otherwise: read on every call (engine/map.ts). */
   private engineMapProvider(fallback: MapProvider): EngineMapProvider {
     return new EngineMapProvider({ db: this.db, clock: this.clock, settings: this.settings, engine: this.engine, fallback, log: this.log });
   }
