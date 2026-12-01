@@ -52,6 +52,11 @@ export class RawStore {
     return all<RowOf<'agents'>>(this.db, 'SELECT * FROM agents ORDER BY created_at, id').map(agentFromRow);
   }
 
+  /** A single-use agent whose container is gone (token revoked): it never comes back. Kept for history. */
+  finishAgent(id: string, at: string): void {
+    this.db.prepare("UPDATE agents SET status = 'offline', current_job_id = NULL, finished_at = ? WHERE id = ?").run(at, id);
+  }
+
   // -------------------------------------------------------------- runs, jobs, sessions
 
   putRun(r: Run): void {

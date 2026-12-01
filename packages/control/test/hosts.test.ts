@@ -490,6 +490,22 @@ describe('scheduling onto hosts', () => {
     expect(link.of('agents.stop')).toHaveLength(0);
   });
 
+  it('a single-use agent whose container is gone is finished: kept in the agents list for history, with when it ended', async () => {
+    const { t, enroll, startRun, starts, job } = setup();
+    const hostId = await enroll('buildbox', 2);
+    await startRun(1);
+    const jobId = starts()[0]!.payload.agents[0].job_id as string;
+    t.ctl.hosts.onAgentsStarted(hostId, [{ job_id: jobId, container_id: 'c1', error: null }]);
+    const agentId = job(jobId).agent_id!;
+    const before = (await t.call('GET', '/api/v1/agents')).body as { id: string; finished_at?: string | null }[];
+    expect(before.find((a) => a.id === agentId)?.finished_at).toBeNull();
+    t.ctl.hosts.onAgentExited(hostId, jobId, 0, null, 'c1');
+    const after = (await t.call('GET', '/api/v1/agents')).body as { id: string; status: string; finished_at?: string | null }[];
+    const a = after.find((x) => x.id === agentId);
+    expect(a?.status).toBe('offline');
+    expect(Date.parse(a?.finished_at ?? '')).not.toBeNaN();
+  });
+
   it('an exit reported for an older container of the job does not touch the slot of its current container', async () => {
     const { t, enroll, startRun, starts, job } = setup();
     const hostId = await enroll('buildbox', 2);

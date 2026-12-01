@@ -120,7 +120,10 @@ function ControlStep() {
           <ErrorNote error={health.error} />
         )}
       </Card>
-      <Card title="Agent tokens" right={<span className="meta">{agents.data?.length ?? 0} agents connected</span>}>
+      <Card
+        title="Agent tokens"
+        right={<span className="meta">{agents.data?.filter((a) => a.status !== 'offline').length ?? 0} agents connected</span>}
+      >
         <Table>
           <thead>
             <tr>
