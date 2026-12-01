@@ -30,7 +30,7 @@ beforeAll(async () => {
   t = testControl();
   await seedFixtures(t.ctl, fixtures());
   head = t.ctl.findings.get(HEAD);
-  dedupe = new Dedupe(t.ctl.db, t.ctl.embedder);
+  dedupe = new Dedupe(t.ctl.db, t.ctl.mapProvider, t.ctl.embedder);
   step('stp_dd_scroll', 'scroll', 'scroll down');
   step('stp_dd_input', 'act', 'the Title field', 'Input');
   step('stp_dd_delete', 'act', 'the Delete button');

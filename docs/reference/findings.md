@@ -182,7 +182,7 @@ flowchart LR
 
 Registration only: no loader, no setting.
 
-1. Implement `VerificationEngine`; queue jobs only through `deps.jobs`.
+1. Implement `VerificationEngine`. Queue jobs only through `deps.jobs`, and read the map only through `deps.map`. Calls are synchronous (control makes them inside a transaction), so an engine in another process keeps its verification state locally and syncs it in the background.
 
    ```ts
    import type { VerificationEngine, VerificationEngineDeps } from './findings/verification.js';
