@@ -176,6 +176,7 @@ The agent gets the plan in `job.assign` as `verify: { plan, strategy }` and repo
 | Attempt field | Meaning |
 |---|---|
 | `reached_trigger`, `outcome` | Whether the trigger was reached, and `reproduced`, `not_reproduced` or `inconclusive` |
+| `steps_reached` | Optional. Steps of setup, path and trigger done before the attempt ended; all of them when it reached the trigger. The dashboard shows it per attempt |
 | `near_miss` | Optional. A `not_reproduced` attempt whose effect was close to the lead's; the engine may probe that strategy once more |
 | `observed` | Conditions checked, the trigger's `fact_id`, its `element` identity and `timings` |
 | `reason_code`, `reason_code_raw` | Why an inconclusive attempt couldn't decide; an unknown code reads `error` and is kept raw |

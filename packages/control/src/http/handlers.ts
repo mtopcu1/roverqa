@@ -29,6 +29,7 @@ import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
 import { leadHandlers } from '../engine/inbox-http.js';
+import { findingVerificationView } from '../engine/verification.js';
 import { listWarnings, warningView } from '../engine/warnings.js';
 import { LiveQueue } from '../events.js';
 import { noGitHubRepo } from '../github/errors.js';
@@ -438,6 +439,10 @@ export const handlers: Handlers = {
     }),
   listFindingPaths: (ctl, { params, query }) => findingPage(ctl, params.project_id, query, (fs) => fs.map(findingPaths)),
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
+  getFindingVerification: (ctl, { params }) => {
+    ctl.findings.get(params.finding_id);
+    return findingVerificationView(ctl.db, params.finding_id, ctl.engine.enabled ? (id) => ctl.engine.report(id) : undefined);
+  },
   exportReproLog: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
     const rows = all<RowOf<'findings'>>(ctl.db, 'SELECT * FROM findings WHERE project_id = ? ORDER BY reported_at, id', params.project_id);
