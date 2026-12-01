@@ -340,7 +340,7 @@ A change no earlier act explains has `explained_by: null` and a low `confidence`
 
 ### Ruleset routes
 
-An engine with the `ruleset` capability answers these as well (`ENGINE_RULESET_ROUTES` in `packages/shared/src/engine/ruleset.ts`). Users set them per project in the Ruleset tab of project Settings (added by the dashboard change).
+An engine with the `ruleset` capability answers these as well (`ENGINE_RULESET_ROUTES` in `packages/shared/src/engine/ruleset-routes.ts`, shapes in `ruleset.ts`). Users set them per project in **Settings → Ruleset**.
 
 | Method | Path | Body → answer |
 |---|---|---|
@@ -442,7 +442,7 @@ A failed poll is logged once per new error. The next poll starts from the stored
 
 Control keeps each project's ruleset settings (`packages/control/src/engine/ruleset.ts`) and sends them to an engine with `ruleset`:
 
-- **On save.** Every save in the Ruleset tab stores the whole set with the next `version` and sends it at once.
+- **On save.** Every save in **Settings → Ruleset** stores the whole set with the next `version` and sends it at once.
 - **Retries.** A send that fails is kept with its error and tried again every 30 s, doubling up to an hour. Without the capability the settings stay `pending` with the reason, and are sent once the engine offers it. An engine that comes back with another build gets them again.
 - **Shipped rules.** The tab lists `GET /ruleset` as the engine answers it. Control doesn't keep its own copy, so without the engine the list is empty with the reason.
 - **Stats.** Hits, confirmed and false alarms per rule come from the `ruleset` leads control stored and the findings they became. Confirmed: reproduced, confirmed, filed or finished. False alarm: not reproduced, rejected, dropped, or a dismissed lead. A rule is flagged noisy at 50% false alarms or more of its judged hits.
@@ -523,8 +523,8 @@ pnpm --filter @roverqa/control exec vitest run test/engine-e2e.test.ts
 | Finding `inconclusive`: `the engine could not judge the round of strategy N: …` | The engine was unreachable when the replay job ended, or doesn't know the plan any more (it restarted without its store). Same fix. |
 | `an enabled engine needs url and token_ref` | Set both, or set `enabled: false`. |
 | Health row: `Control keeps its own map` | The engine doesn't list the `map` capability in its hello (an older engine). Upgrade the engine; nothing else to change. |
-| Ruleset tab: `The engine doesn't take ruleset settings yet` | The engine doesn't list `ruleset`. Settings are kept and sent once it does; upgrade the engine. |
-| Ruleset tab: `Changed elsewhere` on save (409) | Someone saved the ruleset since you opened it. Reload the tab and make the change again. |
+| **Settings → Ruleset**: `The engine doesn't take ruleset settings yet` | The engine doesn't list `ruleset`. Settings are kept and sent once it does; upgrade the engine. |
+| **Settings → Ruleset**: **Changed elsewhere** on save (409) | Someone saved the ruleset since you opened it. Reload the tab and make the change again. |
 | `engine-openapi.json is up to date` test fails | Run `pnpm gen:openapi` in `packages/shared` and commit both JSON files. |
 | A report with `not_reproduced` is refused | An attempt didn't reach the trigger, or the round is short: the verdict is `inconclusive`. |
 | A plan is refused with `full_path at most once, and last` | Move `full_path` to the end of `strategies`; any other order is fine. |
