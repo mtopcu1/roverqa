@@ -23,7 +23,6 @@ import {
   type MapCorrection,
   mergePatch,
   ProjectConfig,
-  type ReproAnalysis,
   reproLayerState,
   reproLogEntry,
   type SecretMeta,
@@ -36,6 +35,7 @@ import {
 } from '@roverqa/shared';
 import { type Api, ApiRequestError } from './api.js';
 import { fixtureEngineViews } from './fixture-engine-views.js';
+import { fixtureAnalysing, fixtureFindingReads } from './fixture-findings.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
@@ -934,7 +934,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       const page = paginate(listedFindings(a.query), a.query);
       return { ...page, items: page.items.map(findingPaths) };
     },
-    getFinding: (a) => find(data.findings, a.params?.finding_id, 'finding'),
+    ...fixtureFindingReads((id) => find(data.findings, id, 'finding')),
     getPipeline: () => fixturePipeline(data, iso()),
     setFindingPriority: (a) => {
       find(data.findings, a.params?.finding_id, 'finding');
@@ -1058,25 +1058,6 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       };
     },
     now,
-  };
-}
-
-/** A just-started repro cause analysis (backfill in fixture mode): layer 1 running on the stored repro path. */
-function fixtureAnalysing(f: Finding, at: string): ReproAnalysis {
-  return {
-    status: 'running',
-    stage: 'direct',
-    layer: null,
-    verified: false,
-    flaky: false,
-    cause: null,
-    short_path: [],
-    full_path: f.repro_path,
-    hypotheses: [],
-    metrics: { replays: 0, analyses: 0, steps_before: f.repro_path.length, steps_after: 0 },
-    note: null,
-    started_at: at,
-    ended_at: null,
   };
 }
 

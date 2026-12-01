@@ -27,6 +27,7 @@ import {
 } from './config.js';
 import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from './host-protocol.js';
 import { ENGINE_VIEW_API_ROUTES } from './model/engine-views.js';
+import { FINDING_VERIFICATION_ROUTE } from './model/finding-verification.js';
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
@@ -875,6 +876,7 @@ export const API_ROUTES = [
     params: P.finding,
     response: Finding,
   },
+  { ...FINDING_VERIFICATION_ROUTE, path: v1('/findings/{finding_id}/verification'), params: P.finding },
   {
     method: 'get',
     path: v1('/findings/{finding_id}/repro.pdf'),
