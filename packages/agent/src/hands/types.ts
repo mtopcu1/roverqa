@@ -50,6 +50,13 @@ export interface ActResult {
   returnedAt: number;
   /** Where a recorded action's target was found. */
   located: Located | null;
+  /**
+   * Typed values that did not stick (a date / time input reads back something else), taken from the port right after
+   * this act. One rule for both callers: such an input was not done. A planned act fails on it (Midscene's action
+   * throws `Input: …`); a recorded one goes on so the replay can still see the symptom, and a replay that saw none is
+   * inconclusive, never not reproduced.
+   */
+  typedMismatches: string[];
 }
 
 /** A planned act's result. */
@@ -96,8 +103,8 @@ export interface Hands {
   peek(): Promise<Shot>;
   /** Store a shot taken earlier without storing. */
   store(shot: Shot): void;
-  /** The first look after an act: wait the settle time, then capture (stored). */
-  look(settleMs: number): Promise<Frame>;
+  /** The first look after an act: capture (stored) once `settleMs` have passed since the input moment `from`. */
+  look(settleMs: number, from: number): Promise<Frame>;
   /** The grace poll: watch the screen until it changes or the grace period has passed. */
   watch(spec: WatchSpec): Promise<Watched>;
   /** After a step: wait within the grace period until the screen is `expected` (a dHash) or changed from `before`. */
@@ -109,6 +116,8 @@ export interface Hands {
   /** Repro setup actions (wait, reload, scroll, act), performed as described. Returns an error, or null. */
   setup(a: SetupAction, o: { actMs: number }): Promise<string | null>;
   stats(): VisionCallStats;
+  /** Typed values that did not stick since the last call (see ActResult.typedMismatches); clears them. */
+  takeTypedMismatches(): string[];
   /** Close the browser, waiting at most `ms` (closeWithin). Never throws. */
   close(ms?: number, log?: (msg: string) => void): Promise<void>;
 }

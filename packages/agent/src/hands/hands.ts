@@ -3,17 +3,15 @@
 // without changing what they do; the fixes that make discovery and replay measure alike come after the move.
 import { GRACE_CHECK_MS, type ReplayAction, type ResponseTiming, type SetupAction, type SubStep } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
-import { hammingDistance, imageRefFor, perceptualHash } from '../image/png.js';
+import { imageRefFor } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { hostLoad } from '../util/load.js';
 import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
 import { inputMoment, watchForChange } from './probe.js';
 import type { ReplayDriver } from './recorded.js';
+import { sameScreen } from './screen.js';
 import { type BrowserAction, mayBeInvisible } from './timed.js';
 import type { Action, ActResult, Frame, Hands, Located, PlannedAction, PlannedResult, Shot, Watched, WatchSpec } from './types.js';
-
-/** A screen within this distance (64-bit dHash Hamming) of the expected one is that screen. */
-export const REPLAY_BREAK_DISTANCE = 12;
 
 /** Pointer actions: replayed at the located position of `locate_prompt`, never at the recorded one. */
 export const POINTER = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'DragAndDrop']);
@@ -40,6 +38,8 @@ export interface SharedHandsDeps<P extends BrowserPort = BrowserPort> {
   port: CredentialHands<P>;
   /** The grace period: how long a locate looks again, and a wait for a screen lasts. */
   graceMs: number;
+  /** The settle wait after a recorded action, on this clock (the first look comes no earlier). Default 0. */
+  settleMs?: number;
   /** Clock and sleep for response times (tests pass fake ones that the sleep advances). */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -63,6 +63,8 @@ function inRect(p: [number, number], r: Located['rect'], was: [number, number]):
 }
 
 export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
+  /** Typed values that did not stick, as the acts reported them (takeTypedMismatches). */
+  private readonly typed: string[] = [];
   constructor(private readonly d: SharedHandsDeps<P>) {}
 
   get viewport(): { width: number; height: number } {
@@ -94,7 +96,8 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const within = o.withinMs ?? this.graceMs;
     const t0 = this.now();
     for (;;) {
-      const at = await this.d.port.locate(prompt);
+      // Small targets get deep-locate's cropped second pass, as an act's pointer actions do (discovery).
+      const at = await this.d.port.locate(prompt, { deep: true });
       const elapsed = this.now() - t0;
       if (at || elapsed >= within || this.stopped()) return at;
       await this.sleep(Math.min(GRACE_CHECK_MS * 2, within - elapsed));
@@ -104,6 +107,22 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
   act(a: PlannedAction, o: { timeoutMs: number }): Promise<PlannedResult>;
   act(a: Action, o: { timeoutMs: number }): Promise<ActResult>;
   async act(a: Action, o: { timeoutMs: number }): Promise<ActResult> {
+    const r = await this.actOnce(a, o);
+    // The mismatches belong to the act that typed them: none stays queued for a later reader.
+    const typedMismatches = this.d.port.takeTypedMismatches?.() ?? [];
+    this.typed.push(...typedMismatches);
+    return { ...r, typedMismatches };
+  }
+
+  /**
+   * Every typed value that did not stick since the last call: those the acts reported, then any an act outside the
+   * hands left on the port (the brain drives the port itself). Clears them.
+   */
+  takeTypedMismatches(): string[] {
+    return [...this.typed.splice(0), ...(this.d.port.takeTypedMismatches?.() ?? [])];
+  }
+
+  private async actOnce(a: Action, o: { timeoutMs: number }): Promise<Omit<ActResult, 'typedMismatches'>> {
     const opts: ActOptions = { timeoutMs: o.timeoutMs };
     switch (a.kind) {
       case 'instruction': {
@@ -137,7 +156,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
   }
 
   /** Response times count from the input, not from the end of the act: Midscene waits after an action before it returns. */
-  private timed(outcome: ActOutcome, startedAt: number): PlannedResult {
+  private timed(outcome: ActOutcome, startedAt: number): Omit<PlannedResult, 'typedMismatches'> {
     const returnedAt = this.now();
     return {
       outcome,
@@ -149,20 +168,26 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     };
   }
 
-  private performer(): (a: ReplayAction) => Promise<void> {
+  /** Perform a recorded action, then wait the settle time on this clock (one settle rule for every input). */
+  private settled(): (a: ReplayAction) => Promise<void> {
     const port: BrowserPort & Partial<Pick<ReplayDriver, 'perform'>> = this.d.port;
     if (typeof port.perform !== 'function') throw new Error('these hands cannot replay recorded actions (no browser page)');
-    return port.perform.bind(port);
+    const perform = port.perform.bind(port);
+    const settleMs = this.d.settleMs ?? 0;
+    return async (a) => {
+      await perform(a);
+      if (settleMs > 0) await this.sleep(settleMs);
+    };
   }
 
   /**
    * One recorded action at the place its description is found now. Keys, waits and typing into the focused field
    * need no locate; a scroll without a description scrolls the page. An error when the target isn't there.
    */
-  private async recorded(a: ReplayAction, withinMs: number): Promise<ActResult> {
-    const perform = this.performer();
+  private async recorded(a: ReplayAction, withinMs: number): Promise<Omit<ActResult, 'typedMismatches'>> {
+    const perform = this.settled();
     const startedAt = this.now();
-    const result = (error: string | null, inputAt: number, located: Located | null): ActResult => ({
+    const result = (error: string | null, inputAt: number, located: Located | null): Omit<ActResult, 'typedMismatches'> => ({
       outcome: null,
       error,
       startedAt,
@@ -249,9 +274,13 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     else this.d.putBlob?.(shot.ref.sha256, shot.png, shot.ref.mime);
   }
 
-  /** The first look after an act: wait the settle time, then capture (stored). */
-  async look(settleMs: number): Promise<Frame> {
-    if (settleMs > 0) await this.sleep(settleMs);
+  /**
+   * The first look after an act: capture (stored) once `settleMs` have passed since the input moment `from`. An act
+   * that already waited that long after its input (Midscene waits after an action) is looked at at once.
+   */
+  async look(settleMs: number, from: number): Promise<Frame> {
+    const wait = from + settleMs - this.now();
+    if (wait > 0) await this.sleep(wait);
     return this.capture();
   }
 
@@ -290,9 +319,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const t0 = this.now();
     for (;;) {
       const frame = await this.peek();
-      const done = expected
-        ? hammingDistance(perceptualHash(frame.png), expected) <= REPLAY_BREAK_DISTANCE
-        : !before || classifyChange(pixelDiff(before, frame.png)) !== 'none';
+      const done = expected ? sameScreen(frame.png, expected) : !before || classifyChange(pixelDiff(before, frame.png)) !== 'none';
       const elapsed = this.now() - t0;
       if (done || elapsed >= this.graceMs || this.stopped()) return frame;
       await this.sleep(Math.min(GRACE_CHECK_MS, this.graceMs - elapsed));
@@ -308,10 +335,10 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
     const changed =
       classifyChange(pixelDiff(o.before, now)) !== 'none' || (!!t.rect && classifyChange(pixelDiff(o.before, now, t.rect)) !== 'none');
     if (changed) return { kind: 'changed', responseMs: Math.max(o.graceMs + 1, Math.round(this.now() - o.zero)) };
-    const at = await this.d.port.locate(t.prompt);
+    const at = await this.d.port.locate(t.prompt, { deep: true });
     if (!at || !inRect(at.center, t.rect ?? null, t.center)) return { kind: 'not_found' };
     const t0 = this.now();
-    await this.performer()({ ...t.action, center: at.center, to: null });
+    await this.settled()({ ...t.action, center: at.center, to: null });
     const w = await this.watch({
       before: o.before,
       zero: t0,

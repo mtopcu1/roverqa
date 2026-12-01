@@ -173,8 +173,9 @@ describe('act loop: grace period', () => {
     const { host, link } = make([{ takes: 1200, frames: [{ at: 0, shot: SCREENS.dialog }], rect: EDIT }]);
     await host.call('look', {});
     const r = await host.call('act', { instruction: 'click Edit' });
-    // From the click to the first look: 1200 ms in the act + the 600 ms settle.
-    expect(r.verification?.response).toMatchObject({ reaction: 'immediate', response_ms: 1800 });
+    // From the click to the first look: 1200 ms in the act, which already covers the 600 ms settle (one settle rule,
+    // hands/: the first look comes settle_ms after the input; it was 1800 when the settle was added on top).
+    expect(r.verification?.response).toMatchObject({ reaction: 'immediate', response_ms: 1200 });
     // An upper bound (the change came somewhere inside the act, e.g. while typing): recorded, never a suspect alone.
     expect(suspects(link)).toEqual([]);
   });

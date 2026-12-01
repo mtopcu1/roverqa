@@ -20,6 +20,14 @@ export interface ActOptions {
   deepLocate?: boolean;
 }
 
+export interface LocateOptions {
+  /**
+   * Refine a small target with deep-locate's cropped second pass (vision cost `crop_when_region_known`), as the
+   * pointer actions of an act are. Ports without deep-locate ignore it.
+   */
+  deep?: boolean;
+}
+
 export interface VisionCallStats {
   /** Midscene model calls seen by the guard. */
   calls: number;
@@ -45,8 +53,8 @@ export interface BrowserPort {
    * Falls back to nothing; the caller decides what to do when it fails.
    */
   replay(entries: Record<string, unknown>[], opts: ActOptions): Promise<ActOutcome>;
-  /** Locate one element by description (one vision call). Null when not found. */
-  locate(prompt: string): Promise<{ center: [number, number]; rect: Rect } | null>;
+  /** Locate one element by description (one vision call; a second, cropped one with `deep`). Null when not found. */
+  locate(prompt: string, opts?: LocateOptions): Promise<{ center: [number, number]; rect: Rect } | null>;
   /** Move the pointer onto a point (hover pre-check, spec §21.4). */
   hoverAt(point: [number, number]): Promise<void>;
   /** Move the pointer to a neutral spot, so hover effects don't pollute screenshots. */

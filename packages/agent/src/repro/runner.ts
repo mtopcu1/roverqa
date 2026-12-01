@@ -23,10 +23,11 @@ import {
   type ClickTarget,
   POINTER,
   parseScrollInstruction,
-  REPLAY_BREAK_DISTANCE,
   type ReplayDriver,
+  SAME_SCREEN_PHASH_DISTANCE,
   SharedHands,
   type Shot,
+  sameScreen,
 } from '../hands/index.js';
 import type { ControlLink } from '../host/link.js';
 import { hammingDistance, perceptualHash } from '../image/png.js';
@@ -42,7 +43,6 @@ type Attempt = z.infer<typeof ReproAttempt>;
 type Plan = NonNullable<JobAssignment['repro']>;
 
 /** A screen further than this (64-bit dHash Hamming) from the recording after a step means the replay broke. */
-export { REPLAY_BREAK_DISTANCE };
 
 /**
  * An attempt's hands (hands/): the browser behind the credential seam (references in and out, typed credential
@@ -206,16 +206,17 @@ export class ReproRunner {
 
   /**
    * One recorded action at the place its description is found now (hands.act, a recorded action). Returns an error
-   * when the target isn't there, else the located pointer action.
+   * when the target isn't there, else its input moment (after the locate) and the located pointer action.
    */
-  private async performLocated(h: Driver, a: ReplayAction, step: number): Promise<string | Target | null> {
+  private async performLocated(h: Driver, a: ReplayAction, step: number): Promise<string | { inputAt: number; target: Target | null }> {
     const r = await h.act({ kind: 'recorded', action: a, locateWithinMs: this.graceMs }, { timeoutMs: this.d.assignment.timeouts.act_ms });
     if (r.error) return r.error;
     const at = r.located;
-    if (!at || !a.locate_prompt) return null;
+    if (!at || !a.locate_prompt) return { inputAt: r.inputAt, target: null };
     if (step >= 0)
       this.located.push({ step, action_type: a.action_type, locate_prompt: a.locate_prompt, center: at.center, rect: at.rect });
-    return POINTER.has(a.action_type) ? { action: a, prompt: a.locate_prompt, center: at.center, rect: at.rect } : null;
+    const target = POINTER.has(a.action_type) ? { action: a, prompt: a.locate_prompt, center: at.center, rect: at.rect } : null;
+    return { inputAt: r.inputAt, target };
   }
 
   /**
@@ -291,7 +292,7 @@ export class ReproRunner {
 
   /**
    * A step's actions, located by description, or as an AI step. Returns the input moment of the last one (`t0`: a
-   * located action's start; an AI step's from its dump, see `inputMoment`), or an error.
+   * located action's, after its vision locate; an AI step's from its dump, see `inputMoment`), or an error.
    */
   private async perform(h: Driver, s: ReproStep, ai: boolean, index: number): Promise<{ t0: number; target?: Target | null } | string> {
     const actions = s.actions ?? [];
@@ -299,11 +300,12 @@ export class ReproRunner {
     if (!ai && ReproRunner.locatable(actions)) {
       let target: Target | null = null;
       for (const a of actions) {
-        t0 = this.now();
         const r = await this.performLocated(h, a, index);
         if (typeof r === 'string') return r;
+        // Response times count from the input, not from before the locate (Rover's own vision call).
+        t0 = r.inputAt;
         // The last action decides: a key press after the click leaves no single element to prove.
-        target = r;
+        target = r.target;
       }
       return { t0, target };
     }
@@ -335,7 +337,7 @@ export class ReproRunner {
         // The route has to end on the screen the trigger was recorded on; anywhere else proves nothing.
         const want = s.from_screen?.phash ?? null;
         const frame = want ? await h.waitForScreen(null, want) : await h.peek().catch(() => null);
-        if (want && frame && hammingDistance(perceptualHash(frame.png), want) > REPLAY_BREAK_DISTANCE) {
+        if (want && frame && !sameScreen(frame.png, want)) {
           const name = s.from_screen?.name ? ` (expected ${s.from_screen.name})` : '';
           return { ok: false, at: diverged?.at ?? i, why: `${WRONG_SCREEN}${name}`, wrongScreen: true };
         }
@@ -356,7 +358,7 @@ export class ReproRunner {
       if (s.capture_before) this.captured = after;
       if (!diverged && !s.trigger && s.expected_phash) {
         const dist = hammingDistance(perceptualHash(after.png), s.expected_phash);
-        if (dist > REPLAY_BREAK_DISTANCE)
+        if (dist > SAME_SCREEN_PHASH_DISTANCE)
           diverged = { at: i, why: `screen after step ${i + 1} differs from the recording (distance ${dist})` };
       }
     }
@@ -536,8 +538,10 @@ export class ReproRunner {
     // The attempt's one credential seam: references in and out, and every screenshot (evidence, vision checks, the
     // brain-guided fallback on the same browser) with typed credential fields blurred, as in a discovery session.
     return new SharedHands({
-      port: credentialHands(asReplayDriver(await this.d.makeHands(), this.d.settleMs ?? 0), this.creds),
+      // The settle wait runs in the hands, on their clock, as in discovery (not in the Playwright driver).
+      port: credentialHands(asReplayDriver(await this.d.makeHands()), this.creds),
       graceMs: this.graceMs,
+      settleMs: this.d.settleMs ?? 0,
       now: () => this.now(),
       ...(this.d.sleep ? { sleep: this.d.sleep } : {}),
       ...(this.d.hostLoad ? { hostLoad: this.d.hostLoad } : {}),
@@ -561,7 +565,7 @@ export class ReproRunner {
     // A date / time input that didn't take the intended value: the path didn't do what the recording did, so a
     // symptom that wasn't seen says nothing about the bug.
     const typed = <P extends Pick<Attempt, 'outcome' | 'reason'>>(h: Driver, p: P): P => {
-      const m = h.port.takeTypedMismatches?.() ?? [];
+      const m = h.takeTypedMismatches();
       if (!m.length || p.outcome !== 'not_reproduced') return p;
       return { ...p, outcome: 'inconclusive', reason: `${TYPED_VALUE}: ${m[0]}`.slice(0, 300) };
     };
