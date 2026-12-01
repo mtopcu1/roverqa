@@ -3,7 +3,9 @@
 // - a lead that goes to verification (a ruleset or intuition suspect, or a promoted warning) becomes a SuspectReport
 //   with `lead` set and goes through Findings.storeSuspect, the path an agent's suspect takes;
 // - an open warning (app_vs_itself) is kept in engine_leads with status `warning` and never verified;
-// - a dismissed lead is kept as `dismissed`; a warning a user dismissed (`dismiss`) stays dismissed when read again;
+// - a dismissed lead is kept as `dismissed`; a warning a user dismissed (`dismiss`) stays dismissed when read again,
+//   and the engine is told (POST /leads/{lead_id}/dismiss, `warning_dismiss`): a dismissal it doesn't have yet is
+//   tried again on every poll, backing off, and shown with its last error until it is sent;
 // - a warning a user files (`promote`) is promoted in the engine and handled again: it goes to verification;
 // - a lead no finding can be made from yet (about a fact control has no record of) is kept as `unmapped` and tried
 //   again on every poll while its fact could still arrive.
@@ -19,6 +21,7 @@ import {
   leadKind,
   SuspectReport,
   type SymptomKind,
+  type WarningDismissal,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Findings } from '../findings/findings.js';
@@ -33,6 +36,9 @@ import { FACT_MAX_AGE_MS } from './facts.js';
 export const LEAD_PAGE_SIZE = 100;
 /** Pages read per project per poll; the rest waits for the next poll. */
 export const LEAD_PAGES_PER_POLL = 10;
+/** A dismissal the engine doesn't have yet is tried again after this, doubling per try up to DISMISS_RETRY_MAX_MS. */
+export const DISMISS_RETRY_MS = 10_000;
+export const DISMISS_RETRY_MAX_MS = 60 * 60_000;
 /** A lead with no severity is stored as S3 (wrong but usable) until triage says otherwise. */
 export const LEAD_DEFAULT_SEVERITY = 'S3';
 
@@ -45,6 +51,8 @@ export interface StoredLead {
   finding_id: string | null;
   note: string | null;
   pulled_at: string;
+  /** Telling the engine about a user's dismissal; null when there is none to tell. */
+  dismissal: WarningDismissal | null;
 }
 
 export interface LeadPollResult {
@@ -57,6 +65,8 @@ export interface LeadPollResult {
   unmapped: number;
   /** Why polling stopped early, when it did. */
   stopped: string | null;
+  /** Users' dismissals the engine took on this poll. */
+  dismissals_sent: number;
 }
 
 /** Where a fact came from, as control recorded it when it forwarded the fact (engine_fact_refs). */
@@ -72,7 +82,7 @@ export class EngineLeads {
 
   constructor(
     private readonly db: Db,
-    private readonly engine: Pick<EngineClient, 'enabled' | 'agreed' | 'hello' | 'leads' | 'promoteLead'>,
+    private readonly engine: Pick<EngineClient, 'enabled' | 'agreed' | 'hello' | 'serves' | 'leads' | 'promoteLead' | 'dismissLead'>,
     private readonly findings: Pick<Findings, 'storeSuspect'>,
     private readonly clock: Clock,
     private readonly log: Logger = () => {},
@@ -121,17 +131,31 @@ export class EngineLeads {
       if (e instanceof EngineCallError) throw new ControlError('unavailable', `the engine could not promote the warning: ${e.message}`);
       throw e;
     }
-    // Filed now: a dismissal before it no longer holds.
-    this.db.prepare("UPDATE engine_leads SET status = 'warning' WHERE lead_id = ? AND status = 'dismissed'").run(leadId);
+    // Filed now: a dismissal before it no longer holds, nor does telling the engine about it.
+    this.db.prepare(`UPDATE engine_leads SET status = 'warning', ${NO_DISMISSAL} WHERE lead_id = ? AND status = 'dismissed'`).run(leadId);
     await this.handle(lead);
     return this.warning(projectId, leadId);
   }
 
-  /** A user dismisses a warning: hidden from the open list, and kept dismissed when the engine serves it again. */
-  dismiss(projectId: string, leadId: string): StoredLead {
+  /**
+   * A user dismisses a warning: hidden from the open list, kept dismissed when the engine serves it again, and the
+   * engine is told now. A failed try is kept with its error and tried again on the next polls; dismissing it again
+   * tries again now. Never fails for the engine: the dismissal holds in control either way.
+   */
+  async dismiss(projectId: string, leadId: string): Promise<StoredLead> {
     const prev = this.warning(projectId, leadId);
     if (prev.status === 'suspect') throw conflict(`warning ${leadId} is filed already (finding ${prev.finding_id})`);
-    this.db.prepare("UPDATE engine_leads SET status = 'dismissed', note = NULL, updated_at = ? WHERE lead_id = ?").run(this.now(), leadId);
+    if (prev.dismissal?.state !== 'sent') {
+      // Served dismissed by the engine: nothing to tell it.
+      const state = prev.lead.status === 'dismissed' ? 'sent' : 'pending';
+      this.db
+        .prepare(
+          `UPDATE engine_leads SET status = 'dismissed', note = NULL, updated_at = ?, dismiss_state = ?,
+             dismiss_attempts = CASE WHEN dismiss_state IS NULL THEN 0 ELSE dismiss_attempts END WHERE lead_id = ?`,
+        )
+        .run(this.now(), state, leadId);
+      if (state === 'pending') await this.tellDismissal(prev.lead, true);
+    }
     return this.warning(projectId, leadId);
   }
 
@@ -150,10 +174,11 @@ export class EngineLeads {
   }
 
   private async doPoll(): Promise<LeadPollResult> {
-    const r: LeadPollResult = { read: 0, suspects: 0, warnings: 0, dismissed: 0, unmapped: 0, stopped: null };
+    const r: LeadPollResult = { read: 0, suspects: 0, warnings: 0, dismissed: 0, unmapped: 0, stopped: null, dismissals_sent: 0 };
     if (!this.engine.enabled) return r;
     try {
       const agreed = this.engine.agreed ?? (await this.engine.hello());
+      r.dismissals_sent = await this.retryDismissals();
       if (!agreed.capabilities.includes('leads')) return r;
       const projects = all<{ id: string }>(this.db, 'SELECT id FROM projects ORDER BY id');
       for (const p of projects) {
@@ -205,6 +230,64 @@ export class EngineLeads {
     }
   }
 
+  /** Users' dismissals the engine doesn't have yet whose wait is over, oldest first. Returns how many it took. */
+  private async retryDismissals(): Promise<number> {
+    const now = this.clock.now().getTime();
+    const rows = all<RowOf<'engine_leads'>>(
+      this.db,
+      "SELECT * FROM engine_leads WHERE status = 'dismissed' AND dismiss_state IN ('pending', 'failed') ORDER BY updated_at, lead_id",
+    );
+    let sent = 0;
+    for (const row of rows) {
+      const wait = Math.min(DISMISS_RETRY_MS * 2 ** Math.max(0, row.dismiss_attempts - 1), DISMISS_RETRY_MAX_MS);
+      if (row.dismiss_tried_at && row.dismiss_attempts > 0 && now - Date.parse(row.dismiss_tried_at) < wait) continue;
+      const lead = Lead.safeParse(JSON.parse(row.lead_json));
+      if (lead.success && (await this.tellDismissal(lead.data, false))) sent++;
+    }
+    return sent;
+  }
+
+  /**
+   * Tells the engine a user dismissed the warning. Without the `warning_dismiss` capability (an older engine) it stays
+   * pending, with the reason; a failed call is recorded with its error. True when the engine took it.
+   */
+  private async tellDismissal(lead: Lead, asked: boolean): Promise<boolean> {
+    if (this.engine.enabled && !this.engine.agreed) await this.engine.hello().catch(() => {});
+    if (!this.engine.serves('warning_dismiss')) {
+      const why = this.engine.enabled
+        ? "the engine doesn't take dismissals (no warning_dismiss capability): sent once it does"
+        : 'the engine is off: sent once it is on';
+      this.db
+        .prepare("UPDATE engine_leads SET dismiss_state = 'pending', dismiss_error = ? WHERE lead_id = ? AND dismiss_state != 'sent'")
+        .run(why, lead.id);
+      return false;
+    }
+    const tried = this.now();
+    try {
+      const served = await this.engine.dismissLead(lead.id, lead.project_id);
+      this.db
+        .prepare(
+          `UPDATE engine_leads SET dismiss_state = 'sent', dismiss_attempts = dismiss_attempts + 1, dismiss_error = NULL,
+             dismiss_tried_at = ?, lead_json = ? WHERE lead_id = ? AND status = 'dismissed'`,
+        )
+        .run(tried, JSON.stringify(served.id === lead.id ? served : lead), lead.id);
+      return true;
+    } catch (e) {
+      const error = errorMessage(e);
+      const prev = one<{ dismiss_error: string | null }>(this.db, 'SELECT dismiss_error FROM engine_leads WHERE lead_id = ?', lead.id);
+      this.db
+        .prepare(
+          `UPDATE engine_leads SET dismiss_state = 'failed', dismiss_attempts = dismiss_attempts + 1, dismiss_error = ?,
+             dismiss_tried_at = ? WHERE lead_id = ? AND status = 'dismissed'`,
+        )
+        .run(error, tried, lead.id);
+      if (asked || prev?.dismiss_error !== error)
+        this.log('warn', 'the engine did not take a dismissed warning; trying again later', { lead_id: lead.id, error });
+      if (!(e instanceof EngineCallError)) throw e;
+      return false;
+    }
+  }
+
   private saveCursor(projectId: string, cursor: string | null): void {
     this.db
       .prepare(
@@ -222,7 +305,16 @@ export class EngineLeads {
       this.save(lead, 'suspect', prev.finding_id, null);
       return 'suspect';
     }
-    if (lead.status === 'dismissed') return this.save(lead, 'dismissed', null, null);
+    if (lead.status === 'dismissed') {
+      // The engine has it dismissed: a user's dismissal waiting to be told is told.
+      this.save(lead, 'dismissed', null, null);
+      this.db
+        .prepare(
+          "UPDATE engine_leads SET dismiss_state = 'sent', dismiss_error = NULL WHERE lead_id = ? AND dismiss_state IN ('pending', 'failed')",
+        )
+        .run(lead.id);
+      return 'dismissed';
+    }
     // A user's dismissal holds until the warning is promoted.
     if (prev?.status === 'dismissed' && lead.status !== 'promoted') return this.save(lead, 'dismissed', null, null);
     if (!leadGoesToVerification(lead)) return this.save(lead, 'warning', null, null);
@@ -245,7 +337,9 @@ export class EngineLeads {
         `INSERT INTO engine_leads (lead_id, project_id, status, finding_id, lead_json, raised_at, pulled_at, updated_at, note)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT (lead_id) DO UPDATE SET status = excluded.status, finding_id = excluded.finding_id,
-           lead_json = excluded.lead_json, updated_at = excluded.updated_at, note = excluded.note`,
+           lead_json = excluded.lead_json, updated_at = excluded.updated_at, note = excluded.note,
+           dismiss_state = CASE WHEN excluded.status = 'dismissed' THEN engine_leads.dismiss_state END,
+           dismiss_error = CASE WHEN excluded.status = 'dismissed' THEN engine_leads.dismiss_error END`,
       )
       .run(lead.id, lead.project_id, status, findingId, JSON.stringify(lead), lead.raised_at, now, now, note);
     return status;
@@ -273,7 +367,17 @@ function storedLead(r: RowOf<'engine_leads'>): StoredLead {
     finding_id: r.finding_id,
     note: r.note,
     pulled_at: r.pulled_at,
+    dismissal: dismissal(r),
   };
+}
+
+/** Clears a dismissal to tell (SET clause). */
+const NO_DISMISSAL = 'dismiss_state = NULL, dismiss_attempts = 0, dismiss_error = NULL, dismiss_tried_at = NULL';
+
+function dismissal(r: RowOf<'engine_leads'>): WarningDismissal | null {
+  const state = r.dismiss_state;
+  if (state !== 'pending' && state !== 'failed' && state !== 'sent') return null;
+  return { state, attempts: r.dismiss_attempts, error: r.dismiss_error, last_tried_at: r.dismiss_tried_at };
 }
 
 function parseStatus(s: string): StoredLeadStatus {

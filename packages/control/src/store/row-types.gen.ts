@@ -170,6 +170,10 @@ export interface TableRows {
     pulled_at: string;
     updated_at: string;
     note: string | null;
+    dismiss_state: string | null;
+    dismiss_attempts: number;
+    dismiss_error: string | null;
+    dismiss_tried_at: string | null;
   };
   engine_map_state: {
     project_id: string;

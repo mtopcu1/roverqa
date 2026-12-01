@@ -1,7 +1,8 @@
 // Unusual behaviour: the engine's warnings for the project. The app did something other than it usually does after the
 // same action; each card shows what it usually does (and how often it did), what it did this time, and the frames
-// before and after. "File it" sends the warning into verification like a suspect; "Dismiss" hides it.
-import type { Lead, Warning, WarningStatus } from '@roverqa/shared';
+// before and after. "File it" sends the warning into verification like a suspect; "Dismiss" hides it and tells the
+// engine, and a dismissed card says whether the engine has it yet.
+import type { Lead, Warning, WarningDismissal, WarningStatus } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { Badge, BlobImg, Card, chipToggle, Empty, ErrorNote, PageHead, QueryState } from '../components/ui.js';
@@ -100,6 +101,7 @@ function WarningCard({ w }: { w: Warning }) {
       </div>
       {error ? <ErrorNote error={error} /> : null}
       {w.note && <div className="notice warn">{w.note}</div>}
+      {w.status === 'dismissed' && w.dismissal && <Dismissal d={w.dismissal} busy={act.isPending} retry={() => run('dismiss')} now={now} />}
       <div className="row warning-actions">
         {w.status === 'promoted' ? (
           <span className="muted" data-testid="warning-filed">
@@ -125,6 +127,30 @@ function WarningCard({ w }: { w: Warning }) {
         )}
       </div>
     </Card>
+  );
+}
+
+/** Whether the engine has the dismissal: a quiet line once it does, the error and a retry until then. */
+function Dismissal({ d, busy, retry, now }: { d: WarningDismissal; busy: boolean; retry: () => void; now: number }) {
+  if (d.state === 'sent')
+    return (
+      <p className="muted" data-testid="warning-dismissal">
+        The engine has the dismissal: it won't verify this warning.
+      </p>
+    );
+  const tried = d.last_tried_at ? `, last tried ${relTime(d.last_tried_at, now)}` : '';
+  return (
+    <div className="notice warn" data-testid="warning-dismissal">
+      <p>
+        {d.state === 'pending'
+          ? 'Dismissed here, not sent to the engine yet'
+          : `Dismissed here, but the engine didn't take it (${d.attempts} ${d.attempts === 1 ? 'try' : 'tries'}${tried})`}
+        {d.error ? `: ${d.error}` : ''}. Control tries again on its own.
+      </p>
+      <button type="button" className="btn sm" disabled={busy} onClick={retry}>
+        Try again now
+      </button>
+    </div>
   );
 }
 
