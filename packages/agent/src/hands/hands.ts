@@ -65,6 +65,8 @@ function inRect(p: [number, number], r: Located['rect'], was: [number, number]):
 }
 
 export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
+  /** Typed values that did not stick, as the acts reported them (takeTypedMismatches). */
+  private readonly typed: string[] = [];
   constructor(private readonly d: SharedHandsDeps<P>) {}
 
   get viewport(): { width: number; height: number } {
@@ -107,6 +109,22 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
   act(a: PlannedAction, o: { timeoutMs: number }): Promise<PlannedResult>;
   act(a: Action, o: { timeoutMs: number }): Promise<ActResult>;
   async act(a: Action, o: { timeoutMs: number }): Promise<ActResult> {
+    const r = await this.actOnce(a, o);
+    // The mismatches belong to the act that typed them: none stays queued for a later reader.
+    const typedMismatches = this.d.port.takeTypedMismatches?.() ?? [];
+    this.typed.push(...typedMismatches);
+    return { ...r, typedMismatches };
+  }
+
+  /**
+   * Every typed value that did not stick since the last call: those the acts reported, then any an act outside the
+   * hands left on the port (the brain drives the port itself). Clears them.
+   */
+  takeTypedMismatches(): string[] {
+    return [...this.typed.splice(0), ...(this.d.port.takeTypedMismatches?.() ?? [])];
+  }
+
+  private async actOnce(a: Action, o: { timeoutMs: number }): Promise<Omit<ActResult, 'typedMismatches'>> {
     const opts: ActOptions = { timeoutMs: o.timeoutMs };
     switch (a.kind) {
       case 'instruction': {
@@ -140,7 +158,7 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
   }
 
   /** Response times count from the input, not from the end of the act: Midscene waits after an action before it returns. */
-  private timed(outcome: ActOutcome, startedAt: number): PlannedResult {
+  private timed(outcome: ActOutcome, startedAt: number): Omit<PlannedResult, 'typedMismatches'> {
     const returnedAt = this.now();
     return {
       outcome,
@@ -168,10 +186,10 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
    * One recorded action at the place its description is found now. Keys, waits and typing into the focused field
    * need no locate; a scroll without a description scrolls the page. An error when the target isn't there.
    */
-  private async recorded(a: ReplayAction, withinMs: number): Promise<ActResult> {
+  private async recorded(a: ReplayAction, withinMs: number): Promise<Omit<ActResult, 'typedMismatches'>> {
     const perform = this.settled();
     const startedAt = this.now();
-    const result = (error: string | null, inputAt: number, located: Located | null): ActResult => ({
+    const result = (error: string | null, inputAt: number, located: Located | null): Omit<ActResult, 'typedMismatches'> => ({
       outcome: null,
       error,
       startedAt,

@@ -235,3 +235,56 @@ describe('the replay locates small targets like discovery (D7)', () => {
     }
   });
 });
+
+describe('one typed-value rule: the act that typed it reports it (D9)', () => {
+  const MSG = 'a date input reads "122026-02-05" after typing, expected "2026-12-25"';
+  /** A date field that doesn't take the typed value, for a planned act and for a recorded one. */
+  class WrongDate extends FakeHands implements ReplayDriver {
+    private noted: string[] = [];
+    constructor() {
+      super(SCREENS.list, [{ after: SCREENS.list }]);
+      this.locations = [{ match: 'Date', rect: { left: 130, top: 40, width: 20, height: 20 } }];
+    }
+    noteTypedMismatch(m: string) {
+      this.noted.push(m);
+    }
+    takeTypedMismatches() {
+      return this.noted.splice(0);
+    }
+    override async act(instruction: string) {
+      this.noteTypedMismatch(MSG);
+      return super.act(instruction);
+    }
+    async perform(a: ReplayAction) {
+      if (a.action_type === 'Input') this.noteTypedMismatch(MSG);
+    }
+  }
+  const hands = (port: WrongDate) => new SharedHands({ port: credentialHands(port, []), graceMs: 3000 });
+  const input: ReplayAction = {
+    action_type: 'Input',
+    center: [140, 50],
+    text: '2026-12-25',
+    key: null,
+    scroll: null,
+    locate_prompt: 'Date',
+  };
+
+  it('a planned act and a recorded act both carry the mismatch on their result, and leave none queued', async () => {
+    const port = new WrongDate();
+    const h = hands(port);
+    // Before the fix: the result had no typedMismatches, and the message stayed queued on the port until a reader
+    // (the replay's verdict, at the end of an attempt) took it; discovery never took it.
+    const planned = await h.act({ kind: 'instruction', text: 'type 2026-12-25 into Date' }, { timeoutMs: 1000 });
+    expect(planned.typedMismatches).toEqual([MSG]);
+    const recorded = await h.act({ kind: 'recorded', action: input, locateWithinMs: 0 }, { timeoutMs: 1000 });
+    expect(recorded.typedMismatches).toEqual([MSG]);
+    expect(recorded.error).toBeNull();
+    expect(port.takeTypedMismatches()).toEqual([]);
+  });
+
+  it('an act that typed nothing wrong reports none', async () => {
+    const h = hands(new WrongDate());
+    const r = await h.act({ kind: 'scroll', direction: 'down', amount: 'page' }, { timeoutMs: 1000 });
+    expect(r.typedMismatches).toEqual([]);
+  });
+});

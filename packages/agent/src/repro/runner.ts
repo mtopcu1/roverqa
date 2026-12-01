@@ -565,7 +565,7 @@ export class ReproRunner {
     // A date / time input that didn't take the intended value: the path didn't do what the recording did, so a
     // symptom that wasn't seen says nothing about the bug.
     const typed = <P extends Pick<Attempt, 'outcome' | 'reason'>>(h: Driver, p: P): P => {
-      const m = h.port.takeTypedMismatches?.() ?? [];
+      const m = h.takeTypedMismatches();
       if (!m.length || p.outcome !== 'not_reproduced') return p;
       return { ...p, outcome: 'inconclusive', reason: `${TYPED_VALUE}: ${m[0]}`.slice(0, 300) };
     };

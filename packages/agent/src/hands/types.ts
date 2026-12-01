@@ -50,6 +50,13 @@ export interface ActResult {
   returnedAt: number;
   /** Where a recorded action's target was found. */
   located: Located | null;
+  /**
+   * Typed values that did not stick (a date / time input reads back something else), taken from the port right after
+   * this act. One rule for both callers: such an input was not done. A planned act fails on it (Midscene's action
+   * throws `Input: …`); a recorded one goes on so the replay can still see the symptom, and a replay that saw none is
+   * inconclusive, never not reproduced.
+   */
+  typedMismatches: string[];
 }
 
 /** A planned act's result. */
@@ -109,6 +116,8 @@ export interface Hands {
   /** Repro setup actions (wait, reload, scroll, act), performed as described. Returns an error, or null. */
   setup(a: SetupAction, o: { actMs: number }): Promise<string | null>;
   stats(): VisionCallStats;
+  /** Typed values that did not stick since the last call (see ActResult.typedMismatches); clears them. */
+  takeTypedMismatches(): string[];
   /** Close the browser, waiting at most `ms` (closeWithin). Never throws. */
   close(ms?: number, log?: (msg: string) => void): Promise<void>;
 }
