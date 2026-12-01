@@ -1,6 +1,6 @@
 # End-to-end test
 
-The whole Rover QA stack in Docker Compose, checked by Playwright: control + dashboard, the TaskBoard sample app and one agent. It needs no network and no model: the brain is a script and the vision endpoint is a mock. CI runs it as the `e2e` job.
+The whole Rover QA stack in Docker Compose, checked by Playwright: control + dashboard, the TaskBoard sample app and two agents. It needs no network, no model and no GitHub: the brain is a script, the vision endpoint is a mock and issues go to a fake GitHub the test reads back. CI runs it as the `e2e` job.
 
 ```mermaid
 flowchart LR
@@ -10,6 +10,9 @@ flowchart LR
   Agent -- "claude CLI stand-in" --> Brain["fake-brain/claude.mjs<br/>(scripted MCP caller)"]
   Agent -- "describe, plan, locate" --> Vision["mock-vision/server.mjs"]
   Agent -- "clicks" --> App[TaskBoard]
+  Control -- "issues, evidence commits" --> GitHub["fake-github/server.mjs"]
+  Test -- "program answers, read issues" --> Vision
+  Test --> GitHub
   Scenario[(scenario.json)] --> Brain
   Scenario --> Vision
 ```
@@ -20,7 +23,7 @@ flowchart LR
 bash e2e/run.sh
 ```
 
-You should see `10 passed` after about a minute once the images are built. `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640` for slot 0, password in `e2e/e2e.env`).
+You should see `14 passed` after several minutes once the images are built. `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640` for slot 0, password in `e2e/e2e.env`).
 
 > [!NOTE]
 > The first run needs Chromium for Playwright: `pnpm --filter @roverqa/e2e exec playwright install chromium`.
@@ -35,14 +38,14 @@ E2E_SLOT=<SLOT> bash e2e/run.sh
 
 - `<SLOT>`: a single digit, 0-9. Run each slot from its own checkout, as CI runners do: Playwright clears `e2e/test-results/` at start.
 
-| Slot | Compose project and image prefix | Control | TaskBoard | TaskBoard 2 | Mock vision |
-|---|---|---|---|---|---|
-| 0 (default) | `roverqa-e2e` | 18640 | 18080 | 18081 | 18000 |
-| 1 | `roverqa-e2e-1` | 18740 | 18180 | 18181 | 18100 |
-| 2 | `roverqa-e2e-2` | 18840 | 18280 | 18281 | 18200 |
-| N | `roverqa-e2e-N` | 18640 + N × 100 | 18080 + N × 100 | 18081 + N × 100 | 18000 + N × 100 |
+| Slot | Compose project and image prefix | Control | TaskBoard | TaskBoard 2 | Mock vision | Fake GitHub |
+|---|---|---|---|---|---|---|
+| 0 (default) | `roverqa-e2e` | 18640 | 18080 | 18081 | 18000 | 18070 |
+| 1 | `roverqa-e2e-1` | 18740 | 18180 | 18181 | 18100 | 18170 |
+| 2 | `roverqa-e2e-2` | 18840 | 18280 | 18281 | 18200 | 18270 |
+| N | `roverqa-e2e-N` | 18640 + N × 100 | 18080 + N × 100 | 18081 + N × 100 | 18000 + N × 100 | 18070 + N × 100 |
 
-Ports listen on 127.0.0.1 only. The four bases end in different two-digit numbers, so no two slots ever share a port, and no slot uses the `deploy/` defaults (8640, 8080, 8081) or the scale test's 18650.
+Ports listen on 127.0.0.1 only. The five bases end in different two-digit numbers, so no two slots ever share a port, and no slot uses the `deploy/` defaults (8640, 8080, 8081) or the scale test's 18650.
 
 ```mermaid
 flowchart LR
@@ -102,6 +105,10 @@ Check it works: `gh run list --workflow e2e-nightly.yml --limit 1` shows the run
 | grace period | The sample app's **History** dialog (opens after 2 s) becomes a **Slow response** finding; its **Watch** button (never reacts) a **No reaction** finding |
 | dashboard | real-API mode: Overview, Map, Live feed, Findings with that data, no console errors |
 | stop | graceful stop of the run and the job |
+| GitHub connected | a token secret and `auto_file` on the project; control talks to the fake GitHub only |
+| measured replay → filed | the **Watch** finding is replayed on a fresh app (each step located, `response_ms` measured as in discovery), confirmed and filed: title, labels, steps, evidence PNGs in the evidence commit |
+| verdicts | three scripted suspects from a mission: reproduced on attempts 1 and 3 of 3 (confirmed, filed, `rover:flaky`), never reproduced (`not_reproduced`, not filed), path broken before the trigger (`inconclusive`, never `not_reproduced`) |
+| dashboard verdicts | the Findings list shows Filed, Not reproduced, Inconclusive and the issue link |
 
 ## Scale test (real Docker)
 
@@ -113,7 +120,10 @@ Check it works: `gh run list --workflow e2e-nightly.yml --limit 1` shows the run
 |---|---|---|
 | Script | `scenario.json` | `steps` (tool calls), `acts` (scripted Midscene actions with target boxes), `screens` (canned descriptions) |
 | Fake brain | `fake-brain/claude.mjs` | Speaks `claude -p` stream-json, calls the MCP tools in order, 4 per part, survives `--resume` |
-| Mock vision | `mock-vision/server.mjs` | Describe → current screen; planning → next scripted action, then `complete`; grey zone → title match |
+| Mock vision | `mock-vision/server.mjs` | Describe → current screen; planning → next scripted action, then `complete`; grey zone → title match; locate → the scripted box |
+| Mock programming | `POST /__program` on mock vision | `symptoms`: answers per symptom question, one per call; `broken` / `break_after`: a target that can't be found (always, or after N acts) |
+| Fake brain missions | `scenario.json` `missions` | A run with `mode.kind = mission` plays the mission's steps; a verification's brain fallback gives up; an analysis job gets no candidates |
+| Fake GitHub | `fake-github/server.mjs` | The REST calls the issue filer makes, in memory; `GET /__issues` returns each issue with its evidence files; `POST /__reset` clears it. Control uses it through `ROVERQA_GITHUB_API_URL` |
 
 ## Troubleshooting
 
@@ -127,4 +137,6 @@ Check it works: `gh run list --workflow e2e-nightly.yml --limit 1` shows the run
 | `e2e` job builds every layer again (`images built` well over a minute) | The cache is written on main only: a change to a Dockerfile or the lockfile misses it until it merges. Otherwise check that the last `e2e cache` run on main passed. |
 | Nightly fails but the merge queue passes | An upstream base image or package broke a fresh build. Read the nightly's build log; pin or fix it before the cache expires. |
 | `Low disk` warning | Free space stayed under 30 GB after the cleanup. Raise `E2E_DISK_NEED_GB` or delete more in `scripts/ci/free-disk.sh`. |
+| `every scripted suspect reaches its verdict` times out | Read `GET http://localhost:18000/__stats` (`asked`: answers given per question) and the agent lines in `compose.log`: a verdict of `inconclusive` for A or B means a replay broke. |
+| Issue checks fail (`issue of ... finding` is `null`) | `curl http://localhost:18070/__issues` lists what control filed; the control lines in `compose.log` show the GitHub calls it made. |
 | A stack left over after a crash | `docker compose -p roverqa-e2e-<SLOT> down -v --remove-orphans` (the slot's next run does this too). |
