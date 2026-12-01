@@ -18,6 +18,7 @@
 import { z } from 'zod';
 import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
+import { ActionFact } from './engine/action-fact.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
@@ -260,6 +261,8 @@ export const AgentMessage = named(
     /** Observations are sent before the step that references them. */
     durableMessage('observation', z.object({ observation: ScreenObservation })),
     durableMessage('step', z.object({ step: Step })),
+    /** One act measured by the shared hands (docs/reference/engine-contract.md#action-fact). Sent next to `step`. */
+    durableMessage('action.fact', z.object({ fact: ActionFact })),
     durableMessage('finding.suspect', z.object({ suspect: SuspectReport })),
     durableMessage('element.outcome', z.object({ outcome: ElementOutcome })),
     durableMessage('route.edge_broken', z.object({ edge: RouteEdgeBroken })),
@@ -466,6 +469,7 @@ export const DURABLE_AGENT_MESSAGES = [
   'session.ended',
   'observation',
   'step',
+  'action.fact',
   'finding.suspect',
   'element.outcome',
   'route.edge_broken',

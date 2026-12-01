@@ -4247,6 +4247,261 @@
         ],
         "additionalProperties": false
       },
+      "ActionFact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          },
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "session_id": {
+            "type": "string",
+            "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+          },
+          "seq": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "step_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^stp_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "discovery",
+              "replay"
+            ]
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "action": {
+            "$ref": "#/components/schemas/FactAction"
+          },
+          "located": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocatedTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "act_status": {
+            "$ref": "#/components/schemas/ActStatus"
+          },
+          "before": {
+            "$ref": "#/components/schemas/ImageRef"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImageRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timestamps": {
+            "type": "object",
+            "properties": {
+              "acted_at": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "first_reaction_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "settled_at": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/Timestamp"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "acted_at",
+              "first_reaction_at",
+              "settled_at"
+            ],
+            "additionalProperties": false
+          },
+          "settle": {
+            "$ref": "#/components/schemas/SettleResult"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OutcomeClass"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "measure": {
+            "type": "object",
+            "properties": {
+              "settle_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "grace_ms": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "check_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "settle_ms",
+              "grace_ms",
+              "check_ms"
+            ],
+            "additionalProperties": false
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "viewport": {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              "app_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "host_load": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "viewport",
+              "app_version"
+            ],
+            "additionalProperties": false
+          },
+          "before_observation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^obs_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after_observation_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^obs_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project_id",
+          "job_id",
+          "session_id",
+          "seq",
+          "step_id",
+          "source",
+          "action",
+          "located",
+          "act_status",
+          "before",
+          "after",
+          "timestamps",
+          "settle",
+          "outcome",
+          "measure",
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "ActionKind": {
+        "type": "string",
+        "enum": [
+          "click",
+          "double_click",
+          "right_click",
+          "hover",
+          "type",
+          "key",
+          "scroll",
+          "drag",
+          "browser_back",
+          "browser_reload",
+          "browser_resize",
+          "wait",
+          "other"
+        ]
+      },
+      "ActStatus": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "not_located",
+          "failed"
+        ]
+      },
       "ActVerification": {
         "type": "object",
         "properties": {
@@ -5308,6 +5563,52 @@
                 },
                 "required": [
                   "step"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
+                "const": "action.fact"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "fact": {
+                    "$ref": "#/components/schemas/ActionFact"
+                  }
+                },
+                "required": [
+                  "fact"
                 ],
                 "additionalProperties": false
               }
@@ -8906,6 +9207,120 @@
             "additionalProperties": false
           }
         ]
+      },
+      "FactAction": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ActionKind"
+          },
+          "instruction": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "input": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "key": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "scroll": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "direction": {
+                        "type": "string",
+                        "enum": [
+                          "up",
+                          "down",
+                          "left",
+                          "right"
+                        ]
+                      },
+                      "distance_px": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": -9007199254740991,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "direction",
+                      "distance_px"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "to_target": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wait_ms": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "text",
+              "key",
+              "scroll"
+            ],
+            "additionalProperties": false
+          },
+          "credential_refs": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CredentialName"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "instruction",
+          "target",
+          "input",
+          "credential_refs"
+        ],
+        "additionalProperties": false
       },
       "Finding": {
         "type": "object",
@@ -12906,6 +13321,37 @@
         ],
         "additionalProperties": false
       },
+      "LocatedTarget": {
+        "type": "object",
+        "properties": {
+          "prompt": {
+            "type": "string"
+          },
+          "center": {
+            "$ref": "#/components/schemas/Point"
+          },
+          "rect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rect"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "refined": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "prompt",
+          "center",
+          "rect",
+          "refined"
+        ],
+        "additionalProperties": false
+      },
       "Location": {
         "type": "object",
         "properties": {
@@ -13299,6 +13745,16 @@
           "ok"
         ],
         "additionalProperties": false
+      },
+      "OutcomeClass": {
+        "type": "string",
+        "enum": [
+          "exit",
+          "local",
+          "inert",
+          "hover_feedback",
+          "no_hover_feedback"
+        ]
       },
       "Pagination": {
         "type": "object",
@@ -18280,6 +18736,14 @@
           "embedder"
         ],
         "additionalProperties": false
+      },
+      "SettleResult": {
+        "type": "string",
+        "enum": [
+          "settled",
+          "not_settled",
+          "no_reaction"
+        ]
       },
       "SetupAction": {
         "type": "object",

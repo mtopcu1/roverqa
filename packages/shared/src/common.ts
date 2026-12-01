@@ -44,6 +44,8 @@ export const ID_PREFIX = {
   shortlist: 'shl',
   pick: 'pck',
   host: 'hst',
+  actionFact: 'afc',
+  ravePlan: 'rvp',
 } as const;
 export type IdKind = keyof typeof ID_PREFIX;
 
