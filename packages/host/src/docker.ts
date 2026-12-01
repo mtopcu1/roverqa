@@ -221,6 +221,11 @@ export class Docker {
     await this.call('PUT', `/containers/${id}/archive${q({ path })}`, tar, [200]);
   }
 
+  /** Whether `path` exists in the container (`HEAD /containers/{id}/archive`); false when it or the container is gone. */
+  async exists(id: string, path: string): Promise<boolean> {
+    return (await this.call('HEAD', `/containers/${id}/archive${q({ path })}`, undefined, [200, 404])).status === 200;
+  }
+
   /** Block until the container stops; returns its exit code. */
   async wait(id: string): Promise<number> {
     return (await this.json<{ StatusCode: number }>('POST', `/containers/${id}/wait`)).StatusCode;
