@@ -1,0 +1,109 @@
+// C8: the engine service envelope (docs/reference/engine-contract.md#service-envelope). An engine is an optional,
+// separate HTTP service that control calls; this is how the two agree on a contract version, how control asks whether
+// the engine is up, and what an error looks like. Modelled on the agent protocol (PROTOCOL_VERSION, a supported list,
+// `reject` with `supported_versions`) and on the control API's error body (ApiError).
+import { z } from 'zod';
+import { named, Timestamp } from '../common.js';
+
+/** The engine contract version this build speaks. Bumped only for a change an older peer can't ignore. */
+export const ENGINE_CONTRACT_VERSION = 1;
+export const SUPPORTED_ENGINE_CONTRACT_VERSIONS = [1] as const;
+/** Every engine route lives under this prefix (on the engine's base URL). */
+export const ENGINE_API_PREFIX = '/engine/v1';
+/** Request header carrying the negotiated contract version on every call after hello. */
+export const ENGINE_CONTRACT_HEADER = 'x-roverqa-engine-contract';
+
+/** The highest version both lists hold, or null when they share none (control then treats the engine as down). */
+export function negotiateEngineContract(ours: readonly number[], theirs: readonly number[]): number | null {
+  const common = ours.filter((v) => theirs.includes(v));
+  return common.length ? Math.max(...common) : null;
+}
+
+const Version = z.number().int().positive();
+
+/** What the engine can do. Control uses only what both sides list. */
+export const ENGINE_CAPABILITIES = ['action_facts', 'leads', 'rave_plans', 'rave_reports'] as const;
+export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
+export type EngineCapability = z.infer<typeof EngineCapability>;
+
+/** Control → engine, first call (and after the engine restarts): the versions control speaks. */
+export const EngineHello = named(
+  'EngineHello',
+  z.object({
+    /** Control's own version, `ENGINE_CONTRACT_VERSION`. */
+    contract_version: Version,
+    supported_versions: z.array(Version).min(1),
+    /** Rover QA release of the control calling. */
+    control_version: z.string().min(1),
+  }),
+);
+export type EngineHello = z.infer<typeof EngineHello>;
+
+/** The engine's answer: the version it picked (the highest both support) and what it offers. */
+export const EngineHelloResponse = named(
+  'EngineHelloResponse',
+  z
+    .object({
+      contract_version: Version,
+      supported_versions: z.array(Version).min(1),
+      engine_version: z.string().min(1),
+      capabilities: z.array(EngineCapability),
+    })
+    .refine((r) => r.supported_versions.includes(r.contract_version), {
+      message: 'contract_version is one of supported_versions',
+      path: ['contract_version'],
+    }),
+);
+export type EngineHelloResponse = z.infer<typeof EngineHelloResponse>;
+
+/**
+ * How the engine says it is: `ok`, `degraded` (answers, but slower or with a capability off), `down`. Control adds
+ * `disabled` itself when settings turn the engine off: see engineHealthStatus (settings.ts).
+ */
+export const ENGINE_HEALTH_STATES = ['ok', 'degraded', 'down'] as const;
+export const EngineHealthState = named('EngineHealthState', z.enum(ENGINE_HEALTH_STATES));
+export type EngineHealthState = z.infer<typeof EngineHealthState>;
+
+export const EngineHealth = named(
+  'EngineHealth',
+  z.object({
+    status: EngineHealthState,
+    contract_version: Version,
+    engine_version: z.string().min(1),
+    /** One line: what was found. */
+    detail: z.string(),
+    checked_at: Timestamp,
+  }),
+);
+export type EngineHealth = z.infer<typeof EngineHealth>;
+
+export const ENGINE_ERROR_CODES = [
+  'bad_request',
+  'unauthorized',
+  'not_found',
+  'conflict',
+  'version_unsupported',
+  'unavailable',
+  'internal',
+] as const;
+
+/** Body of every non-2xx engine answer: the control API's error shape, plus the versions on `version_unsupported`. */
+export const EngineError = named(
+  'EngineError',
+  z.object({
+    error: z
+      .object({
+        code: z.enum(ENGINE_ERROR_CODES),
+        message: z.string(),
+        details: z.unknown().optional(),
+        request_id: z.string().optional(),
+        /** version_unsupported: the versions the engine speaks. */
+        supported_versions: z.array(Version).optional(),
+      })
+      .refine((e) => e.code !== 'version_unsupported' || (e.supported_versions?.length ?? 0) > 0, {
+        message: 'version_unsupported lists the supported versions',
+        path: ['supported_versions'],
+      }),
+  }),
+);
+export type EngineError = z.infer<typeof EngineError>;
