@@ -25,6 +25,7 @@ import {
   type EngineFindScreenRequest,
   EngineFindScreenResponse,
   EngineHealth,
+  type EngineHealthComponent,
   type EngineHello,
   EngineHelloResponse,
   type EngineIdentifyRequest,
@@ -34,6 +35,7 @@ import {
   EngineRecorded,
   type EngineSettings,
   EngineSteering,
+  EngineUsage,
   type EngineSteeringRequest,
   errorMessage,
   IngestFactsResponse,
@@ -143,6 +145,8 @@ export interface EngineCheck extends EngineProbe {
   engine_version: string | null;
   /** What the engine offers (the agreed hello); null when it wasn't reached. */
   capabilities: EngineCapability[] | null;
+  /** Its parts from GET /health (`perception`, ...); null when it wasn't reached or reports none. */
+  components: EngineHealthComponent[] | null;
 }
 
 interface Call<T> {
@@ -285,6 +289,12 @@ export class EngineClient {
     return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/promote`, body: { project_id: projectId }, response: Lead });
   }
 
+  /** What the engine spent on a project in a window (the `usage` capability): its perception's CPU time. */
+  usage(projectId: string, from: string, to: string): Promise<EngineUsage> {
+    const q = new URLSearchParams({ project_id: projectId, from, to });
+    return this.call({ method: 'GET', path: `/usage?${q}`, response: EngineUsage });
+  }
+
   /** A user dismissed a warning: the engine marks the lead dismissed, so it is never verified. Safe to repeat. */
   dismissLead(leadId: string, projectId: string): Promise<Lead> {
     return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/dismiss`, body: { project_id: projectId }, response: Lead });
@@ -296,7 +306,7 @@ export class EngineClient {
    */
   async check(): Promise<EngineCheck> {
     const s = this.o.settings();
-    const base = { enabled: s.enabled, engine_version: null, capabilities: null };
+    const base = { enabled: s.enabled, engine_version: null, capabilities: null, components: null };
     if (!s.enabled) return { ...base, health: null, reachable: false, detail: 'engine disabled' };
     try {
       const agreed = this.current() ?? (await this.doHello(true));
@@ -312,6 +322,7 @@ export class EngineClient {
         contract_version: agreed.contract_version,
         engine_version: h.engine_version,
         capabilities: agreed.capabilities,
+        components: h.components ?? null,
         detail: `${h.status}: ${h.detail || 'no detail'} (engine ${h.engine_version}, contract v${agreed.contract_version})`,
       };
     } catch (e) {
