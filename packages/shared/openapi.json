@@ -5833,6 +5833,52 @@
               },
               "type": {
                 "type": "string",
+                "const": "rave.attempt"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "attempt": {
+                    "$ref": "#/components/schemas/RaveAttempt"
+                  }
+                },
+                "required": [
+                  "attempt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
                 "const": "repro.analysis"
               },
               "payload": {
@@ -15563,6 +15609,162 @@
         ],
         "additionalProperties": false
       },
+      "RaveAttempt": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
+          },
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "strategy": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "strategy_kind": {
+            "$ref": "#/components/schemas/RaveStrategyKind"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "started_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "ended_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "reached_trigger": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "reproduced",
+              "not_reproduced",
+              "inconclusive"
+            ]
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RaveReasonCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": "object",
+            "properties": {
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/RaveConditionResult"
+                }
+              },
+              "fact_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "conditions"
+            ],
+            "additionalProperties": false
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImageRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImageRef"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frames": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ImageRef"
+                }
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "frames"
+            ],
+            "additionalProperties": false
+          },
+          "host_load": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan_id",
+          "finding_id",
+          "job_id",
+          "strategy",
+          "strategy_kind",
+          "index",
+          "started_at",
+          "ended_at",
+          "reached_trigger",
+          "outcome",
+          "reason_code",
+          "reason",
+          "observed",
+          "evidence",
+          "host_load"
+        ],
+        "additionalProperties": false
+      },
       "RaveCondition": {
         "oneOf": [
           {
@@ -15708,6 +15910,107 @@
             "additionalProperties": false
           }
         ]
+      },
+      "RaveConditionResult": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "before_after",
+              "element_fact",
+              "response_time",
+              "visual_question"
+            ]
+          },
+          "met": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "measured": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "met",
+          "detail",
+          "measured"
+        ],
+        "additionalProperties": false
+      },
+      "RaveEvidencePlan": {
+        "type": "object",
+        "properties": {
+          "show_path": {
+            "type": "string",
+            "enum": [
+              "shortest",
+              "full"
+            ]
+          },
+          "images": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "$ref": "#/components/schemas/ImageRef"
+                },
+                "caption": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "symptom",
+                    "symptom_before",
+                    "repro",
+                    "step",
+                    "timing"
+                  ]
+                },
+                "step": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "image",
+                "caption",
+                "role",
+                "step"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "show_path",
+          "images"
+        ],
+        "additionalProperties": false
       },
       "RavePlan": {
         "type": "object",
@@ -15918,6 +16221,207 @@
         ],
         "additionalProperties": false
       },
+      "RaveReasonCode": {
+        "type": "string",
+        "enum": [
+          "confirmed",
+          "partial",
+          "symptom_absent",
+          "path_broken",
+          "wrong_screen",
+          "job_lost",
+          "host_busy",
+          "deadline",
+          "app_unavailable",
+          "conflict",
+          "error"
+        ]
+      },
+      "RaveReport": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "type": "string",
+            "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
+          },
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/RaveVerdict"
+          },
+          "reason_code": {
+            "$ref": "#/components/schemas/RaveReasonCode"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          },
+          "winning_strategy": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "index": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "kind": {
+                    "$ref": "#/components/schemas/RaveStrategyKind"
+                  }
+                },
+                "required": [
+                  "index",
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "shortest_steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproStep"
+            }
+          },
+          "round": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "strategy": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "kind": {
+                    "$ref": "#/components/schemas/RaveStrategyKind"
+                  },
+                  "attempts_planned": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "confirm_min": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "strategy",
+                  "kind",
+                  "attempts_planned",
+                  "confirm_min"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RaveAttempt"
+            }
+          },
+          "hypotheses": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RaveRoundLog"
+            }
+          },
+          "evidence_plan": {
+            "$ref": "#/components/schemas/RaveEvidencePlan"
+          },
+          "finished_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "plan_id",
+          "finding_id",
+          "verdict",
+          "reason_code",
+          "reason",
+          "winning_strategy",
+          "shortest_steps",
+          "round",
+          "attempts",
+          "hypotheses",
+          "evidence_plan",
+          "finished_at"
+        ],
+        "additionalProperties": false
+      },
+      "RaveRoundLog": {
+        "type": "object",
+        "properties": {
+          "strategy": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "kind": {
+            "$ref": "#/components/schemas/RaveStrategyKind"
+          },
+          "hypothesis_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^hyp_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "reproduced": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "verdict": {
+            "$ref": "#/components/schemas/RaveVerdict"
+          },
+          "note": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "strategy",
+          "kind",
+          "hypothesis_id",
+          "summary",
+          "attempts",
+          "reproduced",
+          "verdict",
+          "note"
+        ],
+        "additionalProperties": false
+      },
       "RaveStrategy": {
         "type": "object",
         "properties": {
@@ -15983,6 +16487,15 @@
           "shortest_visible_path",
           "brain_hypothesis",
           "full_path"
+        ]
+      },
+      "RaveVerdict": {
+        "type": "string",
+        "enum": [
+          "reproduced",
+          "flaky",
+          "not_reproduced",
+          "inconclusive"
         ]
       },
       "Reaction": {

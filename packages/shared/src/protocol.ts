@@ -21,6 +21,7 @@ import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from
 import { ActionFact } from './engine/action-fact.js';
 import { Lead } from './engine/lead.js';
 import { RaveAssignment } from './engine/rave-plan.js';
+import { RaveAttempt } from './engine/rave-report.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
@@ -271,6 +272,8 @@ export const AgentMessage = named(
     durableMessage('element.outcome', z.object({ outcome: ElementOutcome })),
     durableMessage('route.edge_broken', z.object({ edge: RouteEdgeBroken })),
     durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
+    /** One attempt of an engine replay job (JobAssignment.rave), judged on the agent against the plan's conditions. */
+    durableMessage('rave.attempt', z.object({ attempt: RaveAttempt })),
     /** Answer to a repro-analysis job (JobAssignment.repro_analysis): the brain's candidates, best first. */
     durableMessage('repro.analysis', ReproAnalysisResult),
     /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
@@ -484,6 +487,7 @@ export const DURABLE_AGENT_MESSAGES = [
   'route.edge_broken',
   'repro.result',
   'repro.analysis',
+  'rave.attempt',
   'usage',
   'account_limits',
 ] as const satisfies readonly AgentMessageType[];
