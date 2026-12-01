@@ -226,15 +226,33 @@ export class DurableOutbox {
       `outbox: control already has seq ${lastAgentSeq} but this buffer only reached seq ${this.state.next_seq - 1}; ` +
         `${this.frames.length} waiting frame(s) renumbered from seq ${lastAgentSeq + 1}`,
     );
-    let seq = lastAgentSeq;
-    this.frames = this.frames.map((f) => {
+    this.state.acked_seq = lastAgentSeq;
+    this.renumber(this.frames);
+    // A state saved over a log that still has the old numbers would read those frames as acked at the next start.
+    if (this.compact()) this.saveState();
+  }
+
+  /**
+   * Drop the waiting frames `drop` picks (types the connected control doesn't take) and renumber the rest gaplessly
+   * after the acked seq, as control expects. Call after resumeFrom. Returns the dropped frames' types.
+   */
+  dropWaiting(drop: (frame: DurableFrame) => boolean): string[] {
+    const dropped = this.frames.filter((f) => drop(f.frame)).map((f) => f.frame.type);
+    if (dropped.length === 0) return [];
+    this.renumber(this.frames.filter((f) => !drop(f.frame)));
+    // As in resumeFrom: never save a state over a log that still has the old numbers.
+    if (this.compact()) this.saveState();
+    return dropped;
+  }
+
+  /** Keep `frames`, numbered gaplessly after the acked seq. */
+  private renumber(frames: typeof this.frames): void {
+    let seq = this.state.acked_seq;
+    this.frames = frames.map((f) => {
       const frame = { ...f.frame, seq: ++seq } as DurableFrame;
       return { frame, bytes: Buffer.byteLength(JSON.stringify(frame)) };
     });
-    this.state.acked_seq = lastAgentSeq;
     this.state.next_seq = seq + 1;
-    // A state saved over a log that still has the old numbers would read those frames as acked at the next start.
-    if (this.compact()) this.saveState();
   }
 
   /** Rewrite the log with only the unacked frames. False when that failed (the old log stays). */

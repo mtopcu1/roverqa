@@ -77,7 +77,7 @@ function runner(link: FakeLink, o: { facts?: boolean; target?: string } = {}) {
 const facts = (link: FakeLink) => (link.of('action.fact') as { fact: ActionFact }[]).map((p) => ActionFact.parse(p.fact));
 
 describe('replay action facts', () => {
-  it('one per replayed step, source replay, one session per attempt, frames stored', async () => {
+  it('one per replayed step, source replay, no session but one attempt per fresh browser, frames stored', async () => {
     const link = new FakeLink();
     await runner(link).run();
     const f = facts(link);
@@ -86,7 +86,10 @@ describe('replay action facts', () => {
       ['replay', 1, null, null, 'ok', 'exit', 'settled'],
       ['replay', 1, null, null, 'ok', 'exit', 'settled'],
     ]);
-    expect(f[0]!.session_id).not.toBe(f[1]!.session_id);
+    expect(f.map((x) => [x.session_id, x.attempt])).toEqual([
+      [null, 0],
+      [null, 1],
+    ]);
     expect(f[0]!.job_id).toBe(f[1]!.job_id);
     expect(f[0]!.action).toMatchObject({ kind: 'click', instruction: 'click Edit', target: 'Edit' });
     expect(f[0]!.located).toMatchObject({ prompt: 'Edit', center: [140, 50] });

@@ -1,5 +1,5 @@
 // Property tests for parsing untrusted engine payloads, like protocol.fuzz.test.ts does for frames: whatever arrives
-// (an `action.fact` or `rave.attempt` frame's payload from an agent, an engine answer over HTTP),
+// (an `action.fact` or `verify.attempt` frame's payload from an agent, an engine answer over HTTP),
 // `Schema.parse(JSON.parse(raw))` returns a value or throws a SyntaxError or a ZodError. Never a TypeError from a
 // refinement reading a field that isn't there, a RangeError, or a hang.
 import fc from 'fast-check';
@@ -13,9 +13,9 @@ import {
   EngineHelloResponse,
   EngineSettings,
   Lead,
-  RaveAttempt,
-  RavePlan,
-  RaveReport,
+  VerifyAttempt,
+  VerifyPlan,
+  VerifyReport,
 } from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 import { fuzz } from './helpers/fuzz.js';
@@ -25,9 +25,9 @@ type Json = unknown;
 const SAMPLES: Record<string, [z.ZodType, () => Json]> = {
   ActionFact: [ActionFact, () => engineFixture('action-fact')],
   Lead: [Lead, () => engineFixture('lead')],
-  RavePlan: [RavePlan, () => engineFixture('rave-plan')],
-  RaveReport: [RaveReport, () => engineFixture('rave-report')],
-  RaveAttempt: [RaveAttempt, () => (engineFixture('rave-report') as { attempts: Json[] }).attempts[0]],
+  VerifyPlan: [VerifyPlan, () => engineFixture('verify-plan')],
+  VerifyReport: [VerifyReport, () => engineFixture('verify-report')],
+  VerifyAttempt: [VerifyAttempt, () => (engineFixture('verify-report') as { attempts: Json[] }).attempts[0]],
   EngineHello: [EngineHello, () => engineFixture('engine-hello')],
   EngineHelloResponse: [EngineHelloResponse, () => engineFixture('engine-hello-response')],
   EngineHealth: [EngineHealth, () => engineFixture('engine-health')],

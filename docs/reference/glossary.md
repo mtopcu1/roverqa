@@ -78,8 +78,8 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Inconclusive** | A repro round that says nothing about the bug: no attempt reached the trigger (lost job, broken path, wrong screen, stuck at sign-in), or a timed replay ran on a busy host. Retried. |
 | **Repro layer** | What a bug needs, the path that verified the bug: `direct`, `recorded` (cause), `inferred` (cause) or `unexplained` (only the full recorded path). [findings.md](findings.md#layers) |
 | **Action fact** | One act and what the screen did after it, with its timing (`afc_…`). [engine-contract.md](engine-contract.md#action-fact) |
-| **Lead** | A possible bug an engine found in action facts; it reaches control as a suspect (`led_…`). [engine-contract.md](engine-contract.md#lead) |
-| **RAVE plan / report** | How an engine verifies one lead or suspect on a fresh app (`rvp_…`) / its verdict with the deciding round. [engine-contract.md](engine-contract.md#rave-plan) |
+| **Lead** | A possible bug an engine found in action facts; it reaches control on the suspect path, as a suspect or (from the app-versus-itself oracle) a warning. Its id is the engine's own. [engine-contract.md](engine-contract.md#lead) |
+| **Verification plan / report** | How an engine verifies one lead or suspect on a fresh app / its verdict with the deciding round. [engine-contract.md](engine-contract.md#verification-plan) |
 | **Short path / full path** | The shortest path that confirmed the bug (at least 2 of 3 replays by default) / everything the agent did up to the trigger. |
 | **Direct path** | The short path of the winning layer, shown first in every view. None while not computed, and none for **cause not found**. |
 | **Status line** | One line saying where a finding is: in the pipeline (`Queued · position 4`, `Repro · layer 1 · attempt 2/3 · running on agent-1`), else its status and direct path. [findings.md](../findings.md#the-status-line) |

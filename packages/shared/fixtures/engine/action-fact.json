@@ -11,13 +11,47 @@
     "kind": "click",
     "instruction": "Open the task WEB-6 from the list",
     "target": "the row of task WEB-6 'Set up analytics events' in the task list",
-    "input": { "text": null, "key": null, "scroll": null },
-    "credential_refs": []
+    "input": {
+      "text": null,
+      "key": null,
+      "scroll": null
+    },
+    "credential_refs": [],
+    "element": {
+      "element_id": "el-tasks-row-web6",
+      "match_score": 1,
+      "match_level": "same_element_same_state"
+    }
   },
-  "located": { "prompt": "the row of task WEB-6 'Set up analytics events' in the task list", "center": [640, 312], "rect": { "left": 248, "top": 296, "width": 784, "height": 32 }, "refined": false },
+  "located": {
+    "prompt": "the row of task WEB-6 'Set up analytics events' in the task list",
+    "center": [
+      640,
+      312
+    ],
+    "rect": {
+      "left": 248,
+      "top": 296,
+      "width": 784,
+      "height": 32
+    },
+    "refined": false
+  },
   "act_status": "ok",
-  "before": { "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d", "mime": "image/png", "width": 1280, "height": 720, "masked": false },
-  "after": { "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3", "mime": "image/png", "width": 1280, "height": 720, "masked": false },
+  "before": {
+    "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+    "mime": "image/png",
+    "width": 1280,
+    "height": 720,
+    "masked": false
+  },
+  "after": {
+    "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+    "mime": "image/png",
+    "width": 1280,
+    "height": 720,
+    "masked": false
+  },
   "timestamps": {
     "acted_at": "2026-11-24T10:04:12.250Z",
     "first_reaction_at": "2026-11-24T10:04:12.500Z",
@@ -25,8 +59,21 @@
   },
   "settle": "settled",
   "outcome": "exit",
-  "measure": { "settle_ms": 600, "grace_ms": 3000, "check_ms": 250 },
-  "environment": { "viewport": { "width": 1280, "height": 720, "device_scale_factor": 1 }, "app_version": "1.4.2", "host_load": 0.4 },
+  "measure": {
+    "settle_ms": 600,
+    "grace_ms": 3000,
+    "check_ms": 250
+  },
+  "environment": {
+    "viewport": {
+      "width": 1280,
+      "height": 720,
+      "device_scale_factor": 1
+    },
+    "app_version": "1.4.2",
+    "host_load": 0.4
+  },
   "before_observation_id": "obs_tb0006",
-  "after_observation_id": "obs_tb0007"
+  "after_observation_id": "obs_tb0007",
+  "attempt": null
 }

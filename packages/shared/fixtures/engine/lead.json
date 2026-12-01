@@ -2,29 +2,96 @@
   "id": "led_run1a1x014",
   "project_id": "prj_taskboard",
   "fact_id": "afc_run1a1x014",
+  "kind": "warning",
+  "status": "open",
+  "severity": "S3",
   "action": {
     "kind": "click",
     "instruction": "Delete task WEB-6",
     "target": "the Delete button in the row of task WEB-6 'Set up analytics events'",
-    "input": { "text": null, "key": null, "scroll": null },
-    "credential_refs": []
+    "input": {
+      "text": null,
+      "key": null,
+      "scroll": null
+    },
+    "credential_refs": [],
+    "element": {
+      "element_id": "el-tasks-row-web6-delete",
+      "match_score": 0.97,
+      "match_level": "same_element_same_state"
+    }
   },
   "before": {
     "screen_id": "scr_tasks",
+    "state_id": "st-tasks-search",
     "screen_name": "Tasks › List",
-    "conditions": ["a search is active", "the open-task counter shows 12"]
+    "overlay": null,
+    "view": {
+      "filter": "analytics",
+      "tab": "Open",
+      "sort": "priority",
+      "scroll": {
+        "x": 0,
+        "y": 0
+      },
+      "role": "member"
+    },
+    "causes": [
+      {
+        "fact_id": "afc_run1a1x012",
+        "summary": "typed analytics in the search box",
+        "confidence": 0.8
+      }
+    ],
+    "conditions": [
+      "a search is active",
+      "the open-task counter shows 12"
+    ]
   },
-  "expected": { "effect": "The task leaves the list and the open-task counter drops to 11" },
+  "expected": {
+    "effect": "The task leaves the list and the open-task counter drops to 11"
+  },
   "observed": {
     "effect": "The task leaves the list; the counter stays at 12",
-    "measurement": { "metric": "counter_value", "value": 12, "unit": null }
+    "measurement": {
+      "metric": "counter_value",
+      "value": 12,
+      "unit": null
+    }
   },
   "evidence": {
-    "before": { "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d", "mime": "image/png", "width": 1280, "height": 720, "masked": false },
-    "after": { "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3", "mime": "image/png", "width": 1280, "height": 720, "masked": false },
-    "frames": []
+    "before": {
+      "sha256": "57fb337b7cefd87de625addc6964bca3661b6aebe1474ef4627e1cec8906998d",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+    },
+    "after": {
+      "sha256": "2ebd6a7a35aa37da999d3c51236ed62bc76806693dc11a39412dbd4e8e04c4f3",
+      "mime": "image/png",
+      "width": 1280,
+      "height": 720,
+      "masked": false
+    },
+    "frames": [],
+    "timings": {
+      "acted_at": "2026-11-24T10:06:38.000Z",
+      "first_reaction_at": "2026-11-24T10:06:38.200Z",
+      "settled_at": "2026-11-24T10:06:39.000Z"
+    }
   },
-  "confidence": { "score": 0.86, "reason_code": "consistent_history" },
-  "oracle": { "layer": "app_vs_itself", "match_level": "same_screen", "history": { "seen": 9, "agreeing": 9 } },
+  "confidence": {
+    "score": 0.86,
+    "reason_code": "consistent_history"
+  },
+  "oracle": {
+    "layer": "app_vs_itself",
+    "match_level": "same_element_same_state",
+    "history": {
+      "seen": 9,
+      "agreeing": 9
+    }
+  },
   "raised_at": "2026-11-24T10:06:40.000Z"
 }

@@ -8,6 +8,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
+  AGENT_MESSAGE_TYPES,
   AGENT_WS_PATH,
   AgentMessage,
   CloseCode,
@@ -24,6 +25,7 @@ import {
   type RpcMethod,
   type RpcParams,
   SUPPORTED_PROTOCOL_VERSIONS,
+  UnknownAgentFrame,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
 import type { ZodError, z } from 'zod';
@@ -81,6 +83,7 @@ interface Conn extends TransportConn {
 }
 
 const DURABLE = new Set<string>(DURABLE_AGENT_MESSAGES);
+const KNOWN = new Set<string>(AGENT_MESSAGE_TYPES);
 /**
  * An agent that reports idle (no job) this many heartbeats in a row while control has a started job on it lost that
  * job (restarted container, crash): the job fails instead of blocking the agent and the queue forever.
@@ -218,7 +221,16 @@ export class AgentHub implements AgentLink {
 
   private async onFrame(c: Conn, raw: string): Promise<void> {
     if (c.closed) return;
-    const msg = AgentMessage.parse(JSON.parse(raw));
+    const data: unknown = JSON.parse(raw);
+    const parsed = AgentMessage.safeParse(data);
+    if (!parsed.success) {
+      // A frame type this build doesn't know (a newer agent's) is acked and dropped, not a protocol error: closing
+      // would make the agent resend it forever. A known type with a bad payload still closes the connection.
+      const other = UnknownAgentFrame.safeParse(data);
+      if (c.agentId && other.success && !KNOWN.has(other.data.type)) return this.onUnknownFrame(c, other.data);
+      throw parsed.error;
+    }
+    const msg = parsed.data;
     if (!c.agentId) {
       if (msg.type !== 'hello') throw new Error(`expected hello, got ${msg.type}`);
       return this.onHello(c, msg);
@@ -322,6 +334,8 @@ export class AgentHub implements AgentLink {
       heartbeat_interval_ms: this.d.heartbeatMs(),
       last_agent_seq: row.last_agent_seq,
       server_time: now,
+      // The agent sends a frame added after protocol 1 (OPTIONAL_AGENT_FRAMES) only when it is listed here.
+      accepted_frames: [...DURABLE_AGENT_MESSAGES],
     });
     // Resume: everything the agent hasn't processed yet, in order.
     this.markAcked(agentId, h.resume.last_control_seq);
@@ -419,14 +433,37 @@ export class AgentHub implements AgentLink {
 
   // ------------------------------------------------------------------------------------------- durable inbound
 
-  private async onDurable(c: Conn, msg: AgentMsg & { seq: number }): Promise<void> {
-    const agentId = c.agentId!;
-    const last = one<{ last_agent_seq: number }>(this.d.db, 'SELECT last_agent_seq FROM agents WHERE id = ?', agentId)!.last_agent_seq;
-    if (msg.seq <= last) {
+  /** Seq check of a durable frame: false (and acked again) for one already processed; throws on a gap. */
+  private isNext(c: Conn, seq: number): boolean {
+    const last = one<{ last_agent_seq: number }>(this.d.db, 'SELECT last_agent_seq FROM agents WHERE id = ?', c.agentId!)!.last_agent_seq;
+    if (seq <= last) {
       this.send(c, 'ack', { up_to_seq: last });
+      return false;
+    }
+    if (seq !== last + 1) throw new Error(`seq gap: expected ${last + 1}, got ${seq}`);
+    return true;
+  }
+
+  /** A frame type this build doesn't know: a durable one is acked and dropped, any other ignored. */
+  private onUnknownFrame(c: Conn, frame: UnknownAgentFrame): void {
+    const agentId = c.agentId!;
+    if (frame.seq === undefined) {
+      this.log('debug', 'ignored an agent frame of a type this control does not know', { agent_id: agentId, type: frame.type });
       return;
     }
-    if (msg.seq !== last + 1) throw new Error(`seq gap: expected ${last + 1}, got ${msg.seq}`);
+    if (!this.isNext(c, frame.seq)) return;
+    this.log('warn', 'dropped a durable agent frame of a type this control does not know', {
+      agent_id: agentId,
+      type: frame.type,
+      seq: frame.seq,
+    });
+    this.d.db.prepare('UPDATE agents SET last_agent_seq = ? WHERE id = ?').run(frame.seq, agentId);
+    this.send(c, 'ack', { up_to_seq: frame.seq });
+  }
+
+  private async onDurable(c: Conn, msg: AgentMsg & { seq: number }): Promise<void> {
+    const agentId = c.agentId!;
+    if (!this.isNext(c, msg.seq)) return;
     // A message about someone else's job is dropped but still acked, so it cannot wedge the agent's outbox.
     let outside: string | null = null;
     try {
@@ -538,6 +575,10 @@ export class AgentHub implements AgentLink {
         return;
       case 'route.edge_broken':
         map.recordEdgeBroken(msg.payload.edge);
+        return;
+      case 'action.fact':
+      case 'verify.attempt':
+        // Accepted (listed in welcome) and acked; nothing in control consumes them yet.
         return;
     }
   }

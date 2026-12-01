@@ -109,4 +109,21 @@ describe('durable outbox', () => {
     expect(a.pending().map((f) => f.seq)).toEqual([3]);
     expect(a.enqueue('job.accepted', { job_id: 'job_test0001' }).seq).toBe(4);
   });
+
+  it('drops waiting frames of a type control does not take and renumbers the rest gaplessly, across a restart', () => {
+    const d = dir();
+    const a = new DurableOutbox(d);
+    a.enqueue('job.accepted', { job_id: 'job_test0001' });
+    a.enqueue('job.status', { job_id: 'job_test0001', status: 'running', detail: null });
+    a.enqueue('job.accepted', { job_id: 'job_test0002' });
+    a.enqueue('job.status', { job_id: 'job_test0002', status: 'running', detail: null });
+    a.resumeFrom(1);
+    expect(a.dropWaiting((f) => f.type === 'job.status')).toEqual(['job.status', 'job.status']);
+    expect(a.pending().map((f) => [f.seq, f.type])).toEqual([[2, 'job.accepted']]);
+    expect(a.dropWaiting(() => false)).toEqual([]);
+    expect(a.enqueue('job.accepted', { job_id: 'job_test0003' }).seq).toBe(3);
+    const b = new DurableOutbox(d);
+    expect(b.pending().map((f) => f.seq)).toEqual([2, 3]);
+    expect(b.enqueue('job.accepted', { job_id: 'job_test0004' }).seq).toBe(4);
+  });
 });

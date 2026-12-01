@@ -215,6 +215,8 @@ export class ReproRunner {
   private target: Target | null = null;
   /** The current step's input, for its action fact; null when the step made none (a setup action, a scroll). */
   private act: StepAct | null = null;
+  /** Fresh browsers so far: the next one's fact `attempt`. */
+  private freshBrowsers = 0;
   private plan: Plan;
 
   constructor(private readonly d: ReproDeps) {
@@ -689,14 +691,14 @@ export class ReproRunner {
     return new SharedHands({
       // The settle wait runs in the hands, on their clock, as in discovery (not in the Playwright driver).
       port: credentialHands(asReplayDriver(await this.d.makeHands()), this.creds),
-      // Each fresh browser is one fact session (`seq` from 1): a repro job has no session of its own.
+      // A repro job has no session: each fresh browser is one fact attempt (`seq` from 1).
       ...(this.d.facts === false
         ? {}
         : {
             facts: replayFacts(this.d.link, {
               projectId: a.job.project_id,
               jobId: a.job.id,
-              sessionId: newId('session'),
+              attempt: this.freshBrowsers++,
               buildId: a.pinning.build_id,
             }),
             putBlob: (sha256: string, png: Buffer, mime: string) => this.d.link.putBlob(sha256, png, mime),
