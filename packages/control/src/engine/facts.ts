@@ -44,15 +44,27 @@ export class EngineFacts {
     private readonly log: Logger = () => {},
   ) {}
 
-  /** Stores a fact for the engine (idempotent by id). Nothing while the engine is disabled. */
+  /**
+   * Stores a fact for the engine (idempotent by id), and where it came from (engine_fact_refs: a lead about it becomes
+   * a suspect on that session and step). Nothing while the engine is disabled.
+   */
   take(fact: ActionFact): void {
     if (!this.engine.enabled) return;
-    this.db
-      .prepare(
-        `INSERT INTO engine_fact_outbox (fact_id, project_id, stream, seq, fact_json, received_at)
-         VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fact_id) DO NOTHING`,
-      )
-      .run(fact.id, fact.project_id, factStream(fact), fact.seq, JSON.stringify(fact), this.clock.now().toISOString());
+    const at = this.clock.now().toISOString();
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO engine_fact_outbox (fact_id, project_id, stream, seq, fact_json, received_at)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fact_id) DO NOTHING`,
+        )
+        .run(fact.id, fact.project_id, factStream(fact), fact.seq, JSON.stringify(fact), at);
+      this.db
+        .prepare(
+          `INSERT INTO engine_fact_refs (fact_id, project_id, job_id, session_id, step_id, received_at)
+           VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (fact_id) DO NOTHING`,
+        )
+        .run(fact.id, fact.project_id, fact.job_id, fact.session_id, fact.step_id, at);
+    })();
   }
 
   waiting(): number {
@@ -162,6 +174,7 @@ export class EngineFacts {
   /** Drops facts past FACT_MAX_AGE_MS, then the oldest past FACT_MAX_WAITING. */
   private expire(): number {
     const cutoff = new Date(this.clock.now().getTime() - FACT_MAX_AGE_MS).toISOString();
+    this.db.prepare('DELETE FROM engine_fact_refs WHERE received_at < ?').run(cutoff);
     let n = this.db.prepare('DELETE FROM engine_fact_outbox WHERE received_at < ?').run(cutoff).changes;
     const over = this.waiting() - FACT_MAX_WAITING;
     if (over > 0)
