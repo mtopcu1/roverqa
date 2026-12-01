@@ -206,16 +206,17 @@ export class ReproRunner {
 
   /**
    * One recorded action at the place its description is found now (hands.act, a recorded action). Returns an error
-   * when the target isn't there, else the located pointer action.
+   * when the target isn't there, else its input moment (after the locate) and the located pointer action.
    */
-  private async performLocated(h: Driver, a: ReplayAction, step: number): Promise<string | Target | null> {
+  private async performLocated(h: Driver, a: ReplayAction, step: number): Promise<string | { inputAt: number; target: Target | null }> {
     const r = await h.act({ kind: 'recorded', action: a, locateWithinMs: this.graceMs }, { timeoutMs: this.d.assignment.timeouts.act_ms });
     if (r.error) return r.error;
     const at = r.located;
-    if (!at || !a.locate_prompt) return null;
+    if (!at || !a.locate_prompt) return { inputAt: r.inputAt, target: null };
     if (step >= 0)
       this.located.push({ step, action_type: a.action_type, locate_prompt: a.locate_prompt, center: at.center, rect: at.rect });
-    return POINTER.has(a.action_type) ? { action: a, prompt: a.locate_prompt, center: at.center, rect: at.rect } : null;
+    const target = POINTER.has(a.action_type) ? { action: a, prompt: a.locate_prompt, center: at.center, rect: at.rect } : null;
+    return { inputAt: r.inputAt, target };
   }
 
   /**
@@ -291,7 +292,7 @@ export class ReproRunner {
 
   /**
    * A step's actions, located by description, or as an AI step. Returns the input moment of the last one (`t0`: a
-   * located action's start; an AI step's from its dump, see `inputMoment`), or an error.
+   * located action's, after its vision locate; an AI step's from its dump, see `inputMoment`), or an error.
    */
   private async perform(h: Driver, s: ReproStep, ai: boolean, index: number): Promise<{ t0: number; target?: Target | null } | string> {
     const actions = s.actions ?? [];
@@ -299,11 +300,12 @@ export class ReproRunner {
     if (!ai && ReproRunner.locatable(actions)) {
       let target: Target | null = null;
       for (const a of actions) {
-        t0 = this.now();
         const r = await this.performLocated(h, a, index);
         if (typeof r === 'string') return r;
+        // Response times count from the input, not from before the locate (Rover's own vision call).
+        t0 = r.inputAt;
         // The last action decides: a key press after the click leaves no single element to prove.
-        target = r;
+        target = r.target;
       }
       return { t0, target };
     }
