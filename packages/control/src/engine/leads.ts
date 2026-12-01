@@ -24,6 +24,7 @@ import {
   Lead,
   type Logger,
   leadGoesToVerification,
+  leadGroupKey,
   leadKind,
   SuspectReport,
   type SymptomKind,
@@ -119,6 +120,15 @@ export class EngineLeads {
     return this.list(projectId, 'warning');
   }
 
+  /** Every stored lead of a project, whatever its status, oldest first (the Leads inbox). */
+  all(projectId: string): StoredLead[] {
+    return all<RowOf<'engine_leads'>>(
+      this.db,
+      'SELECT * FROM engine_leads WHERE project_id = ? ORDER BY raised_at, lead_id',
+      projectId,
+    ).map(storedLead);
+  }
+
   list(projectId: string, status: StoredLeadStatus): StoredLead[] {
     return all<RowOf<'engine_leads'>>(
       this.db,
@@ -169,6 +179,44 @@ export class EngineLeads {
       if (state === 'pending') await this.tellDismissal(prev.lead, true);
     }
     return this.warning(projectId, leadId);
+  }
+
+  /**
+   * A user sends a lead to verification (Leads › Send to verification): a warning is promoted in the engine (promote);
+   * a lead held back by the cap, or one a user dismissed, is verified anyway. A lead at verification already is left.
+   */
+  async verify(projectId: string, leadId: string): Promise<StoredLead> {
+    const prev = this.projectLead(projectId, leadId);
+    if (leadKind(prev.lead) === 'warning') return this.promote(projectId, leadId);
+    if (prev.status !== 'capped' && prev.status !== 'dismissed') return prev;
+    if (prev.lead.status === 'dismissed') throw conflict(`lead ${leadId} is dismissed in the engine: it is never verified`);
+    this.db.prepare(`UPDATE engine_leads SET status = 'capped', ${NO_DISMISSAL} WHERE lead_id = ?`).run(leadId);
+    await this.handle(prev.lead, true);
+    return this.projectLead(projectId, leadId);
+  }
+
+  /**
+   * A user dismisses a lead (Leads › Dismiss): a warning as `dismiss` does, told to the engine; a lead held back by the
+   * cap is kept dismissed in control (the engine verifies only the warnings it is asked to). A lead at verification
+   * can't be dismissed: its finding decides.
+   */
+  async dismissLead(projectId: string, leadId: string): Promise<StoredLead> {
+    const prev = this.projectLead(projectId, leadId);
+    if (leadKind(prev.lead) === 'warning') return this.dismiss(projectId, leadId);
+    if (prev.status === 'dismissed') return prev;
+    if (prev.status !== 'capped')
+      throw conflict(`lead ${leadId} is at verification already${prev.finding_id ? ` (finding ${prev.finding_id})` : ''}`);
+    this.db
+      .prepare(`UPDATE engine_leads SET status = 'dismissed', note = NULL, updated_at = ?, ${NO_DISMISSAL} WHERE lead_id = ?`)
+      .run(this.now(), leadId);
+    return this.projectLead(projectId, leadId);
+  }
+
+  /** A project's stored lead, any layer; 404 for another project's. */
+  private projectLead(projectId: string, leadId: string): StoredLead {
+    const prev = this.get(leadId);
+    if (!prev || prev.lead.project_id !== projectId) throw notFound('lead', leadId);
+    return prev;
   }
 
   /** A project's stored warning (an app-versus-itself lead, whatever its status); 404 for anything else. */
@@ -318,8 +366,8 @@ export class EngineLeads {
       .run(projectId, cursor, this.now());
   }
 
-  /** Stores one lead (idempotent by id) and, when it goes to verification, its suspect. */
-  private async handle(lead: Lead): Promise<StoredLeadStatus> {
+  /** Stores one lead (idempotent by id) and, when it goes to verification, its suspect. `sent`: a user sent it (no cap). */
+  private async handle(lead: Lead, sent = false): Promise<StoredLeadStatus> {
     const prev = one<RowOf<'engine_leads'>>(this.db, 'SELECT * FROM engine_leads WHERE lead_id = ?', lead.id);
     if (prev?.finding_id) {
       // Already a finding: the findings flow owns it now. Keep the engine's latest copy only.
@@ -350,9 +398,9 @@ export class EngineLeads {
       group_key: leadGroupKey(lead),
     };
     const head = this.groupHead(lead, at.group_key);
-    // A warning a user filed is always verified, and a sighting needs no verification of its own; the engine's other
-    // leads only up to the cap per run and screen.
-    if (lead.status !== 'promoted' && !head) {
+    // A lead a user filed or sent is always verified, and a sighting needs no verification of its own; the engine's
+    // other leads only up to the cap per run and screen.
+    if (lead.status !== 'promoted' && !head && !sent) {
       const limit = this.projects?.project(lead.project_id).engine_lead_suspects_per_screen ?? DEFAULT_ENGINE_LEAD_SUSPECTS_PER_SCREEN;
       if (this.suspectsAt(lead.project_id, at) >= limit) {
         const note = `${limit} engine lead${limit === 1 ? '' : 's'} on this screen in this run went to verification already (Project.engine_lead_suspects_per_screen)`;
@@ -475,26 +523,6 @@ interface LeadPlace {
   run_id: string;
   screen_id: string | null;
   group_key: string;
-}
-
-const words = (s: string) =>
-  s
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
-    .trim();
-
-/**
- * A lead's group: the screen it is about, the rule (or question) that judged it and what it measured, plus, for a
- * change, the element acted on. The engine raises the same lead again from every fact that shows it; one group is one
- * bug, so the leads after the first are sightings of its finding.
- */
-function leadGroupKey(lead: Lead): string {
-  const b = lead.before;
-  const screen = b.screen_id ?? b.state_id ?? `name:${words(b.screen_name ?? '')}`;
-  const o = lead.oracle;
-  const rule = o.layer === 'ruleset' ? `rule:${o.rule_id}` : o.layer === 'intuition' ? `intuition:${words(o.question)}` : o.layer;
-  const element = lead.evidence.after ? (lead.action.element?.element_id ?? words(lead.action.target ?? '')) : '';
-  return [screen, b.overlay ?? '', rule, lead.observed.measurement.metric, element].join('|');
 }
 
 function storedLead(r: RowOf<'engine_leads'>): StoredLead {
