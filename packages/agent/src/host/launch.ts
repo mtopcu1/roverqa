@@ -1,7 +1,7 @@
 // `roverqa-agent warm`: a warm container (docs/app-modes.md#warm-containers) boots its app ahead of time, then its agent
 // waits here for a job. The host supervisor writes the job's launch file (agent token, name, control URL, env) into the
 // container when a job takes it; the agent reads it once, deletes it and runs that one job like `run --once`.
-import { readFile, rm } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { errorMessage } from '@roverqa/shared';
 import { z } from 'zod';
@@ -50,6 +50,15 @@ export async function waitForLaunch(file: string, o: WaitOptions = {}): Promise<
   }
 }
 
+/**
+ * Tell the host this warm container is ready (its app answered, this agent runs): the file the host checks before a job
+ * may take the container (ROVERQA_WARM_READY_FILE). A file that can't be written leaves the agent's log line as the sign.
+ */
+export async function markReady(file: string | undefined, now = () => new Date()): Promise<void> {
+  if (!file) return;
+  await writeFile(file, `${now().toISOString()}\n`, { mode: 0o644 }).catch(() => {});
+}
+
 /** The job's settings into the environment the agent's config is read from. */
 export function applyLaunch(l: WarmLaunch, env: NodeJS.ProcessEnv): void {
   Object.assign(env, l.env);
@@ -57,4 +66,5 @@ export function applyLaunch(l: WarmLaunch, env: NodeJS.ProcessEnv): void {
   env.ROVERQA_AGENT_NAME = l.agent_name;
   env.ROVERQA_CONTROL_URL = l.control_url;
   delete env.ROVERQA_LAUNCH_FILE;
+  delete env.ROVERQA_WARM_READY_FILE;
 }
