@@ -141,6 +141,22 @@ describe('runs and agents', () => {
     expect(splitAgents(agents, now, 'agt_old').shown.map((x) => x.id)).toContain('agt_old');
     expect(splitAgents([], now)).toEqual({ shown: [], offline: [] });
   });
+  it('a finished single-use agent is history at once: not shown, not counted, but kept behind the toggle', () => {
+    const now = Date.parse('2026-11-26T12:00:00Z');
+    const seen = new Date(now - 60_000).toISOString();
+    const agents = [
+      { id: 'agt_busy', status: 'busy' as const, current_job_id: 'job_1', last_heartbeat_at: seen },
+      { id: 'agt_done', status: 'offline' as const, current_job_id: null, last_heartbeat_at: seen, finished_at: seen },
+      { id: 'agt_left', status: 'offline' as const, current_job_id: null, last_heartbeat_at: seen, finished_at: null },
+    ];
+    const { shown, offline } = splitAgents(agents, now);
+    // "Agents running 1 / 2": the finished one is not part of the fleet any more.
+    expect(shown.map((x) => x.id)).toEqual(['agt_busy', 'agt_left']);
+    expect(offline.map((x) => x.id)).toEqual(['agt_done']);
+    expect(splitAgents(agents, now, 'agt_done').shown.map((x) => x.id)).toContain('agt_done');
+    expect(agentBadge({ status: 'offline', finished_at: seen }, null)).toEqual({ label: 'Finished', tone: 'neutral' });
+    expect(agentBadge({ status: 'offline' }, null).label).toBe('Offline');
+  });
   it('numbers runs by creation order and computes the planned end', () => {
     const running = b.runs.find((r) => r.status === 'running')!;
     expect(runNumber(running, b.runs, b.runs.length)).toBe(3);

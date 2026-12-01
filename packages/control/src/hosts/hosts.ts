@@ -731,7 +731,7 @@ export class Hosts {
     this.d.db.transaction(() => {
       // Only this slot: by then the job may hold a new one (requeued and placed again).
       this.d.db.prepare('DELETE FROM host_slots WHERE job_id = ? AND agent_id = ?').run(s.job_id, s.agent_id);
-      this.d.db.prepare("UPDATE agents SET status = 'offline', current_job_id = NULL WHERE id = ?").run(s.agent_id);
+      this.d.store.finishAgent(s.agent_id, this.now());
     })();
   }
 

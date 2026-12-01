@@ -77,6 +77,7 @@ stateDiagram-v2
 | Start deadline | 2.5 min on the host (`START_DEADLINE_MS`): a start still waiting for its image pull is reported as failed and its container is never created; its job goes back to the queue (an executor loss). The pull goes on, so the next start uses the image |
 | Order | Starts and stops are ordered per job. Different jobs run side by side: a slow pull or stop of one job doesn't hold another. A stop for a job that is already stopping joins it |
 | Stop | `docker stop` with the grace control sends. If it fails or hasn't returned after grace + 30 s, the supervisor runs `docker kill` |
+| Agent record | Control registers one agent per job container (`<host>-<n>`, its own token). Once the container is gone, control revokes the token and sets the agent's `finished_at`: it never comes back. The dashboard keeps finished agents behind **+N offline** for history, and leaves them out of the overview's **Agents running** total |
 
 Labels on the containers the supervisor creates:
 
