@@ -26,6 +26,7 @@ import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, per
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
+import { MissionTracker } from '../explore/mission.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import type { Expectation } from '../explore/verify.js';
@@ -104,6 +105,8 @@ export interface SessionContext {
   credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
+  /** The mission's goal (mission mode): its checklist is tracked and checked at done(). */
+  missionGoal?: string | null;
   cost: VisionCostPolicy;
   /** `grace_ms` missing = no grace period (the second click follows the first after-screenshot at once). */
   timeouts: ActTimeouts;
@@ -135,6 +138,10 @@ export class SessionHost {
   private stopRequested = false;
   /** Set when the brain called done(). */
   doneResult: McpToolInput<'done'> | null = null;
+  /** The mission's checklist from its goal (explore/mission.ts); empty outside mission mode. */
+  readonly mission: MissionTracker;
+  /** done() already sent the brain back once for the mission's missing checks. */
+  private missionChecksAsked = false;
   /** Tool calls handled (for the continuation loop's idle detection and the heartbeat). */
   toolCalls = 0;
   private busy: Promise<unknown> = Promise.resolve();
@@ -165,6 +172,7 @@ export class SessionHost {
     private readonly now: () => number = Date.now,
   ) {
     this.steps = new StepRecorder(ctx);
+    this.mission = new MissionTracker(ctx.mode === 'mission' ? ctx.missionGoal : null);
     this.observer = new Observer({
       ctx,
       vision,
@@ -211,6 +219,7 @@ export class SessionHost {
       steps: this.steps,
       planShots: (draft, mapped, refHash, offset) => this.observer.planShots(draft, mapped, refHash, offset),
       facts: discoveryFacts(this.link, ctx),
+      ...(ctx.log ? { log: ctx.log } : {}),
     });
   }
 
@@ -324,9 +333,41 @@ export class SessionHost {
       case 'done':
         // Mission mode only: discovery ends on its timespan or a stop, never because the brain feels done.
         if (this.ctx.mode !== 'mission') return { acknowledged: false };
-        this.doneResult = args as McpToolInput<'done'>;
-        return { acknowledged: true };
+        return this.done(args as McpToolInput<'done'>);
     }
+  }
+
+  /**
+   * The mission's end. A mission declared completed while checks its goal asks for are missing is sent back once with
+   * them: do them, or call done() again and say why. Whatever is still missing then goes into the summary, so the
+   * job's result says what wasn't checked instead of passing over it.
+   */
+  private done(a: McpToolInput<'done'>): McpToolOutput<'done'> {
+    const missing = this.mission.missing().map((c) => c.text);
+    if (missing.length && a.outcome === 'completed' && !this.missionChecksAsked) {
+      this.missionChecksAsked = true;
+      this.count('mission.checks_missing');
+      return { acknowledged: false, missing_checks: missing };
+    }
+    if (missing.length) this.count('mission.ended_with_missing_checks');
+    this.doneResult = missing.length ? { ...a, summary: `${a.summary} [mission checks not done: ${missing.join('; ')}]` } : a;
+    return { acknowledged: true };
+  }
+
+  /** What the mission checklist reads from the screen the session is on now. */
+  private noteMissionScreen(): void {
+    const o = this.observer.last;
+    if (!o || !this.mission.checks.length) return;
+    const d = o.description;
+    this.mission.noteScreen({
+      name: o.location.name,
+      area: d.app_area,
+      title: d.title,
+      nav: d.nav_selected,
+      overlay: d.overlay,
+      regions: d.regions,
+      controls: d.primary_controls,
+    });
   }
 
   /**
@@ -483,6 +524,7 @@ export class SessionHost {
         error: null,
       },
     );
+    this.noteMissionScreen();
     return this.view(o, draft.seq);
   }
 
@@ -596,6 +638,8 @@ export class SessionHost {
       result,
     );
     this.actPipeline.fact(draft.id, r, { instruction, browser }, before, outcomeClass, [prevObs?.id, o?.observation.id]);
+    if (tool === 'act') this.mission.noteAct(instruction, r.outcome.status !== 'failed' && outcomeClass !== 'inert');
+    this.noteMissionScreen();
     this.recordAct(draft.id, instruction, r, before, verification, prevObs, o?.location.screen_id ?? run.cheapCheck?.screenId ?? null);
     this.steering.renewClaim();
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
@@ -983,6 +1027,7 @@ export class SessionHost {
         after: { png: shot.png, ref: shot.ref },
         screenId: o.location.screen_id,
       });
+    this.noteMissionScreen();
     return this.view(o, draft.seq);
   }
 

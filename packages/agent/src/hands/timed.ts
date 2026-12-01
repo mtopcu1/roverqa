@@ -23,6 +23,9 @@ export function browserActionOf(instruction: string): BrowserAction | null {
   return null;
 }
 
+/** Device actions that send no input to the page: no reaction to watch, no input of the act. */
+export const NOT_INPUT = new Set(['Sleep', 'Finished', 'Assert']);
+
 /** Instructions that legitimately change nothing visible (pressing Escape on a plain screen, a hover, a wait). */
 export function mayBeInvisible(instruction: string): boolean {
   return /^\s*(?:press\s+(?:escape|esc|tab|shift)\b|hover\b|move the (?:mouse|pointer)\b|wait\b|scroll\b)/i.test(instruction);
@@ -42,6 +45,17 @@ const centreIn = (a: Rect, b: Rect, pad: number) => {
   const y = a.top + a.height / 2;
   return x >= b.left - pad && x <= b.left + b.width + pad && y >= b.top - pad && y <= b.top + b.height + pad;
 };
+
+const promptKey = (p: string | null | undefined) => (p ?? '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * Did two pointer sub-steps hit the same element? Where both were located, one's centre lies on the other's rect (the
+ * same description on two rows is two elements); otherwise the same description.
+ */
+export function sameTarget(a: SubStep, b: SubStep): boolean {
+  if (a.rect && b.rect) return centreIn(b.rect, a.rect, 4) || centreIn(a.rect, b.rect, 4);
+  return !!a.locate_prompt && promptKey(a.locate_prompt) === promptKey(b.locate_prompt);
+}
 
 /**
  * Did the deep-locate retry hit the same element as the first try? Then a first try with no visible effect was a real

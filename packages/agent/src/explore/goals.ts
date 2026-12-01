@@ -3,7 +3,7 @@
 // false positives cost the brain one retry with a hint.
 
 /** Verbs that start a new interaction. */
-const ACTION_VERBS =
+export const ACTION_VERBS =
   'click|tap|press|open|go|navigate|visit|select|choose|pick|type|enter|fill|input|write|clear|check|uncheck|tick|toggle|switch|enable|disable|submit|save|delete|remove|add|create|edit|change|rename|drag|drop|hover|scroll|search|close|dismiss|cancel|confirm|log|sign|expand|collapse|upload|set|mark|sort|filter|invite|assign|move|find|return|use';
 
 /** A second clause that only finishes the first interaction (submit, confirm, pick from the opened list). */
