@@ -232,6 +232,30 @@ Check it works: the finding's badge reads **Finding the shortest path**, then a 
 > [!NOTE]
 > Layers 2 and 3 ask the brain, which runs on an agent. Each analysis is one brain call, recorded under **Usage**. Turn the analysis off with `findings.repro_layers.enabled` ([settings](reference/findings.md#settings)).
 
+### Read the engine's verification
+
+With an engine enabled, a finding shows how the engine verified it, right under its title.
+
+| Part | What you see |
+|---|---|
+| **Verdict** | Reproduced, Flaky, Not reproduced or Inconclusive, with how many attempts on a fresh app showed the bug. **What the verdicts mean** explains all four. |
+| **Cause** | The reason in plain words, the trigger step and, when one won, the cause hypothesis. **Details** shows the reason as stored. |
+| **Strategies** | Each strategy in the order the engine tries them: **Used**, **Tried**, **Skipped**, or **Running** while it verifies. |
+| **Attempts** | One row per fresh app copy: steps reached, result and host load. A busy host is flagged. |
+| **Broken step** | Only when a step could not be done: which step, the strategies tried after it, and whether one got past it. |
+| **Trigger: before and after** | The app right before and right after the trigger step. |
+
+The engine's shortest steps are the direct path until a cause analysis finds one. The full path stays collapsed. On a phone, **Open issue** (or **Create GitHub issue**) and **Re-run repro** stay at the bottom of the screen.
+
+Read the same data with the API (bash):
+
+```bash
+curl -s "<CONTROL_URL>/api/v1/findings/<FINDING_ID>/verification" -H "authorization: Bearer <API_TOKEN>" | jq '.state, .report.verdict'
+```
+- `<FINDING_ID>`: the finding's id, from its URL in the dashboard.
+
+`state` is `none` when the engine did not verify the finding.
+
 ## Download the repro as PDF
 
 Every finding has its repro as one PDF: handy to attach to a ticket, or to read offline. In the dashboard: **Download all as PDF** on the finding. The sample data (`--mode fixtures`) builds the same PDF in the browser.

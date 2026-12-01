@@ -14,6 +14,7 @@ const FINDINGS = [
   'listFindings',
   'listFindingPaths',
   'getFinding',
+  'getFindingVerification',
   'getProject',
   'getPipeline',
   'listLeads',
