@@ -13,7 +13,15 @@ import {
 import { type ChangeClass, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { type Expectation, noReactionNote, responseNote, secondClickNote, verifyAct } from '../explore/verify.js';
 import type { MappedSubSteps } from '../hands/dump.js';
-import { type ActOutcome, type BrowserAction, type PlannedAction, type Settled, SharedHands, secondClickTarget } from '../hands/index.js';
+import {
+  type ActOutcome,
+  type BrowserAction,
+  type FactSink,
+  type PlannedAction,
+  type Settled,
+  SharedHands,
+  secondClickTarget,
+} from '../hands/index.js';
 import { padRect, perceptualHash } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { checkSymptom } from '../vision/checks.js';
@@ -46,6 +54,8 @@ export interface ActPipelineDeps {
   steps: Pick<StepRecorder, 'usage' | 'count'>;
   /** The settle wait's quiet window (default SETTLE_QUIET_MS). */
   quietMs?: number;
+  /** Where the action facts go (C2 `action.fact`); without it none are built. */
+  facts?: FactSink;
   /** Identify navigating plan screenshots and attach them to their sub-steps. */
   planShots(draft: StepDraft, mapped: MappedSubSteps, refHash: string, offset: number): Promise<{ passed: Location[]; refHash: string }>;
 }
@@ -83,6 +93,10 @@ export interface ActRun {
    * grace period. Measured after the grace logic above, which it doesn't change.
    */
   settle: Settled;
+  /** The final try's input moment (the hands' clock). */
+  inputAt: number;
+  /** A deep-locate pass ran during the act (the retry, or a small target). */
+  refined: boolean;
 }
 
 /** An intermediate route stop's yes/no answer ("is this the X screen?"). */
@@ -102,7 +116,7 @@ export interface CheckInput {
 }
 
 /** Run state while an act is performed and retried. */
-interface Running extends Omit<ActRun, 'settle'> {
+interface Running extends Omit<ActRun, 'settle' | 'inputAt' | 'refined'> {
   refHash: string;
   /** The final try's input moment, when its after frame was taken, and where its grace period starts. */
   zero: number;
@@ -123,6 +137,7 @@ export class ActPipeline {
       capture: () => d.capture(),
       peek: () => d.peek(),
       store: (shot) => d.store(shot),
+      ...(d.facts ? { facts: d.facts } : {}),
     });
   }
 
@@ -138,6 +153,7 @@ export class ActPipeline {
       : req.replay?.length
         ? { kind: 'flow', entries: req.replay, fallback: req.instruction }
         : { kind: 'instruction', text: req.instruction };
+    const deepBefore = this.h.stats().deepLocates;
     const acted = await this.h.act(action, { timeoutMs: this.d.timeouts.act_ms });
     const outcome = acted.outcome;
     // Response times count from the input, not from the end of the act: Midscene waits for navigation and network
@@ -169,7 +185,7 @@ export class ActPipeline {
       windowStart: actEnd,
     };
     // Acts whose effect must show (hands.isTimed): only these are timed and retried.
-    if (!this.h.isTimed(req.instruction, req.browser)) return this.settled(r);
+    if (!this.h.isTimed(req.instruction, req.browser)) return this.settled(r, deepBefore);
     if (r.change !== 'none') {
       // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
       // own vision calls, not the app's time).
@@ -181,11 +197,38 @@ export class ActPipeline {
     // Retry once with deep-locate (crop + re-locate every target): R1's false positives were clicks that missed
     // small row links.
     if (r.change === 'none') await this.retry(draft, r, req.instruction, before);
-    return this.settled(r);
+    return this.settled(r, deepBefore);
+  }
+
+  /** The act's action fact (C2), from the hands: sent once the step is (the session host calls this after `step`). */
+  fact(
+    stepId: string,
+    r: ActRun,
+    req: Pick<ActRequest, 'instruction' | 'browser'>,
+    before: Shot,
+    outcome: 'exit' | 'local' | 'inert',
+    /** The observations of the screens before and after, when the map identified them. */
+    observations: [string | undefined, string | undefined],
+  ): void {
+    this.h.fact({
+      stepId,
+      instruction: req.instruction,
+      browser: req.browser,
+      substeps: r.substeps,
+      status: r.outcome.status === 'failed' ? 'failed' : 'ok',
+      zero: r.inputAt,
+      before: before.ref,
+      settle: r.settle,
+      outcome,
+      refined: r.refined,
+      measure: { settle_ms: this.d.timeouts.settle_ms, grace_ms: this.graceMs, check_ms: GRACE_CHECK_MS },
+      beforeObservationId: observations[0] ?? null,
+      afterObservationId: observations[1] ?? null,
+    });
   }
 
   /** The settle wait from the act's after frame (hands.settle): the grace logic's result stays as it is. */
-  private async settled(r: Running): Promise<ActRun> {
+  private async settled(r: Running, deepBefore: number): Promise<ActRun> {
     const settle = await this.h.settle({
       zero: r.zero,
       after: { png: r.after.png, ref: r.after.ref },
@@ -195,7 +238,7 @@ export class ActPipeline {
       ...(this.d.quietMs !== undefined ? { quietMs: this.d.quietMs } : {}),
     });
     const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, ...run } = r;
-    return { ...run, settle };
+    return { ...run, settle, inputAt: r.zero, refined: this.h.stats().deepLocates > deepBefore };
   }
 
   private timing(

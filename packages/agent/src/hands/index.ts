@@ -11,6 +11,7 @@
 // Callers judge (did the act do what it was meant to? is the symptom there?); the hands only perform and measure.
 
 export { BrowserHands, replayEntry } from './browser.js';
+export { actionFact, type FactInput, type FactSink, factAction } from './fact.js';
 export { type ClickAgain, type ClickTarget, POINTER, SharedHands, type SharedHandsDeps } from './hands.js';
 export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type LocateOptions } from './port.js';
 export { inputMoment, SETTLE_QUIET_MS, type WatchOptions, type WatchResult, waitForQuiet, watchForChange } from './probe.js';

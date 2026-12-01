@@ -1,11 +1,20 @@
 // The hands both callers use (hands/index.ts has the interface): everything the explorer (host/act.ts) and the
 // replayer (repro/runner.ts) must do the same way on top of the browser port. Moved here from those two callers
 // without changing what they do; the fixes that make discovery and replay measure alike come after the move.
-import { GRACE_CHECK_MS, type ReplayAction, type ResponseTiming, type SetupAction, type SubStep } from '@roverqa/shared';
+import {
+  type ActionFact,
+  errorMessage,
+  GRACE_CHECK_MS,
+  type ReplayAction,
+  type ResponseTiming,
+  type SetupAction,
+  type SubStep,
+} from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { imageRefFor } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { hostLoad } from '../util/load.js';
+import { actionFact, type FactInput, type FactSink } from './fact.js';
 import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
 import { inputMoment, SETTLE_QUIET_MS, waitForQuiet, watchForChange } from './probe.js';
 import type { ReplayDriver } from './recorded.js';
@@ -65,6 +74,8 @@ export interface SharedHandsDeps<P extends BrowserPort = BrowserPort> {
   /** Host load (1-minute load average per CPU); default: this host's. */
   hostLoad?: () => number;
   isStopped?: () => boolean;
+  /** Where the action facts go (C2 `action.fact`); without it none are built. */
+  facts?: FactSink;
 }
 
 const realSleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -76,6 +87,8 @@ function inRect(p: [number, number], r: Located['rect'], was: [number, number]):
 }
 
 export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
+  /** The last action fact's `seq` (1-based, gapless per session). */
+  private factSeq = 0;
   /** Typed values that did not stick, as the acts reported them (takeTypedMismatches). */
   private readonly typed: string[] = [];
   constructor(private readonly d: SharedHandsDeps<P>) {}
@@ -389,6 +402,32 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
   }
 
   /** A response timing with this host's load. */
+  /**
+   * The action fact of one measured act (C2), sent to the sink: the settle's frame is stored as its after frame. Null
+   * without a sink, or when the fact breaks the contract: it is dropped and reported, and the act goes on.
+   */
+  fact(f: Omit<FactInput, 'after' | 'viewport' | 'hostLoad'>): ActionFact | null {
+    const sink = this.d.facts;
+    if (!sink) return null;
+    const ok = f.status === 'ok';
+    let fact: ActionFact;
+    try {
+      fact = actionFact(sink, this.factSeq + 1, {
+        ...f,
+        after: ok ? f.settle.frame.ref : null,
+        viewport: this.viewport,
+        hostLoad: this.load(),
+      });
+    } catch (e) {
+      sink.dropped?.(errorMessage(e));
+      return null;
+    }
+    if (ok) this.store(f.settle.frame);
+    this.factSeq++;
+    sink.send(fact);
+    return fact;
+  }
+
   timing(t: Omit<ResponseTiming, 'host_load'>): ResponseTiming {
     return { ...t, host_load: this.load() };
   }

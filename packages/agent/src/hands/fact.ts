@@ -1,0 +1,115 @@
+// The C2 action fact (docs/reference/engine-contract.md#action-fact), built by the hands for every act they measure,
+// the same way for discovery and replay: the action as it can be performed again, the before and after frames, the
+// input moment, the first reaction and the settle. The caller sends it as the durable `action.fact` frame.
+import {
+  ActionFact,
+  type ActionKind,
+  type ActStatus,
+  CRED_REF_PATTERN,
+  type FactAction,
+  type ImageRef,
+  type OutcomeClass,
+  type SubStep,
+  Viewport,
+} from '@roverqa/shared';
+import { newId } from '../util/ids.js';
+import type { BrowserAction } from './timed.js';
+import type { Settled } from './types.js';
+
+/** Who the facts belong to, and the sink: discovery sends them on its control link. */
+export interface FactSink {
+  context: { project_id: string; job_id: string; session_id: string; source: 'discovery' | 'replay'; plan_id?: string | null };
+  send(fact: ActionFact): void;
+  /** A fact that broke the contract was dropped (logged; the act itself goes on). */
+  dropped?(error: string): void;
+}
+
+/** One measured act, as the caller knows it. */
+export interface FactInput {
+  stepId: string | null;
+  instruction: string | null;
+  browser: BrowserAction | null;
+  /** The act's sub-steps: the last finished action is what the fact replays. */
+  substeps: SubStep[];
+  status: ActStatus;
+  /** The input moment (hands clock, ms since the epoch). */
+  zero: number;
+  before: ImageRef;
+  /** The settle's frame, stored (null when the act didn't happen). */
+  after: ImageRef | null;
+  settle: Settled;
+  outcome: OutcomeClass | null;
+  /** A deep-locate pass ran for this act. */
+  refined: boolean;
+  measure: { settle_ms: number; grace_ms: number; check_ms: number };
+  viewport: { width: number; height: number };
+  hostLoad: number | null;
+  beforeObservationId?: string | null;
+  afterObservationId?: string | null;
+}
+
+const KIND: Record<string, ActionKind> = {
+  Tap: 'click',
+  DoubleClick: 'double_click',
+  RightClick: 'right_click',
+  Hover: 'hover',
+  Input: 'type',
+  KeyboardPress: 'key',
+  Scroll: 'scroll',
+  DragAndDrop: 'drag',
+  Sleep: 'wait',
+};
+const BROWSER_KIND: Record<BrowserAction, ActionKind> = {
+  back: 'browser_back',
+  resize_narrow: 'browser_resize',
+  resize_restore: 'browser_resize',
+};
+
+/** The act as it can be performed again: its last finished action, described by content, credential references only. */
+export function factAction(instruction: string | null, browser: BrowserAction | null, substeps: SubStep[]): FactAction {
+  const a = substeps.findLast((s) => s.kind === 'action' && s.status === 'finished') ?? null;
+  const text = a?.typed_text ?? null;
+  const refs = [...new Set([...(text ?? '').matchAll(CRED_REF_PATTERN)].map((m) => m[1] as string))];
+  return {
+    kind: browser ? BROWSER_KIND[browser] : ((a?.action_type ? KIND[a.action_type] : undefined) ?? 'other'),
+    instruction,
+    target: a?.locate_prompt ?? null,
+    input: {
+      text,
+      key: a?.key_name ?? null,
+      scroll: a?.scroll ?? null,
+      ...(a?.to_locate_prompt ? { to_target: a.to_locate_prompt } : {}),
+    },
+    credential_refs: refs,
+  };
+}
+
+/** Build and check one fact (`seq` 1-based per session). Throws when it breaks the contract: a bug here, not data. */
+export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFact {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const s = f.settle;
+  const a = f.substeps.findLast((x) => x.kind === 'action' && x.status === 'finished') ?? null;
+  const ok = f.status === 'ok';
+  return ActionFact.parse({
+    id: newId('actionFact'),
+    ...sink.context,
+    seq,
+    step_id: f.stepId,
+    action: factAction(f.instruction, f.browser, f.substeps),
+    located: a?.locate_prompt && a.center ? { prompt: a.locate_prompt, center: a.center, rect: a.rect ?? null, refined: f.refined } : null,
+    act_status: f.status,
+    before: f.before,
+    after: ok ? f.after : null,
+    timestamps: {
+      acted_at: iso(f.zero),
+      first_reaction_at: s.firstReactionMs === null ? null : iso(f.zero + s.firstReactionMs),
+      settled_at: ok ? iso(f.zero + s.settledMs) : null,
+    },
+    settle: s.result,
+    outcome: ok ? f.outcome : null,
+    measure: f.measure,
+    environment: { viewport: Viewport.parse(f.viewport), app_version: null, host_load: f.hostLoad },
+    before_observation_id: f.beforeObservationId ?? null,
+    after_observation_id: f.afterObservationId ?? null,
+  });
+}

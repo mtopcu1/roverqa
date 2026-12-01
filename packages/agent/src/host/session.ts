@@ -40,7 +40,7 @@ import type { VisionCaller } from '../vision/client.js';
 import { identityKey, projectKeyContext } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import { ActPipeline, type ActRun, type ActTimeouts, type CheapCheck } from './act.js';
-import type { ControlLink } from './link.js';
+import { type ControlLink, discoveryFacts } from './link.js';
 import { type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { type Here, SteeringLoop } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
@@ -210,6 +210,7 @@ export class SessionHost {
       store: (shot) => this.store(shot),
       steps: this.steps,
       planShots: (draft, mapped, refHash, offset) => this.observer.planShots(draft, mapped, refHash, offset),
+      facts: discoveryFacts(this.link, ctx),
     });
   }
 
@@ -582,19 +583,19 @@ export class SessionHost {
       for (const k of actionKindsOf(instruction, r.substeps, browser)) this.count(`action_kind.${k}`);
       this.actionCoverage.note(this.screenKey(prevObs), actionKindsOf(instruction, r.substeps, browser));
     }
-    const { outcome, substeps } = r;
-    const result: Step['result'] = { status: outcome.status, summary: outcome.summary, error: outcome.error, verification };
+    const result: Step['result'] = { status: r.outcome.status, summary: r.outcome.summary, error: r.outcome.error, verification };
     this.finishStep(
       draft,
       tool,
       instruction,
       { actMs: r.actMs, screenshotMs: before.ms + r.after.ms, describeMs: o?.describeMs ?? null, identifyMs: o?.identifyMs ?? null },
-      substeps,
+      r.substeps,
       before.ref,
       r.after.ref,
       landing.atCapture,
       result,
     );
+    this.actPipeline.fact(draft.id, r, { instruction, browser }, before, outcomeClass, [prevObs?.id, o?.observation.id]);
     this.recordAct(draft.id, instruction, r, before, verification, prevObs, o?.location.screen_id ?? run.cheapCheck?.screenId ?? null);
     this.steering.renewClaim();
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
@@ -625,10 +626,8 @@ export class SessionHost {
     tool: Step['tool'],
     replay: ActRunOptions['replay'],
   ): Promise<{ refusal: string | null; loginCheck: { tokens: { input: number; output: number }; ms: number } | null }> {
-    if (tool === 'act') {
-      const g = checkSingleGoal(instruction);
-      if (!g.ok) return { refusal: g.hint ?? 'Rejected: act() performs one interaction.', loginCheck: null };
-    }
+    const single = tool === 'act' ? checkSingleGoal(instruction) : null;
+    if (single && !single.ok) return { refusal: single.hint ?? 'Rejected: act() performs one interaction.', loginCheck: null };
     if (tool === 'act' && this.steering.awaitingPick) {
       const refusal = this.steering.refusal(instruction, this.here());
       if (refusal) return { refusal, loginCheck: null };

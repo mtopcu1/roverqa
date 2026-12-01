@@ -1,5 +1,6 @@
 // What the session host needs from control. The real one wraps ControlClient + BlobUploader; tests use a fake.
 import type { ReproProgress, RpcMethod, RpcParams, RpcResult } from '@roverqa/shared';
+import type { FactSink } from '../hands/index.js';
 import type { DurableType, PayloadOf } from '../transport/outbox.js';
 
 export interface ControlLink {
@@ -43,5 +44,14 @@ export function fencedLink(link: ControlLink, log: (msg: string) => void): { lin
     shut: () => {
       open = false;
     },
+  };
+}
+
+/** A discovery session's action facts (C2), sent as durable `action.fact` frames after their `step`. */
+export function discoveryFacts(link: ControlLink, ids: { projectId: string; jobId: string; sessionId: string }): FactSink {
+  return {
+    context: { project_id: ids.projectId, job_id: ids.jobId, session_id: ids.sessionId, source: 'discovery' },
+    send: (fact) => link.sendDurable('action.fact', { fact }),
+    dropped: (error) => link.sendLog?.('warn', `action fact dropped: ${error}`.slice(0, 500), ids.jobId),
   };
 }
