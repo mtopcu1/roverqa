@@ -89,9 +89,12 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/projects/{project_id}/findings/paths` | session or API token | `listFindingPaths` | Each finding's direct and full repro path, in the order and with the filters of the findings list (the map's Flows view) |
 | `GET` | `/api/v1/projects/{project_id}/findings/repro-log` | session or API token | `exportReproLog` | Hypothesis logs of the repro cause analysis, one entry per analysed finding (the metadata dataset) |
 | `POST` | `/api/v1/projects/{project_id}/findings/sync-issues` | session or API token | `syncIssues` | Read the labels and state of Rover-filed issues now (also runs periodically) |
+| `GET` | `/api/v1/projects/{project_id}/leads` | session or API token | `listLeads` | The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer |
+| `POST` | `/api/v1/projects/{project_id}/leads/actions` | session or API token | `leadAction` | Send leads to verification, or dismiss them |
 | `GET` | `/api/v1/projects/{project_id}/map` | session or API token | `getMap` | Current derived map: screens, transitions, flows |
 | `POST` | `/api/v1/projects/{project_id}/map/recompute` | session or API token | `recomputeMap` | Recompute the derived layer from raw observations and corrections |
 | `POST` | `/api/v1/projects/{project_id}/missions/split` | session or API token | `splitChangelog` | Split a free-text changelog into missions for review (spec §19) |
+| `GET` | `/api/v1/projects/{project_id}/nav-counts` | session or API token | `getNavCounts` | The sidebar's counts: new leads and open findings |
 | `GET` | `/api/v1/projects/{project_id}/observations` | session or API token | `listObservations` | Raw observations with their current assignment |
 | `GET` | `/api/v1/projects/{project_id}/persona-stats` | session or API token | `listPersonaStats` | Runs, confirmed bugs, last run and running-now per persona, plus its last 3 confirmed findings |
 | `DELETE` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `deletePersona` | Delete a persona |

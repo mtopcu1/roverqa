@@ -85,7 +85,8 @@ describe('a page change is announced', () => {
 
   it('choosing a sidebar item moves focus to the new page heading', async () => {
     await renderApp('/');
-    const link = [...host.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Main"] a')].find((a) => a.textContent === 'Findings')!;
+    // Findings carries its open count after the label.
+    const link = host.querySelector<HTMLAnchorElement>('nav[aria-label="Main"] a[href="/findings"]')!;
     link.focus();
     await act(async () => link.click());
     await settle();

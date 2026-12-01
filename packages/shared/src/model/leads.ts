@@ -3,9 +3,10 @@
 // never findings: a lead sent to verification becomes one, and Findings shows it from then on. Also the sidebar's
 // counts (new leads, open findings).
 import { z } from 'zod';
+import type { RouteDef } from '../api.js';
 import { id, named, Timestamp } from '../common.js';
 import { Lead, OracleLayer } from '../engine/lead.js';
-import { FindingStatus, Severity } from './findings.js';
+import { FindingStatus, SEVERITIES, Severity } from './findings.js';
 import { WarningDismissal } from './warnings.js';
 
 /**
@@ -148,3 +149,123 @@ export const EngineCost = named(
   }),
 );
 export type EngineCost = z.infer<typeof EngineCost>;
+
+/** What a lead is about, whatever the run: its layer, oracle basis (rule, question or metric), screen and element. */
+export function leadSubject(l: Lead): string {
+  const o = l.oracle;
+  const basis = o.layer === 'ruleset' ? o.rule_id : o.layer === 'intuition' ? o.question : l.observed.measurement.metric;
+  const screen = l.before.screen_id ?? l.before.state_id ?? l.before.screen_name ?? '';
+  const element = l.action.element?.element_id ?? l.action.target ?? '';
+  return [o.layer, basis, screen, element].join('\u0000');
+}
+
+/** A short stable hash (FNV-1a, 2 x 32 bits) for group keys; not for anything secret. */
+function shortHash(text: string): string {
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ text.length;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x5bd1e995) >>> 0;
+  }
+  return a.toString(16).padStart(8, '0') + b.toString(16).padStart(8, '0');
+}
+
+const severityRank = (s: Severity | null) => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
+
+/** Observations grouped by subject and status, each group's items newest first; its severity is the worst one's. */
+export function groupLeads(items: readonly LeadItem[]): LeadGroup[] {
+  const newer = (a: LeadItem, b: LeadItem) => b.lead.raised_at.localeCompare(a.lead.raised_at) || a.lead_id.localeCompare(b.lead_id);
+  const byKey = new Map<string, { newest: LeadItem; oldest: LeadItem; items: LeadItem[] }>();
+  for (const it of items) {
+    const key = `${it.lead.oracle.layer}:${shortHash(`${leadSubject(it.lead)}\u0000${it.status}`)}`;
+    const g = byKey.get(key);
+    if (!g) {
+      byKey.set(key, { newest: it, oldest: it, items: [it] });
+      continue;
+    }
+    g.items.push(it);
+    if (newer(it, g.newest) < 0) g.newest = it;
+    if (newer(it, g.oldest) > 0) g.oldest = it;
+  }
+  return [...byKey].map(([key, { newest, oldest, items: list }]) => {
+    const sorted = [...list].sort(newer);
+    const severity = sorted.reduce<Severity | null>((worst, it) => {
+      const s = it.lead.severity ?? null;
+      return severityRank(s) < severityRank(worst) ? s : worst;
+    }, null);
+    return {
+      key,
+      layer: newest.lead.oracle.layer,
+      status: newest.status,
+      title: newest.lead.observed.effect,
+      severity,
+      observations: sorted.length,
+      first_raised_at: oldest.lead.raised_at,
+      last_raised_at: newest.lead.raised_at,
+      items: sorted,
+    };
+  });
+}
+
+/** Newest observation first; or most severe first (unjudged last), then newest. */
+export function sortLeadGroups(groups: readonly LeadGroup[], sort: LeadSort): LeadGroup[] {
+  const newest = (a: LeadGroup, b: LeadGroup) => b.last_raised_at.localeCompare(a.last_raised_at) || a.key.localeCompare(b.key);
+  return [...groups].sort(sort === 'severity' ? (a, b) => severityRank(a.severity) - severityRank(b.severity) || newest(a, b) : newest);
+}
+
+export interface LeadInboxQuery {
+  status: LeadInboxStatus;
+  layer?: OracleLayer | undefined;
+  sort: LeadSort;
+}
+
+/** The inbox from its items: the groups asked for, and the chip counts (each under the other filter). */
+export function buildLeadInbox(items: readonly LeadItem[], q: LeadInboxQuery, disableRule: LeadInbox['disable_rule']): LeadInbox {
+  const groups = groupLeads(items);
+  const status = { new: 0, at_verification: 0, confirmed: 0, not_confirmed: 0, dismissed: 0 };
+  const layer = { ruleset: 0, app_vs_itself: 0, intuition: 0 };
+  for (const g of groups) {
+    if (!q.layer || g.layer === q.layer) status[g.status]++;
+    if (g.status === q.status) layer[g.layer]++;
+  }
+  const shown = groups.filter((g) => g.status === q.status && (!q.layer || g.layer === q.layer));
+  return { groups: sortLeadGroups(shown, q.sort), counts: { status, layer }, disable_rule: disableRule };
+}
+
+// The routes live here, next to their shapes, and are spread into API_ROUTES (api.ts imports this file, so the
+// prefix is spelled out rather than imported).
+const v1 = (p: string) => `/api/v1${p}`;
+const project = z.object({ project_id: id('project') });
+
+export const LEAD_ROUTES = [
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/leads'),
+    operationId: 'listLeads',
+    summary: 'The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer',
+    tag: 'findings',
+    params: project,
+    query: z.object({ status: LeadInboxStatus.default('new'), layer: OracleLayer.optional(), sort: LeadSort.default('newest') }),
+    response: LeadInbox,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/leads/actions'),
+    operationId: 'leadAction',
+    summary: 'Send leads to verification, or dismiss them',
+    tag: 'findings',
+    params: project,
+    body: LeadActionRequest,
+    response: LeadActionResult,
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/nav-counts'),
+    operationId: 'getNavCounts',
+    summary: "The sidebar's counts: new leads and open findings",
+    tag: 'findings',
+    params: project,
+    response: NavCounts,
+  },
+] as const satisfies readonly RouteDef[];

@@ -29,6 +29,7 @@ import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from 
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
+import { LEAD_ROUTES } from './model/leads.js';
 import {
   Derivation,
   Flow,
@@ -1027,6 +1028,8 @@ export const API_ROUTES = [
     body: WarningActionRequest,
     response: Warning,
   },
+
+  ...LEAD_ROUTES,
 
   // --- usage
   {

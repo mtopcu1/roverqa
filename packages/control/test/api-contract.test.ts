@@ -677,6 +677,16 @@ describe('API contract', () => {
     await op('warningAction', `/api/v1/projects/${P}/warnings/led_nope/actions`, { body: { action: 'file' }, expect: 404 });
   });
 
+  it('leads: the inbox and the sidebar counts per project; acting on an unknown lead is a 404', async () => {
+    const inbox = await op('listLeads', `/api/v1/projects/${P}/leads?layer=ruleset&sort=severity`);
+    expect(inbox).toMatchObject({ groups: [], disable_rule: { available: false } });
+    await op('listLeads', `/api/v1/projects/${P}/leads?status=open`, { expect: 400 });
+    await op('listLeads', '/api/v1/projects/prj_nope/leads', { expect: 404 });
+    await op('leadAction', `/api/v1/projects/${P}/leads/actions`, { body: { action: 'dismiss', lead_ids: ['led_nope'] }, expect: 404 });
+    const counts = await op('getNavCounts', `/api/v1/projects/${P}/nav-counts`);
+    expect(counts).toMatchObject({ leads_new: 0, findings_open: expect.any(Number) });
+  });
+
   it('covers every route in API_ROUTES', () => {
     covered.add('agentWebSocket'); // agent-ws.test.ts
     const missing = (API_ROUTES as readonly ApiRoute[]).map((r) => r.operationId).filter((id) => !covered.has(id));
