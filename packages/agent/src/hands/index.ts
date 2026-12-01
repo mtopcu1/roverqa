@@ -11,9 +11,10 @@
 // Callers judge (did the act do what it was meant to? is the symptom there?); the hands only perform and measure.
 
 export { BrowserHands, replayEntry } from './browser.js';
-export { type ClickAgain, type ClickTarget, POINTER, REPLAY_BREAK_DISTANCE, SharedHands, type SharedHandsDeps } from './hands.js';
-export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin } from './port.js';
+export { type ClickAgain, type ClickTarget, POINTER, SharedHands, type SharedHandsDeps } from './hands.js';
+export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type LocateOptions } from './port.js';
 export { inputMoment, type WatchOptions, type WatchResult, watchForChange } from './probe.js';
 export { asReplayDriver, parseScrollInstruction, type ReplayDriver } from './recorded.js';
+export { SAME_SCREEN_PHASH_DISTANCE, sameScreen } from './screen.js';
 export { type BrowserAction, browserActionOf, mayBeInvisible, secondClickTarget } from './timed.js';
 export * from './types.js';

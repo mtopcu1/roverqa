@@ -11,7 +11,7 @@ import { JobSecrets } from '../util/secrets.js';
 import type { VisionCaller } from '../vision/client.js';
 import { deepLocate, needsDeepLocate } from './deep-locate.js';
 import { type MidsceneExecutionLike, mapExecutions } from './dump.js';
-import type { ActOptions, ActOutcome, BrowserPort, ScrollAmount, ScrollDirection, VisionCallStats } from './port.js';
+import type { ActOptions, ActOutcome, BrowserPort, LocateOptions, ScrollAmount, ScrollDirection, VisionCallStats } from './port.js';
 import { typeIntoDateLike } from './typed-value.js';
 import { guardOpenAIClient, newVisionStats } from './vision-guard.js';
 
@@ -251,19 +251,11 @@ export class BrowserHands implements BrowserPort {
             | undefined;
           if (this.opts.vision.cost.crop_when_region_known && loc?.center && (this.forceDeepLocate || needsDeepLocate(loc.rect))) {
             const prompt = typeof loc.prompt === 'string' ? loc.prompt : (loc.description ?? '');
-            try {
-              const shot = await this.screenshot();
-              const r = prompt ? await deepLocate(this.opts.visionCaller, shot, prompt, { center: loc.center, rect: loc.rect }) : null;
-              if (!r) this.log(`deep-locate "${prompt}": no confident refinement, keeping the first pass`);
-              if (r) {
-                this.nudges.push({ from: [loc.center[0], loc.center[1]], to: r.center, rect: r.rect });
-                this.visionStats.deepLocates++;
-                this.log(`deep-locate "${prompt}": ${loc.center.join(',')} -> ${r.center.join(',')}`);
-                loc.center = r.center;
-                loc.rect = r.rect;
-              }
-            } catch (e) {
-              this.log(`deep-locate skipped: ${errorMessage(e)}`);
+            const r = await this.refine(prompt, loc.center, loc.rect);
+            if (r) {
+              this.nudges.push({ from: [loc.center[0], loc.center[1]], to: r.center, rect: r.rect });
+              loc.center = r.center;
+              loc.rect = r.rect;
             }
           }
           // A date / time input: set the value the text means and read it back, instead of typing into its segments.
@@ -348,14 +340,41 @@ export class BrowserHands implements BrowserPort {
     );
   }
 
-  async locate(prompt: string): Promise<{ center: [number, number]; rect: Rect } | null> {
+  /** Deep-locate's second pass around a first-pass hit; null keeps the first pass. Never throws. */
+  private async refine(
+    prompt: string,
+    center: [number, number],
+    rect: Rect | undefined,
+  ): Promise<{ center: [number, number]; rect: Rect } | null> {
+    if (!prompt) return null;
+    try {
+      const r = await deepLocate(this.opts.visionCaller, await this.screenshot(), prompt, { center, rect: rect ?? null });
+      if (!r) {
+        this.log(`deep-locate "${prompt}": no confident refinement, keeping the first pass`);
+        return null;
+      }
+      this.visionStats.deepLocates++;
+      this.log(`deep-locate "${prompt}": ${center.join(',')} -> ${r.center.join(',')}`);
+      return { center: r.center, rect: r.rect };
+    } catch (e) {
+      this.log(`deep-locate skipped: ${errorMessage(e)}`);
+      return null;
+    }
+  }
+
+  async locate(prompt: string, opts: LocateOptions = {}): Promise<{ center: [number, number]; rect: Rect } | null> {
+    let at: { center: [number, number]; rect: Rect };
     try {
       const r = (await this.agent.aiLocate(prompt)) as { center?: [number, number]; rect?: Rect } | undefined;
       if (!r?.center || !r.rect) return null;
-      return { center: [Math.round(r.center[0]), Math.round(r.center[1])], rect: r.rect };
+      at = { center: [Math.round(r.center[0]), Math.round(r.center[1])], rect: r.rect };
     } catch {
       return null;
     }
+    // A small target gets the cropped second pass, as an act's pointer action does (installDeepLocate).
+    if (opts.deep && this.opts.vision.cost.crop_when_region_known && needsDeepLocate(at.rect))
+      return (await this.refine(prompt, at.center, at.rect)) ?? at;
+    return at;
   }
 
   async hoverAt(point: [number, number]): Promise<void> {

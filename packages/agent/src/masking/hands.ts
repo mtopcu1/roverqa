@@ -5,7 +5,7 @@
 // credential fields blurred by one CredentialFieldMasker, and say whether anything was blurred. SessionHost and the
 // repro runner both wrap their hands with this; wrapping twice returns the same hands.
 import { errorMessage, type ReplayAction } from '@roverqa/shared';
-import type { ActOptions, ActOutcome, BrowserPort } from '../hands/port.js';
+import type { ActOptions, ActOutcome, BrowserPort, LocateOptions } from '../hands/port.js';
 import { maskAgentText, maskOutcome, type NamedValue, substituteCredentials } from './credentials.js';
 import { CredentialFieldMasker, type MaskableCredential, type MaskResult } from './fields.js';
 
@@ -90,8 +90,8 @@ export function credentialHands<H extends BrowserPort>(inner: H, credentials: re
     async replay(entries: Record<string, unknown>[], opts: ActOptions): Promise<ActOutcome> {
       return finish(await guarded(() => inner.replay(substituteDeep(entries, credentials), opts)));
     },
-    locate(prompt: string) {
-      return guarded(() => inner.locate(sub(prompt)));
+    locate(prompt: string, opts?: LocateOptions) {
+      return guarded(() => inner.locate(sub(prompt), opts));
     },
   };
   if (typeof inner.takeTypedMismatches === 'function') {

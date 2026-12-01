@@ -265,6 +265,16 @@ flowchart LR
 
 Callers judge: did the act do what it was meant to, is the symptom there. The hands only perform and measure.
 
+### Rules both callers share
+
+| Rule | Value | Where |
+|---|---|---|
+| A response counts from | The input: after Midscene's plan, or after a recorded action's vision locate. Never before Rover's own work. | `inputMoment`, `SharedHands.act` |
+| First look after an act | `settle_ms` after the input, on the hands' clock. No second wait when the act already waited that long. | `SharedHands.look` |
+| Small targets | Deep-locate (a cropped second pass) for targets under 50 px, with `vision_cost.crop_when_region_known` on. The replay asks for it too. | `BrowserHands.locate`, [Deep-locate](#deep-locate) |
+| A typed value that did not stick | Reported on the act that typed it (`typedMismatches`). A planned act fails; a replay goes on, and a replay that saw no symptom is inconclusive. | `SharedHands.act`, `takeTypedMismatches` |
+| Same screen | dHash distance ≤ 12 (`SAME_SCREEN_PHASH_DISTANCE`): navigation in a plan, a replaced screen, the replay's screen checks. | `hands/screen.ts` |
+
 > [!NOTE]
 > The old paths under `agent/src/runtime/` and `agent/src/repro/replay.ts` re-export from `hands/`, so existing tests import them unchanged. New code imports `hands/index.js`.
 
