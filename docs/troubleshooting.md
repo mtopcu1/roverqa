@@ -90,6 +90,7 @@ curl -s '<CONTROL_URL>/api/v1/jobs/<JOB_ID>' -H 'authorization: Bearer <API_TOKE
 
 | Symptom | Fix |
 |---|---|
+| An agent isn't on the Live feed, or the page says `<AGENT> isn't live any more` | The feed lists only live agents (online, busy or paused). An offline or finished agent's sessions play in the player on **Runs**: follow the link in the notice. |
 | `bootstrap` logs `not starting a run: the brain has no Claude token yet` | Add `CLAUDE_CODE_OAUTH_TOKEN` in **Settings → Secrets**, then press **Launch** in the sidebar. |
 | A job fails with `Claude CLI not found on this agent`, no steps; **Settings → Health → Agents** fails with the same reason | The agent image has no `claude`: Rover's agent image does not include it. [Add the Claude CLI to the agent image](quickstart.md#add-the-claude-cli-to-the-agent-image), then rebuild the stack's agent image or the host's. |
 | `Claude token missing or invalid` or `claude exited with code 1`, no steps | The Claude token is missing or expired. `claude setup-token`, then replace the secret ([settings.md](settings.md#steps)). |
