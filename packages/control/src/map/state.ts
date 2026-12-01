@@ -15,7 +15,7 @@
 //   the describer's kind for the page beneath ("dialog" vs "form" vs "list").
 import type { EmbedderConfig, IdentityKey, MapCorrection, ScreenMember } from '@roverqa/shared';
 import { cosine } from '../embedder/index.js';
-import { areaBucket, overlaysMatch } from '../memory/identity.js';
+import { areaBucket, overlaysMatch, sameArea, screenName } from '../memory/identity.js';
 import { hashId } from '../util/ids.js';
 import { visualSimilarity } from './visual.js';
 
@@ -404,7 +404,7 @@ export class MatchState {
     this.screens.set(id, {
       id,
       key,
-      name: name ?? this.uniqueName(autoName(key)),
+      name: name ?? this.uniqueName(screenName(key)),
       name_source: name ? nameSource : 'auto',
       canonicals: [canonicalObsId],
     });
@@ -479,17 +479,8 @@ export class MatchState {
 
 /** Same normalised area and overlay; the kind must agree for pages, overlays ignore the kind beneath them. */
 export function sameKey(a: IdentityKey, b: IdentityKey): boolean {
-  if (areaBucket(a.area) !== areaBucket(b.area) || !overlaysMatch(a.overlay, b.overlay)) return false;
+  if (!sameArea(a.area, b.area) || !overlaysMatch(a.overlay, b.overlay)) return false;
   return a.overlay != null || a.kind === b.kind;
-}
-
-const titleCase = (s: string) => s.replace(/(^|[\s-])(\p{L})/gu, (_m, p: string, c: string) => p + c.toUpperCase());
-
-/** "Tasks › Detail", "Tasks › List › Delete task". */
-export function autoName(key: IdentityKey): string {
-  const parts = [titleCase(key.area.trim() || 'Unknown'), titleCase(key.kind.replace(/-/g, ' '))];
-  if (key.overlay) parts.push(key.overlay);
-  return parts.join(' › ');
 }
 
 function unique<T>(xs: T[]): T[] {

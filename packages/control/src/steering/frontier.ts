@@ -1,5 +1,6 @@
 // The frontier (spec §21.2): open exits scored by code, so the brain judges from grounded data. Pure functions
 // over a snapshot of memory, so scoring, the diversity brake and the random share are testable on synthetic maps.
+import { areaBucket, sameArea } from '@roverqa/shared';
 import { stripContent } from '../memory/identity.js';
 
 export type Confidence = 'high' | 'medium' | 'low';
@@ -83,7 +84,7 @@ export interface FrontierInput {
   build_id: string | null;
   /** This agent's steps per area (spec §21.8). */
   area_steps: Map<string, number>;
-  /** `areaKey`s the brake never brakes: a mission's target areas (see missionAreas). */
+  /** `areaBucket`s the brake never brakes: a mission's target areas (see missionAreas). */
   brake_exempt?: Set<string>;
   cfg: FrontierConfig;
   /** Uniform [0, 1); seeded by the caller so a shortlist is reproducible. */
@@ -180,7 +181,7 @@ export function scoreOpenExits(input: FrontierInput): FrontierTarget[] {
       reasons.push('on this screen');
     } else if (d === undefined) score -= 1;
     else score -= Math.min(1, 0.2 * d);
-    if (input.claimed_areas.has(s.area)) {
+    if ([...input.claimed_areas].some((a) => sameArea(a, s.area))) {
       score -= 0.8;
       reasons.push('area claimed by another agent');
     }
@@ -278,16 +279,13 @@ function screenTarget(s: FrontierScreen, kind: 'scroll' | 'screen', key: string 
 }
 
 /**
- * Areas that differ only in case or a plural "s" are one area for the brake and the metrics: describers name the
- * same part of an app "Tasks" on the list and "Task" on a record (the agent's "move on" check compares the same way).
+ * Steps per area, areas the map counts as one (`areaBucket`: case, plurals, synonym groups) merged under the variant
+ * with the most steps: describers name one part of an app "Tasks" on the list and "Task" on a record.
  */
-export const areaKey = (area: string): string => area.trim().toLowerCase().replace(/s$/, '');
-
-/** Steps per area with `areaKey` variants merged under the variant that has the most steps. */
 export function mergeAreas(areaSteps: Map<string, number>): Map<string, number> {
   const groups = new Map<string, [string, number][]>();
   for (const [area, n] of areaSteps) {
-    const k = areaKey(area);
+    const k = areaBucket(area);
     groups.set(k, [...(groups.get(k) ?? []), [area, n]]);
   }
   const out = new Map<string, number>();
@@ -306,10 +304,11 @@ const words = (s: string): string[] =>
     .toLowerCase()
     .split(/[^\p{L}\p{N}]+/u)
     .filter(Boolean)
-    .map(areaKey);
+    .map(areaBucket)
+    .filter(Boolean);
 
 /**
- * The map areas a mission's goal names, as `areaKey`s (whole words, plural or not): the mission was sent to test
+ * The map areas a mission's goal names, as `areaBucket`s (whole words, plural or not): the mission was sent to test
  * them, so the diversity brake never pushes it out of them. "Try to break filtering on the task list" → `task`.
  */
 export function missionAreas(goal: string, areas: Iterable<string>): Set<string> {
@@ -317,13 +316,13 @@ export function missionAreas(goal: string, areas: Iterable<string>): Set<string>
   const out = new Set<string>();
   for (const a of areas) {
     const k = words(a).join(' ');
-    if (k && text.includes(` ${k} `)) out.add(areaKey(a));
+    if (k && text.includes(` ${k} `)) out.add(areaBucket(a));
   }
   return out;
 }
 
 /**
- * The braked area (largest share above the limit), if the agent has enough steps to judge. `over` holds `areaKey`s.
+ * The braked area (largest share above the limit), if the agent has enough steps to judge. `over` holds `areaBucket`s.
  * Exempt areas (a mission's target) count toward the total but are never braked.
  */
 export function brakeOf(
@@ -335,11 +334,11 @@ export function brakeOf(
   const total = [...merged.values()].reduce((a, b) => a + b, 0);
   if (total < cfg.brake_min_steps) return null;
   const over = [...merged.entries()]
-    .filter(([area]) => !exempt.has(areaKey(area)))
+    .filter(([area]) => !exempt.has(areaBucket(area)))
     .map(([area, n]) => ({ area, share: n / total }))
     .filter((x) => x.share > cfg.brake_share)
     .sort((a, b) => b.share - a.share || a.area.localeCompare(b.area));
-  return over.length > 0 ? { area: over[0]!.area, share: over[0]!.share, over: new Set(over.map((x) => areaKey(x.area))) } : null;
+  return over.length > 0 ? { area: over[0]!.area, share: over[0]!.share, over: new Set(over.map((x) => areaBucket(x.area))) } : null;
 }
 
 const byScore = (a: FrontierTarget, b: FrontierTarget) => b.score - a.score || (a.target_id < b.target_id ? -1 : 1);
@@ -350,7 +349,7 @@ export function shortlist(input: FrontierInput): FrontierResult {
   let pool = all.filter((t) => !input.claimed_targets.has(t.target_id));
   const brake = brakeOf(input.area_steps, input.cfg, input.brake_exempt);
   if (brake) {
-    const other = pool.filter((t) => !brake.over.has(areaKey(t.area)));
+    const other = pool.filter((t) => !brake.over.has(areaBucket(t.area)));
     // When every open exit is in a braked area there is nothing else to send the agent to: keep them.
     if (other.length > 0) pool = other;
   }

@@ -1,6 +1,7 @@
 // Files confirmed findings: commit the evidence to the evidence branch, then open an issue that links to it with
 // raw/<commit-sha>/<path> images. Also posts throttled "seen again" comments for duplicates of filed findings.
 import type { Finding, FindingsPolicy, ProjectConfig } from '@roverqa/shared';
+import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
 import { ControlError } from '../util/errors.js';
 import type { GitHubClient } from './client.js';
 import { noGitHubRepo, withGitHubErrors } from './errors.js';
@@ -33,8 +34,14 @@ export interface FilerDeps {
   readBlob: (sha: string) => Buffer | null;
   now: () => Date;
   /** The repro PDF (repro-pdf-service.ts), committed with the evidence and linked in the issue. */
-  reproPdf?: (f: Finding) => Promise<{ bytes: Uint8Array }>;
+  reproPdf?: (f: Finding, report: VerificationReport) => Promise<{ bytes: Uint8Array }>;
 }
+
+/** The context with the report the issue is built from: the given one, else read from the stored finding. */
+const withReport = (f: Finding, ctx: IssueContext): IssueContext & { report: VerificationReport } => ({
+  ...ctx,
+  report: ctx.report ?? verificationReport(f),
+});
 
 export class IssueFiler {
   constructor(private readonly d: FilerDeps) {}
@@ -60,12 +67,14 @@ export class IssueFiler {
     project: ProjectConfig,
     f: Finding,
     note: string | null,
-    ctx: IssueContext,
+    given: IssueContext,
   ): Promise<IssueLink> {
     const gh = project.github!;
-    const shown = maskFinding(issueView(f));
+    // One report for the steps, the counts, the labels and the PDF: the engine's when the caller passed it.
+    const ctx = withReport(f, given);
+    const shown = maskFinding(issueView(f, ctx.report));
     const { sha, body, files } = await this.evidence(project, client, shown, ctx, `rover: evidence for ${f.id}\n\n${shown.title}`, note);
-    const labels = issueLabels(gh.labels, shown, ctx.area);
+    const labels = issueLabels(gh.labels, shown, ctx.area, ctx.report);
     await client.ensureLabels(labels.map((name) => ({ name, color: labelColor(name), description: labelDescription(name) })));
     // A retry after a lost answer (a gateway timeout after GitHub created the issue) finds that issue and brings it up
     // to date instead of opening a second one.
@@ -91,12 +100,12 @@ export class IssueFiler {
     project: ProjectConfig,
     client: GitHubClient,
     shown: Finding,
-    ctx: IssueContext,
+    ctx: IssueContext & { report: VerificationReport },
     message: string,
     note: string | null,
   ) {
     const gh = project.github!;
-    const ev = buildEvidence(shown, this.d.readBlob, ctx, { pdf: await this.pdf(shown) });
+    const ev = buildEvidence(shown, this.d.readBlob, ctx, { pdf: await this.pdf(shown, ctx.report) });
     const body = (sha: string) =>
       withNote(
         issueBody(shown, ctx, ev.images, (p) => client.rawUrl(sha, p), `${gh.evidence_branch}@${sha.slice(0, 12)}`, ev.pdf),
@@ -129,12 +138,13 @@ export class IssueFiler {
     f: Finding,
     link: IssueLink,
     layer: string,
-    ctx: IssueContext,
+    given: IssueContext,
   ): Promise<IssueLink | null> {
-    const shown = maskFinding(issueView(f));
+    const ctx = withReport(f, given);
+    const shown = maskFinding(issueView(f, ctx.report));
     const current = await client.getIssue(link.number);
     // Our labels for this finding now, plus every label already on the issue except an older repro layer.
-    const ours = issueLabels(project.github!.labels, shown, ctx.area);
+    const ours = issueLabels(project.github!.labels, shown, ctx.area, ctx.report);
     const labels = [...new Set([...current.labels.filter((l) => !REPRO_LABELS.includes(l) || l === layer), ...ours])];
     await client.ensureLabels(
       ours
@@ -165,10 +175,10 @@ export class IssueFiler {
   }
 
   /** The repro PDF, or null when it can't be built: the issue is filed without it rather than not at all. */
-  private async pdf(f: Finding): Promise<Uint8Array | null> {
+  private async pdf(f: Finding, report: VerificationReport): Promise<Uint8Array | null> {
     if (!this.d.reproPdf) return null;
     try {
-      return (await this.d.reproPdf(f)).bytes;
+      return (await this.d.reproPdf(f, report)).bytes;
     } catch {
       return null;
     }
