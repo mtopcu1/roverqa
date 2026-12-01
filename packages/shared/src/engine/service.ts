@@ -37,6 +37,8 @@ const Version = z.number().int().positive();
  * - `elements`: serves the elements of a screen and one element (ENGINE_VIEW_ROUTES). Only read along with `map`.
  * - `revisits`: serves a screen's revisits (ENGINE_VIEW_ROUTES). Only read along with `map`.
  * - `usage`: reports what it spent per project (GET /usage): the CPU time of its perception.
+ * - `ruleset`: lists its shipped rules (GET /ruleset), takes a project's ruleset settings (PUT /ruleset/settings) and
+ *   tries a user rule on a run (POST /ruleset/test).
  */
 export const ENGINE_CAPABILITIES = [
   'action_facts',
@@ -51,6 +53,7 @@ export const ENGINE_CAPABILITIES = [
   'elements',
   'revisits',
   'usage',
+  'ruleset',
 ] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
 export type EngineCapability = z.infer<typeof EngineCapability>;
