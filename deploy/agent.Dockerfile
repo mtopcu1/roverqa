@@ -41,12 +41,8 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=deps /app/packages/shared/node_modules ./packages/shared/node_modules
 COPY --from=deps /app/packages/agent/node_modules ./packages/agent/node_modules
-COPY --from=build /app/packages/shared/package.json ./packages/shared/
-COPY --from=build /app/packages/shared/dist ./packages/shared/dist
-COPY --from=build /app/packages/agent/package.json ./packages/agent/
-COPY --from=build /app/packages/agent/dist ./packages/agent/dist
-COPY --from=build /app/packages/agent/bin ./packages/agent/bin
-# Chromium + its system libraries, at the Playwright version the agent pins.
+# Chromium + its system libraries, at the Playwright version the agent pins. Before the build output on purpose: it
+# needs only the production dependencies, so an agent source change reuses this layer (the slowest and largest).
 RUN node packages/agent/node_modules/playwright/cli.js install --with-deps chromium \
  && rm -rf /var/lib/apt/lists/* \
  && ln -s /app/packages/agent/bin/roverqa-agent.mjs /usr/local/bin/roverqa-agent \
@@ -55,6 +51,11 @@ RUN node packages/agent/node_modules/playwright/cli.js install --with-deps chrom
  && groupadd --system --gid 1001 app \
  && useradd --system --uid 1001 --gid app --create-home --home-dir /home/app --shell /usr/sbin/nologin app \
  && chmod 0700 /home/app
+COPY --from=build /app/packages/shared/package.json ./packages/shared/
+COPY --from=build /app/packages/shared/dist ./packages/shared/dist
+COPY --from=build /app/packages/agent/package.json ./packages/agent/
+COPY --from=build /app/packages/agent/dist ./packages/agent/dist
+COPY --from=build /app/packages/agent/bin ./packages/agent/bin
 COPY deploy/agent-entrypoint.sh /usr/local/bin/roverqa-agent-entrypoint
 # App inside the agent: starts the app (ROVERQA_APP_START), waits for it, then runs the agent entrypoint.
 COPY deploy/app-entrypoint.sh /usr/local/bin/roverqa-app-entrypoint
