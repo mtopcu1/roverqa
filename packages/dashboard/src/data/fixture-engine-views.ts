@@ -24,7 +24,7 @@ const shift = (r: Rect, dy: number): Rect => ({ ...r, top: Math.max(0, r.top + d
 /** One act step as the engine would describe it: the frame it acted on, the frame after, what it clicked. */
 function effectOf(step: Step, all: Step[]): ActEffect | null {
   const action = step.substeps.find((x) => x.kind === 'action');
-  const frames = step.substeps.filter((x) => x.screenshot).map((x) => x.screenshot as ImageRef);
+  const frames: ImageRef[] = step.substeps.flatMap((x) => (x.screenshot ? [x.screenshot] : []));
   const before = frames[0];
   if (step.tool !== 'act' || !action || !before) return null;
   const after = frames.at(-1) ?? before;
