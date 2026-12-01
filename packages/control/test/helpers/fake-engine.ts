@@ -18,6 +18,7 @@ import {
   EngineSteeringRequest,
   IngestFactsRequest,
   Lead,
+  leadKind,
   PromoteLeadRequest,
   RoundEndedRequest,
   RouteEdgeBroken,
@@ -334,8 +335,7 @@ export class FakeEngine {
       const feed = this.leads.get(req.project_id) ?? [];
       const lead = [...feed].reverse().find((l) => l.id === id);
       if (!lead) return json(404, { error: { code: 'not_found', message: `no lead ${id}` } });
-      if ((lead.kind ?? 'warning') !== 'warning')
-        return json(400, { error: { code: 'bad_request', message: 'only a warning is promoted' } });
+      if (leadKind(lead) !== 'warning') return json(400, { error: { code: 'bad_request', message: 'only a warning is promoted' } });
       const promoted = Lead.parse({ ...lead, status: 'promoted', promoted_at: new Date(0).toISOString() });
       this.raise(promoted);
       return json(200, promoted);

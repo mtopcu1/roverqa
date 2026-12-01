@@ -9,6 +9,8 @@ const PAGES = [
   '/queue',
   '/findings',
   '/findings/fnd_tb0002',
+  '/warnings',
+  '/warnings?status=promoted',
   '/runs',
   '/runs/run_tb0002',
   '/personas',

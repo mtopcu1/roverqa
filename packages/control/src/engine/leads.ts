@@ -3,7 +3,8 @@
 // - a lead that goes to verification (a ruleset or intuition suspect, or a promoted warning) becomes a SuspectReport
 //   with `lead` set and goes through Findings.storeSuspect, the path an agent's suspect takes;
 // - an open warning (app_vs_itself) is kept in engine_leads with status `warning` and never verified;
-// - a dismissed lead is kept as `dismissed`;
+// - a dismissed lead is kept as `dismissed`; a warning a user dismissed (`dismiss`) stays dismissed when read again;
+// - a warning a user files (`promote`) is promoted in the engine and handled again: it goes to verification;
 // - a lead no finding can be made from yet (about a fact control has no record of) is kept as `unmapped` and tried
 //   again on every poll while its fact could still arrive.
 // Every lead is stored by the engine's id, and the finding id is derived from it, so reading a lead twice (a page read
@@ -15,6 +16,7 @@ import {
   Lead,
   type Logger,
   leadGoesToVerification,
+  leadKind,
   SuspectReport,
   type SymptomKind,
 } from '@roverqa/shared';
@@ -22,6 +24,7 @@ import type { Db } from '../db/migrate.js';
 import type { Findings } from '../findings/findings.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
+import { ControlError, conflict, notFound } from '../util/errors.js';
 import { sha256Hex } from '../util/ids.js';
 import { EngineCallError, type EngineClient } from './client.js';
 import { FACT_MAX_AGE_MS } from './facts.js';
@@ -69,7 +72,7 @@ export class EngineLeads {
 
   constructor(
     private readonly db: Db,
-    private readonly engine: Pick<EngineClient, 'enabled' | 'agreed' | 'hello' | 'leads'>,
+    private readonly engine: Pick<EngineClient, 'enabled' | 'agreed' | 'hello' | 'leads' | 'promoteLead'>,
     private readonly findings: Pick<Findings, 'storeSuspect'>,
     private readonly clock: Clock,
     private readonly log: Logger = () => {},
@@ -101,6 +104,42 @@ export class EngineLeads {
       projectId,
       status,
     ).map(storedLead);
+  }
+
+  /**
+   * A user files a warning: the engine marks it promoted and the promoted copy is handled like any lead, so it becomes
+   * a suspect in verification (or `unmapped`, tried again on every poll). Filing a dismissed warning is allowed.
+   */
+  async promote(projectId: string, leadId: string): Promise<StoredLead> {
+    const prev = this.warning(projectId, leadId);
+    if (prev.status === 'suspect') return prev;
+    if (!this.engine.enabled) throw conflict('the engine is off: a warning is filed through it');
+    let lead: Lead;
+    try {
+      lead = await this.engine.promoteLead(leadId, projectId);
+    } catch (e) {
+      if (e instanceof EngineCallError) throw new ControlError('unavailable', `the engine could not promote the warning: ${e.message}`);
+      throw e;
+    }
+    // Filed now: a dismissal before it no longer holds.
+    this.db.prepare("UPDATE engine_leads SET status = 'warning' WHERE lead_id = ? AND status = 'dismissed'").run(leadId);
+    await this.handle(lead);
+    return this.warning(projectId, leadId);
+  }
+
+  /** A user dismisses a warning: hidden from the open list, and kept dismissed when the engine serves it again. */
+  dismiss(projectId: string, leadId: string): StoredLead {
+    const prev = this.warning(projectId, leadId);
+    if (prev.status === 'suspect') throw conflict(`warning ${leadId} is filed already (finding ${prev.finding_id})`);
+    this.db.prepare("UPDATE engine_leads SET status = 'dismissed', note = NULL, updated_at = ? WHERE lead_id = ?").run(this.now(), leadId);
+    return this.warning(projectId, leadId);
+  }
+
+  /** A project's stored warning (an app-versus-itself lead, whatever its status); 404 for anything else. */
+  private warning(projectId: string, leadId: string): StoredLead {
+    const prev = this.get(leadId);
+    if (!prev || prev.lead.project_id !== projectId || leadKind(prev.lead) !== 'warning') throw notFound('warning', leadId);
+    return prev;
   }
 
   /** The cursor a project's next poll starts from; null = from the start. */
@@ -184,6 +223,8 @@ export class EngineLeads {
       return 'suspect';
     }
     if (lead.status === 'dismissed') return this.save(lead, 'dismissed', null, null);
+    // A user's dismissal holds until the warning is promoted.
+    if (prev?.status === 'dismissed' && lead.status !== 'promoted') return this.save(lead, 'dismissed', null, null);
     if (!leadGoesToVerification(lead)) return this.save(lead, 'warning', null, null);
     const made = leadSuspect(lead, this.factRef(lead.fact_id), (sessionId) => this.lastStep(sessionId));
     if (!made.ok) {
