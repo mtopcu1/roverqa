@@ -1,7 +1,7 @@
 // The grace period after an act (docs/findings.md#slow-response-and-no-reaction): a fake screen that changes at a
 // given time after the click, a fake clock that the session's sleep advances, and a mocked vision endpoint.
 
-import { type JobAssignment, ReproAttempt, type ReproStep, type SubStep, type SuspectReport } from '@roverqa/shared';
+import { ActionFact, type JobAssignment, ReproAttempt, type ReproStep, type SubStep, type SuspectReport } from '@roverqa/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
 import { imageRefFor, perceptualHash } from '../src/image/png.js';
@@ -410,6 +410,22 @@ describe('repro: timing findings are measured again', () => {
     // A late change needs no vision call; "never changed" needs the element to look enabled (one call).
     expect(t.calls()).toBe(1);
     expect(t.attempts()[2]!.vision_check?.answer).toBe('yes');
+  });
+
+  it("a measured trigger's action fact takes its first reaction from the measurement, before any second click", async () => {
+    /** A contract-sized browser (320×240 at least), so the facts are kept. */
+    class Wide extends SlowDriver {
+      override readonly viewport = { width: 1280, height: 720 };
+    }
+    const t = repro('slow_response', [], [(c) => new Wide(1500, c), (c) => new Wide(null, c), (c) => new Wide(400, c)]);
+    await t.runner.run();
+    const facts = (t.link.of('action.fact') as { fact: unknown }[]).map((x) => ActionFact.parse(x.fact));
+    const ms = (f: ActionFact, at: string | null) => (at === null ? null : Date.parse(at) - Date.parse(f.timestamps.acted_at));
+    expect(facts.map((f) => [f.source, f.seq, ms(f, f.timestamps.first_reaction_at), f.settle, f.outcome])).toEqual([
+      ['replay', 1, 1500, 'settled', 'exit'],
+      ['replay', 1, null, 'no_reaction', 'inert'],
+      ['replay', 1, 500, 'settled', 'exit'],
+    ]);
   });
 
   it('a single slow replay is not enough', async () => {
