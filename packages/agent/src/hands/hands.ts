@@ -7,11 +7,24 @@ import { imageRefFor } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { hostLoad } from '../util/load.js';
 import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
-import { inputMoment, watchForChange } from './probe.js';
+import { inputMoment, SETTLE_QUIET_MS, waitForQuiet, watchForChange } from './probe.js';
 import type { ReplayDriver } from './recorded.js';
 import { sameScreen } from './screen.js';
 import { type BrowserAction, mayBeInvisible } from './timed.js';
-import type { Action, ActResult, Frame, Hands, Located, PlannedAction, PlannedResult, Shot, Watched, WatchSpec } from './types.js';
+import type {
+  Action,
+  ActResult,
+  Frame,
+  Hands,
+  Located,
+  PlannedAction,
+  PlannedResult,
+  Settled,
+  SettleSpec,
+  Shot,
+  Watched,
+  WatchSpec,
+} from './types.js';
 
 /** Pointer actions: replayed at the located position of `locate_prompt`, never at the recorded one. */
 export const POINTER = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'DragAndDrop']);
@@ -308,6 +321,30 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
       lookFirst: spec.lookFirst,
     });
     return { changed: r.changed, quiet: r.quiet, responseMs: r.responseMs };
+  }
+
+  async settle(spec: SettleSpec): Promise<Settled> {
+    const quietMs = spec.quietMs ?? SETTLE_QUIET_MS;
+    const ms = (t: number) => Math.max(0, Math.round(t - spec.zero));
+    if (!spec.reacted) return { result: 'no_reaction', firstReactionMs: null, settledMs: ms(spec.afterAt), frame: spec.after, quietMs };
+    const q = await waitForQuiet<Shot>({
+      now: () => this.now(),
+      sleep: (t) => this.sleep(t),
+      frame: () => this.peek(),
+      differ: (a, b) => classifyChange(pixelDiff(a.png, b.png)) !== 'none',
+      last: spec.after,
+      lastAt: spec.afterAt,
+      deadline: Math.max(spec.deadline, spec.afterAt + quietMs),
+      quietMs,
+      checkMs: spec.checkMs ?? GRACE_CHECK_MS,
+    });
+    return {
+      result: q.settled ? 'settled' : 'not_settled',
+      firstReactionMs: ms(spec.afterAt),
+      settledMs: ms(q.at),
+      frame: q.frame,
+      quietMs,
+    };
   }
 
   /**

@@ -13,7 +13,7 @@
 export { BrowserHands, replayEntry } from './browser.js';
 export { type ClickAgain, type ClickTarget, POINTER, SharedHands, type SharedHandsDeps } from './hands.js';
 export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type LocateOptions } from './port.js';
-export { inputMoment, type WatchOptions, type WatchResult, watchForChange } from './probe.js';
+export { inputMoment, SETTLE_QUIET_MS, type WatchOptions, type WatchResult, waitForQuiet, watchForChange } from './probe.js';
 export { asReplayDriver, parseScrollInstruction, type ReplayDriver } from './recorded.js';
 export { SAME_SCREEN_PHASH_DISTANCE, sameScreen } from './screen.js';
 export { type BrowserAction, browserActionOf, mayBeInvisible, secondClickTarget } from './timed.js';

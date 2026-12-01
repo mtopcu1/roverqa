@@ -13,7 +13,7 @@ import {
 import { type ChangeClass, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { type Expectation, noReactionNote, responseNote, secondClickNote, verifyAct } from '../explore/verify.js';
 import type { MappedSubSteps } from '../hands/dump.js';
-import { type ActOutcome, type BrowserAction, type PlannedAction, SharedHands, secondClickTarget } from '../hands/index.js';
+import { type ActOutcome, type BrowserAction, type PlannedAction, type Settled, SharedHands, secondClickTarget } from '../hands/index.js';
 import { padRect, perceptualHash } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { checkSymptom } from '../vision/checks.js';
@@ -44,6 +44,8 @@ export interface ActPipelineDeps {
   store(shot: Shot): void;
   /** Where the act records its vision usage and counters: on the step in progress. */
   steps: Pick<StepRecorder, 'usage' | 'count'>;
+  /** The settle wait's quiet window (default SETTLE_QUIET_MS). */
+  quietMs?: number;
   /** Identify navigating plan screenshots and attach them to their sub-steps. */
   planShots(draft: StepDraft, mapped: MappedSubSteps, refHash: string, offset: number): Promise<{ passed: Location[]; refHash: string }>;
 }
@@ -76,6 +78,11 @@ export interface ActRun {
    * first try, which is what such a symptom shows, and how many sub-steps the first try had (for the repro).
    */
   firstTry: (Shot & { substeps: number }) | null;
+  /**
+   * How the screen came to rest after the (final) act: first reaction, settled time, or not settled at the end of the
+   * grace period. Measured after the grace logic above, which it doesn't change.
+   */
+  settle: Settled;
 }
 
 /** An intermediate route stop's yes/no answer ("is this the X screen?"). */
@@ -95,8 +102,12 @@ export interface CheckInput {
 }
 
 /** Run state while an act is performed and retried. */
-interface Running extends ActRun {
+interface Running extends Omit<ActRun, 'settle'> {
   refHash: string;
+  /** The final try's input moment, when its after frame was taken, and where its grace period starts. */
+  zero: number;
+  afterAt: number;
+  windowStart: number;
 }
 
 export class ActPipeline {
@@ -153,9 +164,12 @@ export class ActPipeline {
       slowMs: this.d.timeouts.slow_response_ms ?? DEFAULT_TIMEOUTS.slow_response_ms,
       quiet: null,
       firstTry: null,
+      zero,
+      afterAt: firstLook,
+      windowStart: actEnd,
     };
     // Acts whose effect must show (hands.isTimed): only these are timed and retried.
-    if (!this.h.isTimed(req.instruction, req.browser)) return r;
+    if (!this.h.isTimed(req.instruction, req.browser)) return this.settled(r);
     if (r.change !== 'none') {
       // From the input to the first look, without the plan screenshots between the act's return and its end (Rover's
       // own vision calls, not the app's time).
@@ -167,7 +181,21 @@ export class ActPipeline {
     // Retry once with deep-locate (crop + re-locate every target): R1's false positives were clicks that missed
     // small row links.
     if (r.change === 'none') await this.retry(draft, r, req.instruction, before);
-    return r;
+    return this.settled(r);
+  }
+
+  /** The settle wait from the act's after frame (hands.settle): the grace logic's result stays as it is. */
+  private async settled(r: Running): Promise<ActRun> {
+    const settle = await this.h.settle({
+      zero: r.zero,
+      after: { png: r.after.png, ref: r.after.ref },
+      afterAt: r.afterAt,
+      reacted: r.change !== 'none',
+      deadline: r.windowStart + this.graceMs,
+      ...(this.d.quietMs !== undefined ? { quietMs: this.d.quietMs } : {}),
+    });
+    const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, ...run } = r;
+    return { ...run, settle };
   }
 
   private timing(
@@ -207,6 +235,7 @@ export class ActPipeline {
     r.after = { ...g.changed, ms: r.after.ms };
     r.diff = pixelDiff(before.png, r.after.png);
     r.change = classifyChange(r.diff);
+    r.afterAt = zero + (g.responseMs ?? 0);
     r.response = this.timing(r, 'within_grace', g.responseMs, true);
     this.d.steps.count('grace_changed');
   }
@@ -227,6 +256,9 @@ export class ActPipeline {
     r.refHash = more.refHash;
     r.outcome = { ...second, mapped: { ...second.mapped, substeps: r.substeps } };
     r.after = await this.h.look(this.d.timeouts.settle_ms, acted.inputAt);
+    r.zero = acted.inputAt;
+    r.afterAt = this.d.now();
+    r.windowStart = r.afterAt;
     r.diff = pixelDiff(before.png, r.after.png);
     r.change = classifyChange(r.diff);
     // Same element both times: the app ignored the first click for the whole grace period (second_click), or
