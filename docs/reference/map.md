@@ -1,8 +1,8 @@
 # Map provider
 
-The map sits behind one interface, `MapProvider`. Everything outside the map talks to it, so a different map engine can replace today's with one switch. For contributors and coding agents changing the map or plugging in another engine. How screens are matched is in [screen-identity.md](screen-identity.md); the records are in [data-model.md](data-model.md).
+The map sits behind one interface, `MapProvider`. Everything outside the map talks to it, so a different map engine can replace today's with one option (`ControlOptions.mapProvider`). For contributors and coding agents changing the map or plugging in another engine. How screens are matched is in [screen-identity.md](screen-identity.md); the records are in [data-model.md](data-model.md).
 
-The code: `control/src/map/provider.ts` (the interface and `DefaultMapProvider`), `control/src/map/views.ts` (the HTTP read views), `control/src/map/screen-ids.ts` (retired screen ids).
+The code: `control/src/map/provider.ts` (the interface and `DefaultMapProvider`), `control/src/map/views.ts` (the HTTP read views), `control/src/map/lookups.ts` (point reads for findings and reports), `control/src/map/screen-ids.ts` (retired screen ids).
 
 ## Who calls it
 
@@ -14,6 +14,7 @@ flowchart LR
     HTTP["HTTP map routes<br/>getMap, getScreen, corrections, pairs, rebuild"]
     CLI["control start, rebuild-map"]
     REPRO["repro paths<br/>(route)"]
+    FIND["findings and reports<br/>dedupe, issue text, repro PDF, run report, run metrics"]
   end
   Consumers --> P[MapProvider]
   P --> D[DefaultMapProvider]
@@ -21,20 +22,22 @@ flowchart LR
   D --> M["Memory<br/>recall, find screen, route, claims"]
   D --> S["Steering<br/>shortlist, pick, outcomes, broken edges, run metrics"]
   D --> V["MapViews<br/>HTTP read views"]
+  D --> L["MapLookupsSql<br/>point reads"]
 ```
 
-`ctl.map` (the engine) and `ctl.memory` are the default provider's parts. Only the provider, the demo seed and tests reach into them; `test/map-provider.test.ts` fails when other code does.
+`ctl.map` (the engine) and `ctl.memory` are the default provider's parts. Only the provider, the demo seed and tests reach into them. `test/map-provider.test.ts` fails when other code does, or when code outside `map/`, `memory/` and `steering/` queries a map table (`screens`, `observations`, `flows` and the rest).
 
 ## The interface
 
 | Part | Methods | Today | Consumers |
 |---|---|---|---|
 | `MapIdentity` | `identify`, `resolveGreyZone`, `onStep`, `sameArea`, `screenName` | `MapEngine`, shared identity rule | agent hub, `screen.identify`, `screen.resolve_grey_zone`, claims, recall, steering brake |
-| `MapReads` | `version`, `derivation`, `screens`, `snapshot`, `screen`, `observations` | `MapEngine`, `MapViews` | HTTP map routes, live stream |
+| `MapReads` | `version`, `derivation`, `screens`, `snapshot`, `screen`, `observations` | `MapEngine`, `MapViews` | HTTP map routes, live stream, run metrics |
+| `MapLookups` | `screensById`, `screensWithKey`, `screenThumbnails`, `sessionCoverage`, `observationScene`, `phashOf` | `MapLookupsSql` | dedupe, storing a suspect, issue text, repro PDF, repro analysis, run report |
 | `MapEditing` | `corrections`, `createCorrection`, `undoCorrection`, `uncertainPairs`, `resolvePair`, `reopenPair`, `rebuild` | `MapEngine`, `MapViews` | HTTP map routes |
 | `MapRoutes` | `route`, `startScreen`, `recordEdgeBroken`, `resolveScreenId` | `Memory`, `Steering`, `ScreenIds` | `memory.route`, repro paths, `route.edge_broken` |
 | `MapSteeringFeed` | `shortlist`, `pick`, `vocabulary`, `brief`, `recordOutcome` | `Steering` | `steer.*`, `memory.vocabulary`, `element.outcome`, session briefing |
-| `MapRecall` | `recall`, `findScreen`, `activeClaims`, `acquireClaim`, `renewClaim`, `releaseClaim`, `releaseJobClaims` | `Memory`, `Steering` | `memory.*`, `claim.*`, session briefing, job end |
+| `MapRecall` | `recall`, `findScreen`, `activeClaims`, `acquireClaim`, `renewClaim`, `releaseClaim`, `releaseJobClaims` | `Memory`, `Steering` | `memory.*`, `claim.*`, session briefing (`Runs`), job end |
 | `MapCoverage` | `runMetrics` | `Steering` | run report |
 | `MapMaintenance` | `startupMaintenance`, `mergeDuplicates`, `close` | `MapEngine` | `control start`, `rebuild-map`, shutdown |
 
@@ -49,6 +52,37 @@ Every area comparison uses `sameArea` and every screen name comes from `screenNa
 
 > [!NOTE]
 > `DefaultMapProvider` only delegates. A change in map behaviour belongs in the engine, memory or steering, not in the provider.
+
+## Sync reads
+
+Reads return values, not Promises. Control reads the map inside its own SQLite transactions (storing a suspect, moving a finding, ending a run), and a better-sqlite3 transaction can't wait for a Promise. Calls that may do slow work already return Promises: `identify`, `onStep`, `findScreen`, corrections, pair reviews and rebuilds.
+
+An engine in another process keeps a local snapshot that control can read synchronously. It doesn't make a network call for each read. The simplest snapshot is control's own map tables: the provider delegates its reads to `fallback`, the default provider over those tables, and keeps them in sync.
+
+## Use another map
+
+Registration only: no loader, no setting.
+
+1. Implement `MapProvider`. Answer reads from your local snapshot, or delegate them to `deps.fallback`.
+
+   ```ts
+   import type { MapProvider, MapProviderDeps } from './map/provider.js';
+   export function <MAP_NAME>(deps: MapProviderDeps): MapProvider { /* … */ }
+   ```
+
+2. Pass it to `Control`.
+
+   ```ts
+   const ctl = new Control({ mapProvider: (deps) => <MAP_NAME>(deps), mapMaintenanceOnStart: false });
+   ```
+
+   Control closes `deps.fallback` itself. Your provider's `close` closes only what it opened.
+
+3. Check it: the boundary tests replace the provider and look for map reads that skip it.
+
+   ```bash
+   pnpm --filter @roverqa/control exec vitest run test/map-provider.test.ts
+   ```
 
 ## Screen-id mapping
 
@@ -116,6 +150,7 @@ Turn it off when another engine owns the map: the default engine must not rewrit
 |---|---|
 | `ROVERQA_MAP_STARTUP_MAINTENANCE must be on or off` at start | Set it to `on` or `off`, or unset it |
 | `map-provider.test.ts` lists a file that calls `ctl.map` or `memory.steering` | Call the matching `MapProvider` method instead; add one if it's missing |
+| `map-provider.test.ts` lists a line that queries `screens`, `observations` or another map table | Read it through `MapLookups`; add a method to `MapLookupsSql` if none fits |
 | `screen … not found` for a screen id stored before a rebuild | Resolve it with `MapProvider.resolveScreenId` before the lookup |
 | `resolveScreenId` returns null for an id a record holds | The id never came from this map, for example a demo fixture id. Rebuild the map |
 | A new RPC or route needs map data | Add a method to the matching part of `MapProvider` and implement it in `DefaultMapProvider` |

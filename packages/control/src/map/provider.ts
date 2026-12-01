@@ -1,20 +1,30 @@
 // The map behind one interface (M2 phase 1). Everything outside the map (agent hub, RPCs, HTTP routes, CLIs, run
 // briefings, repro paths) talks to a `MapProvider`; `DefaultMapProvider` is today's map: MapEngine (identity, the
 // derived map, corrections, rebuilds) + Memory (recall, find screen, route, claims) + Steering (frontier feed,
-// outcomes, broken edges, run metrics) + MapViews (the HTTP read views). Another engine replaces the map by
-// implementing this interface; nothing else has to change.
+// outcomes, broken edges, run metrics) + MapViews (the HTTP read views) + MapLookupsSql (point reads for findings, the
+// repro PDF and run reports). Another engine replaces the map by implementing this interface
+// (`ControlOptions.mapProvider`); nothing else has to change.
+//
+// Reads are synchronous, and stay so: control reads the map inside its own SQLite transactions (storing a suspect,
+// moving a finding, ending a run), and a better-sqlite3 transaction can't span an await. A provider backed by another
+// process answers them from a local snapshot it keeps current (for example by delegating to the `fallback` it is
+// given, over tables it syncs), never with a network call per read. Work that may be remote is already
+// Promise-returning: identify, onStep, corrections, pair reviews, rebuilds, findScreen.
 import type {
   ApiResponse,
   Derivation,
   ElementOutcome,
   IdentityKey,
+  ImageRef,
   MapCorrection,
   RouteEdgeBroken,
   RpcParams,
   RpcResult,
   RunSteeringMetrics,
   Screen,
+  ScreenDescription,
   ScreenObservation,
+  ScrollState,
   SessionBriefing,
   Step,
   UncertainPair,
@@ -23,6 +33,7 @@ import type { Db } from '../db/migrate.js';
 import { sameArea, screenName } from '../memory/identity.js';
 import type { Memory, RouteOptions } from '../memory/memory.js';
 import type { MapEngine } from './engine.js';
+import { MapLookupsSql } from './lookups.js';
 import type { ObservationFilter } from './views.js';
 import { MapViews } from './views.js';
 
@@ -52,6 +63,25 @@ export interface MapReads {
   snapshot(projectId: string): ApiResponse<'getMap'>;
   screen(screenId: string): ApiResponse<'getScreen'>;
   observations(projectId: string, filter: ObservationFilter, page: { offset: number; limit: number }): ObservationPage;
+}
+
+/**
+ * Point reads for code outside the map: findings (dedupe, issue text, repro analysis), the repro PDF, run reports and
+ * run metrics. Nothing outside the map reads its tables; it asks here.
+ */
+export interface MapLookups {
+  /** The screens with these ids that exist; unknown ids are left out. */
+  screensById(ids: readonly string[]): Map<string, Screen>;
+  /** Ids of the project's screens with this identity key (dedupe: the same trigger screen by key). */
+  screensWithKey(projectId: string, key: IdentityKey): string[];
+  /** Thumbnails of these screens, for the ones that have one (repro PDF). */
+  screenThumbnails(ids: readonly string[]): Map<string, ImageRef>;
+  /** Screens these sessions reached, screens first seen in them, and the project's flows they cover (run report). */
+  sessionCoverage(projectId: string, sessionIds: readonly string[]): { visited: number; discovered: number; flows: number };
+  /** What an observation recorded: its screen description and scroll state; null when the map has no such one. */
+  observationScene(observationId: string): { description: ScreenDescription; scroll: ScrollState | null } | null;
+  /** Perceptual hash of a stored screenshot, from any observation of it; null when none has one. */
+  phashOf(sha256: string): string | null;
 }
 
 /** Human edits of the map and their undo, the grey-zone review queue, rebuilds. */
@@ -118,9 +148,24 @@ export interface MapMaintenance {
   close(): void;
 }
 
+/** What control gives a map provider factory (`ControlOptions.mapProvider`). */
+export interface MapProviderDeps {
+  db: Db;
+  log: Log;
+  /**
+   * Today's map over control's database. A provider can delegate to it (reads from a local snapshot kept in these
+   * tables, say) or ignore it. Control closes it; the factory's provider closes only what it opened itself.
+   */
+  fallback: MapProvider;
+}
+
+/** How Control builds its map: `ControlOptions.mapProvider`, `DefaultMapProvider` when absent. */
+export type MapProviderFactory = (deps: MapProviderDeps) => MapProvider;
+
 export interface MapProvider
   extends MapIdentity,
     MapReads,
+    MapLookups,
     MapEditing,
     MapRoutes,
     MapSteeringFeed,
@@ -131,6 +176,7 @@ export interface MapProvider
 /** Today's map behind the interface. Delegates only: no behaviour of its own. */
 export class DefaultMapProvider implements MapProvider {
   private readonly views: MapViews;
+  private readonly lookups: MapLookupsSql;
 
   constructor(
     private readonly engine: MapEngine,
@@ -138,6 +184,7 @@ export class DefaultMapProvider implements MapProvider {
     deps: { db: Db; model: () => string },
   ) {
     this.views = new MapViews(deps.db, deps.model);
+    this.lookups = new MapLookupsSql(deps.db);
   }
 
   private get steering() {
@@ -180,6 +227,28 @@ export class DefaultMapProvider implements MapProvider {
   }
   observations(projectId: string, filter: ObservationFilter, page: { offset: number; limit: number }) {
     return this.views.observations(projectId, filter, page);
+  }
+
+  // lookups
+  screensById(ids: readonly string[]) {
+    return this.lookups.screensById(ids);
+  }
+  screensWithKey(projectId: string, key: IdentityKey) {
+    return this.lookups.screensWithKey(projectId, key);
+  }
+  screenThumbnails(ids: readonly string[]) {
+    const out = new Map<string, ImageRef>();
+    for (const [id, s] of this.screensById(ids)) if (s.thumbnail) out.set(id, s.thumbnail);
+    return out;
+  }
+  sessionCoverage(projectId: string, sessionIds: readonly string[]) {
+    return this.lookups.sessionCoverage(projectId, sessionIds);
+  }
+  observationScene(observationId: string) {
+    return this.lookups.observationScene(observationId);
+  }
+  phashOf(sha256: string) {
+    return this.lookups.phashOf(sha256);
   }
 
   // editing
