@@ -26,6 +26,7 @@ import {
   VisionEndpoint,
 } from './config.js';
 import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from './host-protocol.js';
+import { ENGINE_VIEW_API_ROUTES } from './model/engine-views.js';
 import { FINDING_VERIFICATION_ROUTE } from './model/finding-verification.js';
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
@@ -59,9 +60,9 @@ import { Warning, WarningActionRequest, WarningList, WarningStatus } from './mod
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 import { ReproLogEntry } from './repro-analysis.js';
-import type { RouteDef } from './route-def.js';
+import { API_PREFIX, type RouteDef } from './route-def.js';
 
-export const API_PREFIX = '/api/v1';
+export { API_PREFIX } from './route-def.js';
 
 export const ApiError = named(
   'ApiError',
@@ -1198,6 +1199,8 @@ export const API_ROUTES = [
     response: null,
     status: 101,
   },
+  // --- the engine's views (model/engine-views.ts)
+  ...ENGINE_VIEW_API_ROUTES,
 ] as const satisfies readonly RouteDef[];
 
 export type ApiRoute = (typeof API_ROUTES)[number];

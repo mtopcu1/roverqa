@@ -1,6 +1,9 @@
-// The shape of a control API route (API_ROUTES in api.ts). A leaf module: route tables kept next to their shapes
-// (model/leads.ts) import it without importing api.ts, which spreads them in.
+// The route table's types, apart from api.ts: the API's and the engine's route lists (api.ts, model/engine-views.ts,
+// engine/*-routes.ts) all import them from here, so none of those modules has to import another to type its routes.
+// A leaf: it imports nothing from this package.
 import type { z } from 'zod';
+
+export const API_PREFIX = '/api/v1';
 
 export type HttpMethod = 'get' | 'post' | 'put' | 'patch' | 'delete';
 
@@ -36,3 +39,6 @@ export interface RouteDef {
   /** Route is open without auth. */
   public?: boolean;
 }
+
+/** A control API route shape, tagged `engine`: the engine's routes are not control's. */
+export type EngineRouteDef = Omit<RouteDef, 'tag'> & { tag: 'engine' };

@@ -74,6 +74,11 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   getHealthSummary: {},
   getUsageCaps: {},
   listUsageCapEvents: {},
+  listSessionEffects: { params: { session_id: 'ses_run1a1' } },
+  listScreenElements: { params: { screen_id: 'scr_tasks' } },
+  getElement: { params: { project_id: P, element_id: 'el_tasks_icon' } },
+  listScreenRevisits: { params: { screen_id: 'scr_tasks' } },
+  getScreenRevisit: { params: { screen_id: 'scr_tasks', revisit_id: 'rv_tasks' } },
 };
 
 const schemaOf = (op: OperationId) => API_ROUTES.find((r) => r.operationId === op)!.response as z.ZodType;

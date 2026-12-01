@@ -127,7 +127,7 @@
    "name": "Engine · capabilities",
    "status": "ok",
    "detail": "offers every capability control uses: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage",
-   "metric": "12 of 12",
+   "metric": "13 of 13",
    "fix": null,
    "checked_at": "2026-11-24T12:00:00.000Z",
    "duration_ms": 180
