@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-30
+reviewed: 2026-12-01
 ---
 
 # App modes
@@ -108,6 +108,65 @@ flowchart LR
 - **Settings → Agents & hosts** lists each host's slots in use and its running containers with their job, live.
 
 Add a machine: [agent hosts](agent-hosts.md#add-another-machine-in-one-command).
+
+## Warm containers
+
+A job's container needs time to start: the agent loads, and with App inside the agent the app boots and answers its ready check. A **warm container** has done all that before the job comes. The job takes it and starts at once.
+
+```mermaid
+flowchart LR
+  B["boot in the background<br/>(app started, ready)"] --> W["warm container<br/>(no job, no token)"]
+  W -- "a job of its project" --> J["job container<br/>(launch file written)"]
+  J -- "job ends" --> X["removed, never reused"]
+  X -. "slot free again" .-> B
+```
+
+- **Per project.** Each host keeps up to `ROVERQA_WARM_APPS` warm containers (default 1) for every project it ran a job for. A project is the agent image plus the env control sends with its jobs.
+- **Single use.** A job takes the oldest one. Once the job ends, the container goes like any job container: reported, then removed. It is never handed to a second job.
+- **Free slots only.** Warm containers count against the host's max agents. A job that needs the slot of a warm container gets it: the warm container of the project used longest ago is removed. While a host drains, its warm containers are removed.
+- **Listed.** **Settings → Agents & hosts** shows warm containers among the host's containers, without a job.
+- **Cold when there is none.** A job with no warm container of its project, or whose warm container no longer runs, starts cold as before.
+
+What "warm" means depends on where the app runs:
+
+| Mode | What a warm container has ready | How the job's app is fresh |
+|---|---|---|
+| App at a URL | The agent, started | The reset URL of the job's instance, as always. Nothing of the app is warm |
+| App next to Rover | The agent, started | The reset URL of the job's app container, as always |
+| App inside the agent | The agent and its own app, started and ready | The reset URL on `localhost` when one is set. Without one, the job's first use of the app counts as fresh (the container is new); after that, a verification attempt needs a reset |
+
+> [!NOTE]
+> The reset URL stays the first choice. A warm app is new, but the agent still calls the reset URL (or runs the reset command) before every session and attempt when one is set.
+
+### Set the number of warm containers
+
+1. On the agent host, start the supervisor with `ROVERQA_WARM_APPS` (bash):
+
+   ```bash
+   docker run -d --name roverqa-host --restart unless-stopped -v /var/run/docker.sock:/var/run/docker.sock -v roverqa-host:/var/lib/roverqa-host -e ROVERQA_CONTROL_URL='<CONTROL_URL>' -e ROVERQA_WARM_APPS=<COUNT> <HOST_IMAGE>
+   ```
+
+   - `<CONTROL_URL>`: control's URL as this host reaches it.
+   - `<COUNT>`: warm containers per project, 0 to 16. `0` turns them off.
+   - `<HOST_IMAGE>`: the supervisor image, e.g. `roverqa/host`.
+
+2. Check it works: run one job on the host, then list the containers waiting for the next one (bash, on the host):
+
+   ```bash
+   docker ps --filter label=io.roverqa.warm --format '{{.Names}} {{.Status}}'
+   ```
+
+   You see one line per warm container, named `roverqa-warm-…`.
+
+### Troubleshooting warm containers
+
+| Problem | Fix |
+|---|---|
+| The supervisor logs `warm containers keep failing for this project` | Three warm containers of the project ended before a job took them. Check that the app starts in the image: `docker logs` of the last `roverqa-warm-…` container. An agent image older than the supervisor doesn't know `warm` yet: update the image, or set `ROVERQA_WARM_APPS=0`. Jobs of that project start cold until the supervisor restarts |
+| No warm container appears | Warm containers only take free slots: with every slot used by jobs there is none. They also come only after the first job of a project on this host |
+| A verification attempt ends `app_unavailable` | The app has no reset, and the container used its own app already. Set a reset URL or command for the app ([fresh start](#fresh-start)) |
+
+How the pool works inside: [reference/hosts.md](reference/hosts.md#warm-containers).
 
 ## How the app and the agent are kept apart
 

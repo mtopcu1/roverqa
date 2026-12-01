@@ -84,9 +84,49 @@ Labels on the containers the supervisor creates:
 |---|---|
 | `io.roverqa.kind` | `agent` or `doctor` |
 | `io.roverqa.host-id` | the host's id (`hst_...`) |
-| `io.roverqa.job-id` | the job's id (agent containers) |
+| `io.roverqa.job-id` | the job's id (agent containers started for a job) |
+| `io.roverqa.warm` | the key of the project a warm container waits for (no job label) |
 
-On every connect, the supervisor removes agent and doctor containers with its host id whose job control no longer expects.
+On every connect, the supervisor removes agent and doctor containers with its host id whose job control no longer expects. It keeps the warm containers it booted itself; after a supervisor restart, the old ones are removed and new ones boot.
+
+## Warm containers
+
+User view: [app modes](../app-modes.md#warm-containers). Code: `packages/host/src/warm.ts`.
+
+```mermaid
+sequenceDiagram
+  participant C as control
+  participant S as supervisor
+  participant W as warm container
+  S->>W: create + start (Cmd warm, no token)
+  Note over W: app boots, ready check, agent waits for its launch file
+  C->>S: agents.start (job, agent token, env)
+  S->>W: PUT archive: /run/roverqa-launch/launch.json (0600, uid 1000)
+  S->>W: rename to roverqa-agent-<job id>
+  S->>C: agents.started (container id)
+  W->>C: agent hello with the job's token
+  S->>S: refill in the background (when a slot is free)
+```
+
+| Setting | Value |
+|---|---|
+| Count | `ROVERQA_WARM_APPS` per project (default 1, 0 to 16; 0 = off) |
+| Project | The agent image plus the env of the agents.start (`ROVERQA_APP_URL`): its key is a hash of both |
+| Command | `warm`: the agent waits for `ROVERQA_LAUNCH_FILE`, reads it, deletes it and runs the job like `run --once` |
+| Env | The project's env, `ROVERQA_CONTROL_URL`, `ROVERQA_LAUNCH_FILE`, and `ROVERQA_AGENT_TOKEN=warm-waiting-for-launch` (a placeholder, so the entrypoint doesn't wait for a token file) |
+| Launch file | `{agent_token, agent_name, control_url, env}` in a directory only the agent's user (`node`, uid 1000) can read, never the app's user |
+| Claim | The oldest running warm container of the job's project. One that can't take the launch file is removed, and the next is tried; with none left, the job starts cold |
+| Job id | Labels can't change after create: a claimed container's job comes from its name (`roverqa-agent-<job id>`) in status, exits, stops and the connect cleanup |
+| Capacity | Running job containers + warm containers ≤ max agents (0 while draining). A job start removes the oldest warm container of the project used longest ago when it needs the slot. One pool change at a time, so a refill never takes a slot a start already counted |
+| Refill | In the background after each start and each status: one container at a time, for the project that misses most |
+| Failures | A warm container that ends or disappears before a job takes it counts as a failure of its project. After 3 in a row, the project gets no more warm containers until the supervisor restarts; a claim resets the count |
+| In host.status | Listed in `containers` with `job_id: null`; control's reconcile ignores containers without a job |
+
+### Refill methods
+
+The pool makes warm containers through a `RefillMethod` (`fill(spec, name) → container id`). The default, **cold boot**, creates and starts the container: the app boots from scratch.
+
+A **checkpoint/restore** method could implement the same interface: on Linux with Podman and CRIU, restore a container checkpointed right after its app was ready. It pays off only where a cold boot takes more than about twice as long as a restore. It is not built.
 
 ## Supervisor environment
 
@@ -101,6 +141,7 @@ On every connect, the supervisor removes agent and doctor containers with its ho
 | `ROVERQA_AGENT_NETWORK` | Docker's default bridge | Docker network for agent containers. `self`: the supervisor container's own network (compose) |
 | `ROVERQA_AGENT_SHM_MB` | `1024` | `/dev/shm` size of agent containers in MB, 64 to 65536 (Chromium needs more than Docker's 64 MB) |
 | `ROVERQA_SELF_CONTAINER` | (found in `/proc`) | This supervisor's container id, for self-update. Set it only if the supervisor can't find its own container |
+| `ROVERQA_WARM_APPS` | `1` | [Warm containers](#warm-containers) per project, 0 to 16. `0`: every job starts cold |
 
 > [!NOTE]
 > A bad value (a URL that isn't http(s), a non-number `ROVERQA_AGENT_SHM_MB`) stops the supervisor at start with exit code 2 and `bad environment: <VARIABLE>: <reason>` in its log.

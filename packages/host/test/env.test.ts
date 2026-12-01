@@ -15,6 +15,7 @@ describe('parseEnv', () => {
       agentNetwork: null,
       agentShmMb: 1024,
       selfContainer: null,
+      warmApps: 1,
     });
   });
 
@@ -26,6 +27,7 @@ describe('parseEnv', () => {
       ROVERQA_AGENT_SHM_MB: '2048',
       ROVERQA_AGENT_NETWORK: 'self',
       ROVERQA_SELF_CONTAINER: 'abc123',
+      ROVERQA_WARM_APPS: '0',
     });
     expect(o).toMatchObject({
       joinToken: null,
@@ -33,7 +35,12 @@ describe('parseEnv', () => {
       agentShmMb: 2048,
       agentNetwork: 'self',
       selfContainer: 'abc123',
+      warmApps: 0,
     });
+  });
+
+  it.each(['abc', '-1', '1.5', '17'])('rejects ROVERQA_WARM_APPS=%s', (v) => {
+    expect(() => parseEnv({ ...base, ROVERQA_WARM_APPS: v })).toThrow(/ROVERQA_WARM_APPS/);
   });
 
   it.each(['abc', '0', '-5', '1.5', '1e9'])('rejects ROVERQA_AGENT_SHM_MB=%s', (v) => {

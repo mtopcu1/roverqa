@@ -80,6 +80,7 @@ async function main(argv: string[]): Promise<number> {
     agentControlUrl: env.agentControlUrl,
     agentNetwork: env.agentNetwork,
     agentShmMb: env.agentShmMb,
+    warmApps: env.warmApps,
     selfContainerId: selfContainerId(env.selfContainer),
     log,
   });
