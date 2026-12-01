@@ -29,8 +29,8 @@ export type Actor = FindingActor;
 
 /** Seam for the W2 findings flow (repro jobs, vision check, dedupe, issues). The default does nothing. */
 export interface FindingsFlow {
-  /** A new suspect was stored. */
-  onSuspect(finding: Finding): void | Promise<void>;
+  /** A new suspect was stored. `sightingOf`: a finding it is a sighting of (an engine lead's open lead group). */
+  onSuspect(finding: Finding, sightingOf?: string | null): void | Promise<void>;
   /** A user asked for another repro round (status is already repro_queued). */
   onReproRequested(finding: Finding): void | Promise<void>;
   /** A repro attempt result arrived from an agent (already stored). */
@@ -94,8 +94,8 @@ export class Findings {
     return findingFromRow(this.db, r);
   }
 
-  /** Store a suspect (idempotent by finding id). */
-  async storeSuspect(s: SuspectReport): Promise<Finding> {
+  /** Store a suspect (idempotent by finding id). `sightingOf`: see FindingsFlow.onSuspect. */
+  async storeSuspect(s: SuspectReport, sightingOf: string | null = null): Promise<Finding> {
     if (one(this.db, 'SELECT 1 FROM findings WHERE id = ?', s.finding_id)) return this.get(s.finding_id);
     const key = s.screen_id ? (this.map.screensById([s.screen_id]).get(s.screen_id)?.identity_key ?? null) : null;
     // Suspect gate (spec §22): only a verified act plus a passed symptom check makes a suspect.
@@ -129,7 +129,7 @@ export class Findings {
           s.step_id,
           s.session_id,
           s.reported_at,
-          dedupeKey(key, timingDedupeText(s) ?? s.actual),
+          dedupeKey(key, timingDedupeText(s) ?? s.lead?.observed.effect ?? s.actual),
           json(evidence),
           this.now(),
           json(gate),
@@ -143,7 +143,7 @@ export class Findings {
     })();
     const f = this.get(s.finding_id);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
-    if (f.status === 'suspect') await this.flow.onSuspect(f);
+    if (f.status === 'suspect') await this.flow.onSuspect(f, sightingOf);
     return f;
   }
 
