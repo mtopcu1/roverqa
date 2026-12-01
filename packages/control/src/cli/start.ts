@@ -61,24 +61,8 @@ ctl.embedder
     () => ctl.log('info', 'embedder ready', { model: ctl.embedder.model, ms: Date.now() - warm }),
     (e: unknown) => ctl.log('warn', 'embedder warm-up failed; it retries on first use', { error: String(e) }),
   )
-  // Maps built by an older matcher: replay with identity v3 once and keep the merges as corrections (undoable).
-  .then(() => ctl.map.mergeIdentityDuplicates())
-  .then(
-    (r) => r.some((p) => p.merged > 0) && ctl.log('info', 'identity v3: duplicate screens merged', { projects: r }),
-    (e: unknown) => ctl.log('error', 'identity v3 cleanup failed', { error: String(e) }),
-  )
-  // Identity keys from an older control version are re-derived from the raw descriptions (spec §22).
-  .then(() => ctl.map.upgradeIdentity())
-  .then(
-    (r) => r.length > 0 && ctl.log('info', 'identity keys re-derived', { projects: r }),
-    (e: unknown) => ctl.log('error', 'identity upgrade failed', { error: String(e) }),
-  )
-  // Maps built before the layout rule: merge filtered/query variants of a page once, as merge corrections.
-  .then(() => ctl.map.mergeLayoutVariants())
-  .then(
-    (r) => r.some((p) => p.merged > 0) && ctl.log('info', 'layout variants merged', { projects: r }),
-    (e: unknown) => ctl.log('error', 'layout variant merge failed', { error: String(e) }),
-  );
+  // The map's one-off upgrades (identity re-keying, duplicate and layout-variant merges), unless turned off.
+  .then(() => ctl.mapStartupMaintenance());
 const stop = async () => {
   await running.close();
   process.exit(0);

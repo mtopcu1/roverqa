@@ -1,8 +1,13 @@
-// Writes openapi.json from the zod route table. Run: pnpm --filter @roverqa/shared gen:openapi
+// Writes openapi.json (control API) and engine-openapi.json (engine API) from the zod route tables. Run: pnpm --filter @roverqa/shared gen:openapi
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { buildOpenApi } from '../src/openapi.js';
+import { buildEngineOpenApi, buildOpenApi } from '../src/openapi.js';
 
-const out = fileURLToPath(new URL('../openapi.json', import.meta.url));
-writeFileSync(out, `${JSON.stringify(buildOpenApi(), null, 2)}\n`);
-console.log(`wrote ${out}`);
+for (const [file, build] of [
+  ['openapi.json', buildOpenApi],
+  ['engine-openapi.json', buildEngineOpenApi],
+] as const) {
+  const out = fileURLToPath(new URL(`../${file}`, import.meta.url));
+  writeFileSync(out, `${JSON.stringify(build(), null, 2)}\n`);
+  console.log(`wrote ${out}`);
+}

@@ -1,0 +1,90 @@
+{
+  "id": "rvp_lead0001a",
+  "finding_id": "fnd_lead0001",
+  "lead_id": "led_run1a1x014",
+  "oracle_layer": "app_vs_itself",
+  "target": {
+    "project_id": "prj_taskboard",
+    "url": "http://taskboard.local:3000/",
+    "reset": { "url": "http://taskboard.local:3000/__reset", "command": null },
+    "viewport": { "width": 1280, "height": 720, "device_scale_factor": 1 },
+    "app_version": "1.4.2"
+  },
+  "setup": [
+    {
+      "instruction": "Sign in as {{cred:member_email}}",
+      "transition_id": null,
+      "expected_screen_id": "scr_board",
+      "expected_screen_name": "Board overview",
+      "trigger": false,
+      "actions": [
+        { "action_type": "Input", "center": null, "text": "{{cred:member_email}}", "key": null, "scroll": null, "locate_prompt": "the Email field of the sign-in form" },
+        { "action_type": "Input", "center": null, "text": "{{cred:member_password}}", "key": null, "scroll": null, "locate_prompt": "the Password field of the sign-in form" },
+        { "action_type": "Tap", "center": [640, 420], "text": null, "key": null, "scroll": null, "locate_prompt": "the Sign in button" }
+      ],
+      "role": "preamble"
+    }
+  ],
+  "trigger": {
+    "steps": [
+      {
+        "instruction": "Delete task WEB-6",
+        "transition_id": null,
+        "expected_screen_id": "scr_tasks",
+        "expected_screen_name": "Tasks › List",
+        "trigger": true,
+        "actions": [
+          { "action_type": "Tap", "center": [1180, 312], "text": null, "key": null, "scroll": null, "locate_prompt": "the Delete button in the row of task WEB-6 'Set up analytics events'" }
+        ],
+        "role": "trigger"
+      }
+    ],
+    "from_screen": { "screen_id": "scr_tasks", "name": "Tasks › List", "phash": "c3c3e1e1f0f0787c" }
+  },
+  "strategies": [
+    {
+      "kind": "shortened_full_path",
+      "path": [
+        { "instruction": "Open Tasks", "transition_id": null, "expected_screen_id": "scr_tasks", "trigger": false, "role": "step" },
+        { "instruction": "Search for 'analytics'", "transition_id": null, "expected_screen_id": "scr_tasks", "trigger": false, "role": "cause" }
+      ],
+      "attempts": 3,
+      "confirm_min": 2,
+      "hypothesis": null
+    },
+    {
+      "kind": "shortest_visible_path",
+      "path": [{ "instruction": "Click Tasks in the left sidebar", "transition_id": null, "expected_screen_id": "scr_tasks", "trigger": false, "role": "route" }],
+      "attempts": 3,
+      "confirm_min": 2,
+      "hypothesis": null
+    },
+    {
+      "kind": "brain_hypothesis",
+      "path": [
+        { "instruction": "Click Tasks in the left sidebar", "transition_id": null, "expected_screen_id": "scr_tasks", "trigger": false, "role": "route" },
+        { "instruction": "Type 'analytics' in the search box", "transition_id": null, "expected_screen_id": "scr_tasks", "trigger": false, "role": "setup" }
+      ],
+      "attempts": 3,
+      "confirm_min": 2,
+      "hypothesis": { "id": "hyp_lead0001a", "summary": "the counter ignores deletes while a search is active" }
+    },
+    {
+      "kind": "full_path",
+      "path": [
+        { "instruction": "Open Board", "transition_id": null, "expected_screen_id": "scr_board", "trigger": false, "role": "step" },
+        { "instruction": "Open Tasks", "transition_id": null, "expected_screen_id": "scr_tasks", "trigger": false, "role": "step" },
+        { "instruction": "Search for 'analytics'", "transition_id": null, "expected_screen_id": "scr_tasks", "trigger": false, "role": "step" }
+      ],
+      "attempts": 3,
+      "confirm_min": 2,
+      "hypothesis": null
+    }
+  ],
+  "conditions": [
+    { "kind": "before_after", "outcome": "local", "region": { "left": 24, "top": 96, "width": 200, "height": 40 }, "description": "the row leaves the list" },
+    { "kind": "element_fact", "target": "the open-task counter in the page header", "property": "text", "op": "eq", "value": "12" }
+  ],
+  "limits": { "deadline_at": "2026-11-24T11:06:40.000Z", "max_host_load": 1 },
+  "created_at": "2026-11-24T10:06:41.000Z"
+}
