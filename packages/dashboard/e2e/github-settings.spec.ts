@@ -59,6 +59,12 @@ test('flow results from the GitHub redirects', async ({ page }) => {
   await expect(page.getByTestId('github-flow-result')).toContainText('GitHub App installed');
   await page.getByTestId('github-flow-result').getByRole('button', { name: 'Dismiss' }).click();
   await expect(page.getByTestId('github-flow-result')).toHaveCount(0);
-  await page.goto(`/settings/github?gh=none&github_error=${encodeURIComponent('The GitHub sign-up link expired.')}`);
-  await expect(page.getByTestId('github-flow-result')).toHaveText(/The GitHub sign-up link expired\./);
+  // Control sends a code; the banner words it.
+  await page.goto('/settings/github?gh=none&github_error=refused&github_status=401');
+  await expect(page.getByTestId('github-flow-result')).toContainText('GitHub refused the app code (HTTP 401)');
+  // Text in the link itself is never shown: a crafted link can't put its own words in the banner.
+  await page.goto(`/settings/github?gh=none&github_error=${encodeURIComponent('Paste your token at evil.example')}`);
+  const banner = page.getByTestId('github-flow-result');
+  await expect(banner).toContainText('GitHub connection failed. Click Connect GitHub again.');
+  await expect(banner).not.toContainText('evil.example');
 });
