@@ -139,6 +139,19 @@ function blobUploader(o: AgentOptions): BlobUploader {
   });
 }
 
+/** What a job sends to control: frames through the client, blobs through the uploader. */
+function controlLink(client: ControlClient, blobs: Pick<BlobUploader, 'put'>): ControlLink {
+  return {
+    sendDurable: (type, payload) => {
+      client.sendDurable(type, payload);
+    },
+    rpc: (method, params) => client.rpc(method, params),
+    putBlob: (sha, bytes, mime) => blobs.put(sha, bytes, mime),
+    sendLog: (level, message, jobId) => client.sendLog(level, message, jobId),
+    sendProgress: (p) => client.sendProgress(p),
+  };
+}
+
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'), (m) => o.log('warn', m));
   const blobs = blobUploader(o);
@@ -178,14 +191,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
     log: (level, msg) => o.log(level, msg),
   });
 
-  const link: ControlLink = {
-    sendDurable: (type, payload) => {
-      client.sendDurable(type, payload);
-    },
-    rpc: (method, params) => client.rpc(method, params),
-    putBlob: (sha, bytes, mime) => blobs.put(sha, bytes, mime),
-    sendLog: (level, message, jobId) => client.sendLog(level, message, jobId),
-  };
+  const link = controlLink(client, blobs);
 
   let agentId: string | null = null;
   let resolveDone: (() => void) | null = null;

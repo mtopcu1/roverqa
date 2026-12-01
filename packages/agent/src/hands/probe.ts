@@ -68,3 +68,48 @@ export async function watchForChange<F>(o: WatchOptions<F>): Promise<WatchResult
     quiet = f;
   }
 }
+
+/** How long the screen must stay still to count as settled, by default (the engine masks volatile regions later). */
+export const SETTLE_QUIET_MS = 500;
+
+export interface QuietOptions<F> {
+  now: () => number;
+  sleep: (ms: number) => Promise<void>;
+  frame: () => Promise<F>;
+  /** Did the screen change between these two frames? */
+  differ: (a: F, b: F) => boolean;
+  /** The latest changed frame (the first reaction, or the first look) and when it was taken. */
+  last: F;
+  lastAt: number;
+  /** Stop looking here: the end of the grace period. */
+  deadline: number;
+  quietMs: number;
+  checkMs: number;
+}
+
+export interface QuietResult<F> {
+  /** `settled`: no change for `quietMs`; `not_settled`: still changing at the deadline. */
+  settled: boolean;
+  /** The frame the screen rested on (settled), or the last one taken (not settled). */
+  frame: F;
+  /** When that frame was taken. */
+  at: number;
+}
+
+/** After a first reaction: watch until nothing changes for `quietMs`, or the deadline has passed. */
+export async function waitForQuiet<F>(o: QuietOptions<F>): Promise<QuietResult<F>> {
+  let last = o.last;
+  let lastAt = o.lastAt;
+  let changedAt = o.lastAt;
+  for (;;) {
+    const now = o.now();
+    if (now - changedAt >= o.quietMs) return { settled: true, frame: last, at: changedAt };
+    if (now >= o.deadline) return { settled: false, frame: last, at: lastAt };
+    await o.sleep(Math.max(1, Math.min(o.checkMs, changedAt + o.quietMs - now, Math.max(1, o.deadline - now))));
+    const f = await o.frame();
+    const t = o.now();
+    if (o.differ(last, f)) changedAt = t;
+    last = f;
+    lastAt = t;
+  }
+}

@@ -1,5 +1,5 @@
 // The hands interface (hands/index.ts): what both the explorer and the replayer get from the hands.
-import type { ImageRef, Rect, ReplayAction, ResponseTiming, SetupAction } from '@roverqa/shared';
+import type { ImageRef, Rect, ReplayAction, ResponseTiming, SettleResult, SetupAction } from '@roverqa/shared';
 import type { ActOutcome, BrowserPort, ScrollAmount, ScrollDirection, VisionCallStats } from './port.js';
 import type { BrowserAction } from './timed.js';
 
@@ -88,6 +88,38 @@ export interface Watched {
   responseMs: number | null;
 }
 
+/** The settle wait after an act's first look or first reaction (`Hands.settle`). */
+export interface SettleSpec {
+  /** The input moment: times count from here. */
+  zero: number;
+  /** The act's after frame so far (the first look, or the first changed frame of the grace poll) and when it was taken. */
+  after: Shot;
+  afterAt: number;
+  /** Did the screen react to the act (the after frame differs from the one before)? */
+  reacted: boolean;
+  /** Stop here, settled or not: the end of the grace period. At least one quiet window after `afterAt`. */
+  deadline: number;
+  /** Default SETTLE_QUIET_MS. */
+  quietMs?: number;
+  /** Default GRACE_CHECK_MS. */
+  checkMs?: number;
+}
+
+/**
+ * How the screen came to rest after an act (C2 `SettleResult`), next to the grace-period timing, which it doesn't
+ * change: `settled` (no change for the quiet window), `not_settled` (still changing at the deadline), `no_reaction`.
+ */
+export interface Settled {
+  result: SettleResult;
+  /** ms from the input to the first visible change; null for no reaction. */
+  firstReactionMs: number | null;
+  /** ms from the input to the frame the screen rested on (or the last one, not settled, or the after frame). */
+  settledMs: number;
+  /** That frame (masked, in memory). */
+  frame: Shot;
+  quietMs: number;
+}
+
 /** The hands both the explorer and the replayer use. Implementations own masking, settle, capture and timing. */
 export interface Hands {
   readonly viewport: { width: number; height: number };
@@ -109,6 +141,8 @@ export interface Hands {
   watch(spec: WatchSpec): Promise<Watched>;
   /** After a step: wait within the grace period until the screen is `expected` (a dHash) or changed from `before`. */
   waitForScreen(before: Buffer | null, expected: string | null): Promise<Shot>;
+  /** After the first reaction: watch until the screen is still for the quiet window, or the deadline. */
+  settle(spec: SettleSpec): Promise<Settled>;
   /** A response timing with this host's load. */
   timing(t: Omit<ResponseTiming, 'host_load'>): ResponseTiming;
   /** Is this act timed and retried? Not a hover, Escape or wait (may be invisible), not a browser action. */
