@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GITHUB_API_BASE, githubApiBase } from '../src/github/api-base.js';
+import { GITHUB_API_BASE, githubApiBase, withoutTrailingSlashes } from '../src/github/api-base.js';
 import { StartupError } from '../src/util/errors.js';
 
 describe('githubApiBase', () => {
@@ -38,6 +38,19 @@ describe('githubApiBase', () => {
   ])('refuses %s', (_name, env) => {
     expect(() => githubApiBase(env)).toThrow(StartupError);
     expect(() => githubApiBase(env)).toThrow(/ROVERQA_TEST_MODE=1.*ROVERQA_GITHUB_API_HOSTS/);
+  });
+
+  it('trims trailing slashes in linear time, even a long run of them', () => {
+    expect(withoutTrailingSlashes('https://h/x///')).toBe('https://h/x');
+    expect(withoutTrailingSlashes('///')).toBe('');
+    expect(withoutTrailingSlashes('')).toBe('');
+    const many = `https://ghe.example.com/api${'/'.repeat(200_000)}x${'/'.repeat(200_000)}`;
+    const started = performance.now();
+    expect(withoutTrailingSlashes(many)).toBe(`https://ghe.example.com/api${'/'.repeat(200_000)}x`);
+    expect(githubApiBase({ ROVERQA_GITHUB_API_URL: `http://fake-github:8700${'/'.repeat(200_000)}`, ROVERQA_TEST_MODE: '1' }).url).toBe(
+      'http://fake-github:8700',
+    );
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('refuses what is not an http(s) URL', () => {

@@ -13,6 +13,13 @@ export interface GitHubApiBase {
   via: 'test_mode' | 'allowlist' | null;
 }
 
+/** `s` without its trailing slashes. A loop, not a regex: linear on any input (a long run of `/` included). */
+export function withoutTrailingSlashes(s: string): string {
+  let end = s.length;
+  while (end > 0 && s.charCodeAt(end - 1) === 47) end--;
+  return s.slice(0, end);
+}
+
 /** The hosts ROVERQA_GITHUB_API_HOSTS lists (comma-separated, lowercased). */
 function allowedHosts(raw: string | undefined): Set<string> {
   return new Set(
@@ -38,7 +45,7 @@ export function githubApiBase(env: NodeJS.ProcessEnv): GitHubApiBase {
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:')
     throw new StartupError(`ROVERQA_GITHUB_API_URL must be an http(s) URL, got "${u.protocol}". Unset it to use ${GITHUB_API_BASE}.`);
-  const url = raw.replace(/\/+$/, '');
+  const url = withoutTrailingSlashes(raw);
   if (url === GITHUB_API_BASE) return { url, via: null };
   if (env.ROVERQA_TEST_MODE === '1') return { url, via: 'test_mode' };
   if (u.protocol === 'https:' && allowedHosts(env.ROVERQA_GITHUB_API_HOSTS).has(u.hostname.toLowerCase())) return { url, via: 'allowlist' };
