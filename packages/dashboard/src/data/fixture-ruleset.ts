@@ -9,6 +9,7 @@ import {
   RulesetChoices,
   RulesetSettings,
   RuleTestResult,
+  type Run,
   ruleStats,
   UpdateRulesetRequest,
 } from '@roverqa/shared';
@@ -30,7 +31,9 @@ const STATS: Record<string, [number, number, number]> = {
 };
 const statsOf = (id: string): RuleStats => ruleStats(...(STATS[id] ?? [0, 0, 0]));
 
-export function fixtureRuleset(projectId: () => string, lastRunId: () => string, now: () => number): FixtureHandlers {
+/** `runs`: the replay's runs; a rule is tried on the latest. */
+export function fixtureRuleset(projectId: () => string, runs: () => readonly Run[], now: () => number): FixtureHandlers {
+  const lastRunId = () => [...runs()].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.id ?? 'run_none';
   const shipped = EngineRuleset.parse(shippedSample).rules.sort(
     (a, b) => RULE_GROUPS.indexOf(a.group as never) - RULE_GROUPS.indexOf(b.group as never),
   );

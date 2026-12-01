@@ -180,8 +180,12 @@ export class Control {
   readonly engineFacts: EngineFacts;
   /** Leads pulled from the engine: suspects into the findings flow, warnings kept (engine/leads.ts). */
   readonly engineLeads: EngineLeads;
+  #rulesets?: ProjectRulesets;
   /** Each project's ruleset settings, kept here and sent to the engine (engine/ruleset.ts). */
-  readonly rulesets: ProjectRulesets;
+  get rulesets(): ProjectRulesets {
+    this.#rulesets ??= new ProjectRulesets(this.db, this.engine, this.clock, this.log);
+    return this.#rulesets;
+  }
   /** The map provider that serves the engine's map while the engine is enabled (`mapProvider` unless a test injects one). */
   readonly engineMap: EngineMapProvider;
   readonly log: NonNullable<ControlOptions['log']>;
@@ -295,7 +299,6 @@ export class Control {
     this.usage.onChange = (what) => this.onUsage(what);
     this.engineFacts = new EngineFacts(this.db, this.engine, this.clock, this.log);
     this.engineLeads = new EngineLeads(this.db, this.engine, this.findings, this.clock, this.log, this.store);
-    this.rulesets = new ProjectRulesets(this.db, this.engine, this.clock, this.log);
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,

@@ -2,9 +2,9 @@
 // The engine never calls control back; it reads frames from control's blob store by sha256 like any API client.
 // `pnpm gen:openapi` writes them to engine-openapi.json, separate from control's own openapi.json.
 import { z } from 'zod';
-import type { RouteDef } from '../api.js';
 import { id, named, Pagination, Timestamp } from '../common.js';
 import { SuspectReport } from '../protocol.js';
+import type { RouteDef } from '../route-def.js';
 import { ActionFact } from './action-fact.js';
 import { Lead } from './lead.js';
 import { EngineId } from './open.js';

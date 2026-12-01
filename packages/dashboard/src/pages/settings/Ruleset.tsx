@@ -327,6 +327,9 @@ function OwnRuleRow({
   );
 }
 
+/** One block of the own-rule form: the draft and how to change it. */
+type BlockProps = { d: RuleDraft; patch: (p: Partial<RuleDraft>) => void };
+
 function RuleForm({
   draft: d,
   onChange: set,
@@ -346,13 +349,8 @@ function RuleForm({
   onSave: (rule: UserRule) => void;
   onCancel: () => void;
 }) {
-  const api = useApi();
   const [problem, setProblem] = useState<string | null>(null);
-  const [trial, setTrial] = useState<{ result: TestRuleResponse | null; error: unknown; pending: boolean }>({
-    result: null,
-    error: null,
-    pending: false,
-  });
+  const trial = useTrial(view);
   const patch = (p: Partial<RuleDraft>) => {
     setProblem(null);
     set({ ...d, ...p });
@@ -362,18 +360,6 @@ function RuleForm({
     if ('error' in r) setProblem(r.error);
     return 'rule' in r ? r.rule : null;
   };
-  const test = async () => {
-    const rule = built();
-    if (!rule || trial.pending || !view.can_test) return;
-    setTrial({ result: null, error: null, pending: true });
-    try {
-      const result = await api.call('testProjectRule', { params: { project_id: view.project_id }, body: { rule } });
-      setTrial({ result, error: null, pending: false });
-    } catch (error) {
-      setTrial({ result: null, error, pending: false });
-    }
-  };
-  const limited = d.what === 'count' || d.what === 'response_time';
   return (
     <form
       className="rule-form"
@@ -397,91 +383,9 @@ function RuleForm({
           />
         )}
       </Field>
-      <fieldset className="rule-block">
-        <legend>Where</legend>
-        <div className="row wrap">
-          {(
-            [
-              ['any', 'Any screen'],
-              ['screens', 'These screens'],
-              ['name_contains', 'Screen name contains'],
-            ] as const
-          ).map(([k, label]) => (
-            <label key={k} className="radio">
-              <input type="radio" name="rule-where" checked={d.where === k} onChange={() => patch({ where: k })} />
-              {label}
-            </label>
-          ))}
-        </div>
-        {d.where === 'screens' && <ScreenPicker screens={screens} value={d.screenIds} onChange={(screenIds) => patch({ screenIds })} />}
-        {d.where === 'name_contains' && (
-          <Field label="Part of the screen name">
-            {() => <input className="input" value={d.nameText} placeholder="Board" onChange={(e) => patch({ nameText: e.target.value })} />}
-          </Field>
-        )}
-      </fieldset>
-      <fieldset className="rule-block">
-        <legend>What</legend>
-        <Field label="Type">
-          {() => (
-            <select className="select" value={d.what} onChange={(e) => patch({ what: e.target.value as RuleDraft['what'] })}>
-              <option value="text_absent">Text is never shown</option>
-              <option value="text_present">Text is shown</option>
-              <option value="count">Count of items</option>
-              <option value="element_visible">Element is visible</option>
-              <option value="response_time">Response time</option>
-            </select>
-          )}
-        </Field>
-        {(d.what === 'text_present' || d.what === 'text_absent') && (
-          <Field label="Text">
-            {() => <input className="input" value={d.text} placeholder="undefined" onChange={(e) => patch({ text: e.target.value })} />}
-          </Field>
-        )}
-        {d.what === 'count' && (
-          <div className="form-grid">
-            <Field label="What to count">
-              {() => (
-                <input className="input" value={d.subject} placeholder="columns" onChange={(e) => patch({ subject: e.target.value })} />
-              )}
-            </Field>
-            <Field label="Compare">
-              {() => (
-                <select className="select" value={d.op} onChange={(e) => patch({ op: e.target.value as RuleDraft['op'] })}>
-                  {COUNT_OPS.map((op) => (
-                    <option key={op} value={op}>
-                      {OP_LABEL[op]}
-                    </option>
-                  ))}
-                </select>
-              )}
-            </Field>
-          </div>
-        )}
-        {d.what === 'element_visible' && (
-          <Field label="Element" hint="As a person would name it: “the Save button”, “the column headers”.">
-            {() => <input className="input" value={d.element} onChange={(e) => patch({ element: e.target.value })} />}
-          </Field>
-        )}
-      </fieldset>
-      {limited && (
-        <fieldset className="rule-block">
-          <legend>Limit</legend>
-          <Field label={d.what === 'count' ? 'Number of items' : 'At most (ms)'}>
-            {() => (
-              <input
-                className="input"
-                type="number"
-                min={d.what === 'count' ? 0 : 1}
-                step={1}
-                value={d.limit}
-                placeholder={d.what === 'count' ? '5' : '2000'}
-                onChange={(e) => patch({ limit: e.target.value })}
-              />
-            )}
-          </Field>
-        </fieldset>
-      )}
+      <WhereBlock d={d} patch={patch} screens={screens} />
+      <WhatBlock d={d} patch={patch} />
+      {(d.what === 'count' || d.what === 'response_time') && <LimitBlock d={d} patch={patch} />}
       {problem && (
         <div className="notice danger" role="alert">
           {problem}
@@ -493,7 +397,10 @@ function RuleForm({
           className="btn"
           aria-disabled={!view.can_test || trial.pending || undefined}
           title={view.test_unavailable ?? undefined}
-          onClick={test}
+          onClick={() => {
+            const rule = built();
+            if (rule) trial.run(rule);
+          }}
         >
           {trial.pending ? 'Testing…' : 'Test on last run'}
         </button>
@@ -508,6 +415,123 @@ function RuleForm({
       <ErrorNote error={trial.error} />
       {trial.result && <TrialResult r={trial.result} />}
     </form>
+  );
+}
+
+/** "Test on last run": the rule tried on the project's last run, nothing saved. */
+function useTrial(view: ProjectRuleset) {
+  const api = useApi();
+  const [state, setState] = useState<{ result: TestRuleResponse | null; error: unknown; pending: boolean }>({
+    result: null,
+    error: null,
+    pending: false,
+  });
+  const run = async (rule: UserRule) => {
+    if (state.pending || !view.can_test) return;
+    setState({ result: null, error: null, pending: true });
+    try {
+      const result = await api.call('testProjectRule', { params: { project_id: view.project_id }, body: { rule } });
+      setState({ result, error: null, pending: false });
+    } catch (error) {
+      setState({ result: null, error, pending: false });
+    }
+  };
+  return { ...state, run };
+}
+
+function WhereBlock({ d, patch, screens }: BlockProps & { screens: readonly Screen[] }) {
+  return (
+    <fieldset className="rule-block">
+      <legend>Where</legend>
+      <div className="row wrap">
+        {(
+          [
+            ['any', 'Any screen'],
+            ['screens', 'These screens'],
+            ['name_contains', 'Screen name contains'],
+          ] as const
+        ).map(([k, label]) => (
+          <label key={k} className="radio">
+            <input type="radio" name="rule-where" checked={d.where === k} onChange={() => patch({ where: k })} />
+            {label}
+          </label>
+        ))}
+      </div>
+      {d.where === 'screens' && <ScreenPicker screens={screens} value={d.screenIds} onChange={(screenIds) => patch({ screenIds })} />}
+      {d.where === 'name_contains' && (
+        <Field label="Part of the screen name">
+          {() => <input className="input" value={d.nameText} placeholder="Board" onChange={(e) => patch({ nameText: e.target.value })} />}
+        </Field>
+      )}
+    </fieldset>
+  );
+}
+
+function WhatBlock({ d, patch }: BlockProps) {
+  return (
+    <fieldset className="rule-block">
+      <legend>What</legend>
+      <Field label="Type">
+        {() => (
+          <select className="select" value={d.what} onChange={(e) => patch({ what: e.target.value as RuleDraft['what'] })}>
+            <option value="text_absent">Text is never shown</option>
+            <option value="text_present">Text is shown</option>
+            <option value="count">Count of items</option>
+            <option value="element_visible">Element is visible</option>
+            <option value="response_time">Response time</option>
+          </select>
+        )}
+      </Field>
+      {(d.what === 'text_present' || d.what === 'text_absent') && (
+        <Field label="Text">
+          {() => <input className="input" value={d.text} placeholder="undefined" onChange={(e) => patch({ text: e.target.value })} />}
+        </Field>
+      )}
+      {d.what === 'count' && (
+        <div className="form-grid">
+          <Field label="What to count">
+            {() => <input className="input" value={d.subject} placeholder="columns" onChange={(e) => patch({ subject: e.target.value })} />}
+          </Field>
+          <Field label="Compare">
+            {() => (
+              <select className="select" value={d.op} onChange={(e) => patch({ op: e.target.value as RuleDraft['op'] })}>
+                {COUNT_OPS.map((op) => (
+                  <option key={op} value={op}>
+                    {OP_LABEL[op]}
+                  </option>
+                ))}
+              </select>
+            )}
+          </Field>
+        </div>
+      )}
+      {d.what === 'element_visible' && (
+        <Field label="Element" hint="As a person would name it: “the Save button”, “the column headers”.">
+          {() => <input className="input" value={d.element} onChange={(e) => patch({ element: e.target.value })} />}
+        </Field>
+      )}
+    </fieldset>
+  );
+}
+
+function LimitBlock({ d, patch }: BlockProps) {
+  return (
+    <fieldset className="rule-block">
+      <legend>Limit</legend>
+      <Field label={d.what === 'count' ? 'Number of items' : 'At most (ms)'}>
+        {() => (
+          <input
+            className="input"
+            type="number"
+            min={d.what === 'count' ? 0 : 1}
+            step={1}
+            value={d.limit}
+            placeholder={d.what === 'count' ? '5' : '2000'}
+            onChange={(e) => patch({ limit: e.target.value })}
+          />
+        )}
+      </Field>
+    </fieldset>
   );
 }
 
