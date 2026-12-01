@@ -79,6 +79,8 @@ const reproJobs = (ctl: Ctl, findingId: string): Job[] =>
     .all(findingId)
     .map((r) => ctl.store.job((r as { id: string }).id));
 
+const engineJob = (ctl: Ctl, jobId: string) => !!ctl.db.prepare('SELECT 1 FROM engine_verify_jobs WHERE job_id = ?').get(jobId);
+
 function attempt(plan: VerifyPlan, job: Job, strategy: number, index: number, outcome: 'reproduced' | 'not_reproduced'): VerifyAttempt {
   const base = (engineFixture('verify-report').attempts as VerifyAttempt[])[0]!;
   return {
@@ -181,6 +183,16 @@ describe('verification through the engine', () => {
     expect(view.reproduced).toBe(3);
     expect(view.short).toBe(true);
     expect(view.path.map((s) => s.instruction)).toEqual(report(plan, second).shortest_steps.map((s) => s.instruction));
+
+    // Confirmation left it alone (the report has the shortest steps); a user's minimise runs the analysis, as for any
+    // finding, with an analysis job of its own.
+    expect(done.repro_analysis ?? null).toBeNull();
+    const asked = await ctl.findingsFlow.analyzeRepro(done);
+    expect(asked.repro_analysis).toMatchObject({ status: expect.any(String) });
+    expect(asked.repro_analysis?.full_path.length).toBeGreaterThan(0);
+    const analysis = reproJobs(ctl, f.id).filter((j) => !engineJob(ctl, j.id));
+    expect(analysis.length).toBeGreaterThan(0);
+    expect(ctl.findingsFlow.jobAssignment(analysis[0]!).verify ?? null).toBeNull();
   });
 
   it('an engine that can not be reached ends the verification at once, inconclusive with the cause', async () => {
