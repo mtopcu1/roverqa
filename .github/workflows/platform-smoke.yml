@@ -17,6 +17,7 @@ on:
       - deploy/**
       - scripts/**
       - docs/quickstart.md
+      - docs/reference/platform-checks.md
       - .gitattributes
       - .github/workflows/platform-smoke.yml
   schedule:
@@ -147,7 +148,7 @@ jobs:
         run: docker compose -f deploy/app-inside-agent.yml logs --no-color --timestamps | tail -n 400
       - name: Uninstall, as documented
         run: |
-          line=$(grep -m1 -F 'docker ps -aq --filter label=io.roverqa.kind=agent |' docs/quickstart.md)
+          line=$(grep -m1 -F 'docker ps -aq --filter label=io.roverqa.kind=agent | while read -r id' docs/quickstart.md)
           [ -n "$line" ] || { echo "::error::uninstall command not found in docs/quickstart.md"; exit 1; }
           parent=$(dirname "$PWD")
           echo "+ $line"
@@ -194,6 +195,17 @@ jobs:
           names=$(eval "$check")
           print -r -- "$names"
           [[ $(print -r -- "$names" | sort -u | wc -l | tr -d ' ') == 4 ]]
+      - name: "Platform checks step 2 (zsh): settings file, then the quickstart check"
+        shell: zsh {0}
+        run: |
+          set -e
+          line=$(grep -m1 -F 'cp deploy/.env.example deploy/.env && pw=$(openssl rand -base64 24)' docs/reference/platform-checks.md | sed 's/^ *//')
+          [[ -n $line ]] || { echo "::error::step 2 line not found in docs/reference/platform-checks.md"; exit 1; }
+          rm -f deploy/.env
+          out=$(zsh -c "$line"); [[ $out == 'Admin password: '* ]]
+          grep -E '^(ROVER_VISION_MODEL=check|ROVERQA_START_RUN_MINUTES=15)$' deploy/.env
+          check=$(grep -m1 -F "grep -oE '^(ROVERQA_ADMIN_PASSWORD|" docs/quickstart.md | sed 's/^ *//')
+          [[ $(eval "$check" | sort -u | wc -l | tr -d ' ') == 4 ]]
       - name: "Step 6: the zsh token line (docker stubbed)"
         shell: zsh {0}
         run: |
@@ -221,7 +233,7 @@ jobs:
           set -e
           export PATH="$RUNNER_TEMP/stub:$PATH" DOCKER_STUB_IDS="aaa111 bbb222"
           : > "$DOCKER_STUB_LOG"
-          line=$(grep -m1 -F 'docker ps -aq --filter label=io.roverqa.kind=agent |' docs/quickstart.md)
+          line=$(grep -m1 -F 'docker ps -aq --filter label=io.roverqa.kind=agent | while read -r id' docs/quickstart.md)
           mkdir -p "$RUNNER_TEMP/u" && rsync -a --exclude .git ./ "$RUNNER_TEMP/u/roverqa/"
           cd "$RUNNER_TEMP/u/roverqa"
           print -r -- "+ $line"
@@ -281,7 +293,7 @@ jobs:
           $files = git ls-files | Where-Object { $_ -match '(\.sh|Dockerfile|\.dockerignore|\.ya?ml|\.env\.example|^deploy/.*\.mjs)$' -and $_ -notmatch '^\.github/' }
           $bad = $files | Where-Object { ([IO.File]::ReadAllBytes((Join-Path $env:CLONE $_))) -contains 13 }
           "checked $($files.Count) files"
-          if ($bad) { $bad | ForEach-Object { "::error file=$_::CRLF line endings after a Windows clone: breaks in a Linux container" }; exit 1 }
+          if ($bad) { $bad | ForEach-Object { "::error file=$($_)::CRLF line endings after a Windows clone: breaks in a Linux container" }; exit 1 }
       - name: Scripts from the Windows clone run (Git Bash)
         run: |
           Set-Location $env:CLONE
@@ -300,13 +312,36 @@ jobs:
           if (-not $line) { "::error::Copy-Item line not found"; exit 1 }
           Copy-Item deploy/.env.example deploy/.env
           if (-not (Test-Path deploy/.env)) { exit 1 }
-      - name: "Step 4: the documented key command"
+      - name: "Step 4: the documented password and key commands"
         run: |
           $cmd = '[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))'
           if (-not (Select-String -Path docs/quickstart.md -SimpleMatch $cmd)) { "::error::key command not found in docs"; exit 1 }
           $key = Invoke-Expression $cmd
           if ($key -notmatch '^[0-9A-F]{64}$') { "::error::key command gave '$key'"; exit 1 }
           "key: 64 hex characters"
+          $cmd = '[Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(24))'
+          if (-not (Select-String -Path docs/quickstart.md -SimpleMatch $cmd)) { "::error::password command not found in docs"; exit 1 }
+          $pw = Invoke-Expression $cmd
+          if ($pw.Length -ne 32) { "::error::password command gave $($pw.Length) characters"; exit 1 }
+          "password: 32 characters"
+      - name: "Platform checks step 2 (PowerShell): settings file, then the quickstart check"
+        run: |
+          Set-Location $env:CLONE
+          $line = ((Select-String -Path docs/reference/platform-checks.md -SimpleMatch 'Copy-Item deploy/.env.example deploy/.env; $pw =' | Select-Object -First 1).Line).Trim()
+          if (-not $line) { "::error::step 2 line not found in docs/reference/platform-checks.md"; exit 1 }
+          Remove-Item -ErrorAction Ignore deploy/.env
+          $out = Invoke-Expression $line
+          $out
+          if ($out -notmatch '^Admin password: .{32}$') { exit 1 }
+          # The quickstart's PowerShell check for step 4 (a table cell: its pipes are escaped there).
+          $check = ((Select-String -Path docs/quickstart.md -SimpleMatch "Select-String -Path deploy/.env -Pattern" | Select-Object -First 1).Line)
+          $check = ([regex]::Match($check, '`(Select-String -Path deploy/\.env[^`]*)`')).Groups[1].Value -replace '\\\|', '|'
+          if (-not $check) { "::error::step 4 check not found in docs/quickstart.md"; exit 1 }
+          "+ $check"
+          $names = @(Invoke-Expression $check)
+          $names
+          if (($names | Sort-Object -Unique).Count -ne 4 -or $names.Count -ne 4) { "::error::expected the four names once each"; exit 1 }
+          if (-not (Select-String -Path deploy/.env -Pattern '^ROVERQA_START_RUN_MINUTES=15$')) { exit 1 }
       - name: "Step 6: the token line (dummy token, docker stubbed)"
         run: |
           $line = ((Select-String -Path docs/quickstart.md -SimpleMatch '$env:CLAUDE_CODE_OAUTH_TOKEN = Read-Host' | Select-Object -First 1).Line).Trim()
@@ -324,6 +359,26 @@ jobs:
           if ($calls[1] -ne 'docker compose -f deploy/app-inside-agent.yml up -d --build | token=dummy-token') { exit 1 }
           if (Test-Path Env:CLAUDE_CODE_OAUTH_TOKEN) { "::error::the token is still in the environment"; exit 1 }
           "token removed from the environment afterwards"
+      - name: "Uninstall on Windows (docker stubbed) in a throwaway copy"
+        run: |
+          $line = ((Select-String -Path docs/quickstart.md -SimpleMatch 'docker ps -aq --filter label=io.roverqa.kind=agent | ForEach-Object' | Select-Object -First 1).Line).Trim()
+          if (-not $line) { "::error::PowerShell uninstall line not found"; exit 1 }
+          $dir = Join-Path $env:RUNNER_TEMP 'u'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          git clone --quiet --no-local $env:GITHUB_WORKSPACE (Join-Path $dir 'roverqa')
+          foreach ($ids in @(@('aaa111', 'bbb222'), @())) {
+            if (-not (Test-Path (Join-Path $dir 'roverqa'))) { git clone --quiet --no-local $env:GITHUB_WORKSPACE (Join-Path $dir 'roverqa') }
+            Set-Location (Join-Path $dir 'roverqa')
+            $global:calls = @(); $global:ids = $ids
+            function docker { $global:calls += "docker $($args -join ' ')"; if ($args[0] -eq 'ps') { $global:ids } }
+            "+ $line"
+            Invoke-Expression $line
+            $calls
+            $rm = @($calls | Where-Object { $_ -like 'docker rm -f *' })
+            if ($rm.Count -ne $ids.Count) { "::error::expected $($ids.Count) docker rm calls"; exit 1 }
+            if (-not ($calls -like '*down -v --rmi all')) { exit 1 }
+            if (Test-Path (Join-Path $dir 'roverqa')) { "::error::the repo folder is still there"; exit 1 }
+          }
 
   # Best effort: Docker in Colima (QEMU) on an Intel macOS runner. Apple Silicon runners can't run a VM inside the
   # VM, so the linux arm64 job stays the proof for Apple Silicon. Never blocks a merge.
