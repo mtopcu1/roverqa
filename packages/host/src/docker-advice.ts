@@ -5,6 +5,7 @@ import { DEFAULT_DOCKER_SOCKET } from './docker.js';
 
 /** The fix when Docker can't be reached at `socket`: a permission problem or a socket that isn't there. */
 export function dockerUnreachableFix(error: string, socket = DEFAULT_DOCKER_SOCKET): string {
+  // nosemgrep: regex_dos -- constant literal alternation, linear
   if (/EACCES|permission denied/i.test(error)) {
     return `The supervisor has no permission to use the Docker socket ${socket}: run it as root, add it to the socket's group (--group-add $(stat -c %g ${socket})), or point ROVERQA_DOCKER_SOCKET at a rootless Docker socket it owns.`;
   }

@@ -132,6 +132,7 @@ async function endpointRows(v: VisionEndpoint, f: typeof fetch, env: NodeJS.Proc
     );
     if (served) {
       try {
+        // nosemgrep: regex_dos -- constant literal /<think>/, linear
         const r = await new VisionClient(v, new JobSecrets([], env), f).call(
           solidPng(64, 64, [255, 255, 255]),
           'Reply with the single word OK.',

@@ -42,6 +42,7 @@ const APP_MODE = env.ROVERQA_APP_MODE || null;
 const NEW_APP_MODE = env.ROVERQA_NEW_PROJECT_APP_MODE || null;
 const APP_RESET_URL = env.ROVERQA_APP_RESET_URL || null;
 
+// nosemgrep: node_username -- the word 'user' in a prompt text, no credential
 const CURIOUS_FIRST_TIME_USER = `You are a curious first-time user of this app. You have never seen it before and nobody showed you around.
 Explore it the way a new user would: open every section you can find, try the main actions, open dialogs and menus, fill in forms with realistic values, and look at what happens.
 Notice anything confusing, broken or inconsistent and report it.`;
@@ -81,6 +82,7 @@ async function waitForControl() {
   }
 }
 
+// nosemgrep: node_secret -- the secret name (env var name), not its value
 const VISION_SECRET = 'ROVERQA_VISION_API_KEY';
 // The shape of a SecretRef (packages/shared/src/common.ts): a pointer to the key, never the key itself.
 const SECRET_REF = /^(env:[A-Z_][A-Z0-9_]*|secret:[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/;
@@ -278,6 +280,7 @@ async function main() {
   }
 
   // 3. Claude token → Settings → Secrets (only when passed in; an existing secret is kept otherwise)
+  // nosemgrep: node_secret -- the secret name (env var name), not its value
   const CLAUDE_SECRET = 'CLAUDE_CODE_OAUTH_TOKEN';
   if (env.CLAUDE_CODE_OAUTH_TOKEN) {
     await api('put', `/settings/secrets/${CLAUDE_SECRET}`, {

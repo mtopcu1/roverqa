@@ -130,6 +130,7 @@ function githubMessage(text: string, status: number): string {
     return errors.length ? `${body.data.message}: ${errors.join('; ')}` : body.data.message;
   }
   // A proxy's or GitHub's own HTML error page: markup is no use in a message.
+  // nosemgrep: regex_dos -- constant, no nested quantifiers: linear
   if (/<\s*(html|body|head|h1|!doctype)/i.test(text)) return STATUS_TEXT[status] ?? 'an error page instead of an answer';
   return text.replace(/\s+/g, ' ').trim().slice(0, 300) || 'no details';
 }
