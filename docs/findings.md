@@ -143,7 +143,9 @@ flowchart LR
 | **No reaction** | The brain, when the element should do something | Nothing changes within `grace_ms`, and the element looked visible and enabled before the click, in at least 2 of 3 replays | `rover:no-reaction` |
 | **Ignores the first click** | The brain | The replay clicks once and waits `grace_ms`. When nothing changed, it finds the element again and clicks it a second time. Confirmed when the first click changed nothing and the second produced the expected result, in at least 2 of 3 replays | none extra |
 
-Times count from the click itself. When the agent's browser driver waits for the page after a click (navigation, network idle), that wait is part of the response time. A change Rover sees at its first look after the act is timed up to that look, but never raises a suspect on its own. The time is an upper bound: the change came somewhere before the look, for example while text was typed.
+Times count from the click itself. The agent watches the screen from the moment each real input reaches the page, while its browser driver is still busy (waiting for the page, checking the result). The first frame that changed is the response time, so a page that reacts in 300 ms reads as 300 ms even when the driver returns 10 s later.
+
+Sometimes the browser can't report its inputs, or the change came from an earlier input of the same act. Then Rover times the change up to its first look after the act. That time is an upper bound: the change came somewhere before the look. It never raises a suspect on its own. The action fact marks it with `timestamps.first_look_at`.
 
 The repro measures again. Each replay records its time, the second click's time, and the host load. The issue lists these times from discovery and from every replay, with the grace period and the limit.
 

@@ -64,6 +64,8 @@ export function midsceneModelConfig(
 }
 
 const POINTER_ACTIONS = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'Input']);
+/** Device actions that send no input to the page: no reaction to watch. */
+const NOT_INPUT = new Set(['Sleep', 'Finished', 'Assert']);
 
 export type DeviceActionLike = { name: string; call: (param: Record<string, unknown>, ctx: unknown) => Promise<unknown> };
 
@@ -134,6 +136,8 @@ export class BrowserHands implements BrowserPort {
   private forceDeepLocate = false;
   /** Deep-locate refinements in the current run: Midscene's dump keeps the first-pass point, Rover records the real one. */
   private nudges: { from: [number, number]; to: [number, number]; rect: Rect }[] = [];
+  /** The current act's input hook (ActOptions.onInput): runs right before each device action reaches the page. */
+  private onInput: (() => Promise<void>) | null = null;
   /** Date / time inputs that didn't take the intended value, until the repro runner takes them. */
   private typedMismatches: string[] = [];
   /** The window size. Readers keep a reference to this object, so a resize updates it in place. */
@@ -197,6 +201,12 @@ export class BrowserHands implements BrowserPort {
     this.installDeepLocate();
   }
 
+  /** The input hook of the act in progress, before a device action reaches the page. A failing hook never stops the act. */
+  private async beforeInput(name: string): Promise<void> {
+    if (NOT_INPUT.has(name) || !this.onInput) return;
+    await this.onInput().catch((e: unknown) => this.log(`input hook failed: ${errorMessage(e)}`));
+  }
+
   /**
    * Midscene's planner has a `Navigate` action that opens any URL, file:// included. The planner reads the target
    * app's screens, so app content could steer it to local files (agent token, app secrets) or to another site.
@@ -224,7 +234,8 @@ export class BrowserHands implements BrowserPort {
 
   /**
    * Deep-locate (SPEC §20 decisions): before a pointer action on a target smaller than ~50 px, crop around the
-   * first-pass hit and re-locate inside the crop with one more single-image call. Wraps the device's action space.
+   * first-pass hit and re-locate inside the crop with one more single-image call. Wraps the device's action space;
+   * every input action also runs the act's input hook right before it reaches the page (after any refinement).
    */
   private installDeepLocate(): void {
     // Midscene 1.18 builds `fullActionSpace` once in the Agent constructor and hands the same array to its task
@@ -236,8 +247,20 @@ export class BrowserHands implements BrowserPort {
       return;
     }
     const wrap = (a: DeviceActionLike): DeviceActionLike => {
-      if (!POINTER_ACTIONS.has(a.name) || (a as { __roverWrapped?: boolean }).__roverWrapped) return a;
+      if ((a as { __roverWrapped?: boolean }).__roverWrapped) return a;
       const call = a.call;
+      if (!POINTER_ACTIONS.has(a.name)) {
+        // Any other input: only the input hook (the moment the input reaches the page).
+        const plain: DeviceActionLike = {
+          ...a,
+          call: async (param, ctx) => {
+            await this.beforeInput(a.name);
+            return call.call(iface, param, ctx);
+          },
+        };
+        (plain as { __roverWrapped?: boolean }).__roverWrapped = true;
+        return plain;
+      }
       const wrapped: DeviceActionLike = {
         ...a,
         call: async (param, ctx) => {
@@ -258,6 +281,8 @@ export class BrowserHands implements BrowserPort {
               loc.rect = r.rect;
             }
           }
+          // After the locate (and its refinement): the input reaches the page now.
+          await this.beforeInput(a.name);
           // A date / time input: set the value the text means and read it back, instead of typing into its segments.
           if (a.name === 'Input' && this.page && typeof param?.value === 'string' && param.value) {
             // No located target: the focused element.
@@ -293,6 +318,7 @@ export class BrowserHands implements BrowserPort {
     const ac = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     this.forceDeepLocate = !!opts.deepLocate;
+    this.onInput = opts.onInput ?? null;
     this.nudges = [];
     try {
       const r = await Promise.race([
@@ -311,6 +337,7 @@ export class BrowserHands implements BrowserPort {
     } finally {
       if (timer) clearTimeout(timer);
       this.forceDeepLocate = false;
+      this.onInput = null;
     }
     const mapped = mapExecutions(executions(), from);
     applyNudges(mapped.substeps, this.nudges);

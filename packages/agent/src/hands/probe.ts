@@ -81,6 +81,8 @@ export interface QuietOptions<F> {
   /** The latest changed frame (the first reaction, or the first look) and when it was taken. */
   last: F;
   lastAt: number;
+  /** When the screen last changed, at or before `lastAt` (a watch saw it earlier); default `lastAt`. */
+  changedAt?: number;
   /** Stop looking here: the end of the grace period. */
   deadline: number;
   quietMs: number;
@@ -100,7 +102,7 @@ export interface QuietResult<F> {
 export async function waitForQuiet<F>(o: QuietOptions<F>): Promise<QuietResult<F>> {
   let last = o.last;
   let lastAt = o.lastAt;
-  let changedAt = o.lastAt;
+  let changedAt = Math.min(o.changedAt ?? o.lastAt, o.lastAt);
   for (;;) {
     const now = o.now();
     if (now - changedAt >= o.quietMs) return { settled: true, frame: last, at: changedAt };
