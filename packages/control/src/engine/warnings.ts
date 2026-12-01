@@ -24,6 +24,7 @@ export function warningView(s: StoredLead): Warning {
     finding_id: s.finding_id,
     note: s.note,
     pulled_at: s.pulled_at,
+    dismissal: s.dismissal,
     lead: s.lead,
   };
 }

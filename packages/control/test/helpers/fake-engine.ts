@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import {
   ActionFact,
   CreatePlanRequest,
+  DismissLeadRequest,
   ENGINE_API_PREFIX,
   ENGINE_CONTRACT_HEADER,
   EngineFindScreenRequest,
@@ -61,7 +62,17 @@ export class FakeEngine {
   versions = [1];
   engineVersion = 'fake-1.0.0';
   status: EngineHealthState = 'ok';
-  capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports', 'map', 'steering', 'plan_deadline', 'something_newer'];
+  capabilities = [
+    'action_facts',
+    'leads',
+    'verify_plans',
+    'verify_reports',
+    'map',
+    'steering',
+    'warning_dismiss',
+    'plan_deadline',
+    'something_newer',
+  ];
   /** plan_deadline: how long a plan runs when the request leaves its deadline out. */
   planDeadlineMs = 45 * 60_000;
   /** The engine's clock, for the deadlines it sets. */
@@ -347,6 +358,19 @@ export class FakeEngine {
       const promoted = Lead.parse({ ...lead, status: 'promoted', promoted_at: new Date(0).toISOString() });
       this.raise(promoted);
       return json(200, promoted);
+    }
+    const dismiss = /^\/leads\/([^/]+)\/dismiss$/.exec(path);
+    if (dismiss && method === 'POST') {
+      const req = DismissLeadRequest.parse(body);
+      const id = decodeURIComponent(dismiss[1]!);
+      const lead = [...(this.leads.get(req.project_id) ?? [])].reverse().find((l) => l.id === id);
+      if (!lead) return json(404, { error: { code: 'not_found', message: `no lead ${id}` } });
+      if (leadKind(lead) !== 'warning' || lead.status === 'promoted')
+        return json(400, { error: { code: 'bad_request', message: 'only an open warning is dismissed' } });
+      if (lead.status === 'dismissed') return json(200, lead);
+      const dismissed = Lead.parse({ ...lead, status: 'dismissed' });
+      this.raise(dismissed);
+      return json(200, dismissed);
     }
     return null;
   }

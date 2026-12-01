@@ -489,7 +489,7 @@ export const handlers: Handlers = {
     const s =
       body.action === 'file'
         ? await ctl.engineLeads.promote(params.project_id, params.lead_id)
-        : ctl.engineLeads.dismiss(params.project_id, params.lead_id);
+        : await ctl.engineLeads.dismiss(params.project_id, params.lead_id);
     return warningView(s);
   },
 
