@@ -1,0 +1,53 @@
+{
+  "rules": [
+    {
+      "id": "s-error-text",
+      "group": "screen",
+      "name": "No error text on screen",
+      "description": "After an action, the screen shows no error message, stack trace or raw error code.",
+      "enabled_by_default": true
+    },
+    {
+      "id": "s-empty-screen",
+      "group": "screen",
+      "name": "Screen is not blank",
+      "description": "A screen that loaded shows content, not an empty page.",
+      "enabled_by_default": true
+    },
+    {
+      "id": "l-overlap",
+      "group": "layout",
+      "name": "Nothing overlaps",
+      "description": "Text and controls don't cover each other.",
+      "enabled_by_default": true
+    },
+    {
+      "id": "l-cut-off",
+      "group": "layout",
+      "name": "Text is not cut off",
+      "description": "Labels and values fit their box or wrap; none ends mid-word without an ellipsis.",
+      "enabled_by_default": false
+    },
+    {
+      "id": "t-response",
+      "group": "timing",
+      "name": "Responds within 3 s",
+      "description": "An action's effect shows within 3 seconds.",
+      "enabled_by_default": true
+    },
+    {
+      "id": "r-count",
+      "group": "consistency",
+      "name": "Counter matches the list",
+      "description": "A count shown next to a list equals the number of items in it.",
+      "enabled_by_default": true
+    },
+    {
+      "id": "p-undo",
+      "group": "action_pairs",
+      "name": "Undo restores",
+      "description": "Undo right after an action brings back the state before it.",
+      "enabled_by_default": true
+    }
+  ]
+}

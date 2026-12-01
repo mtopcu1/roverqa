@@ -1,0 +1,22 @@
+{
+  "checked": 42,
+  "hits": 2,
+  "samples": [
+    {
+      "fact_id": "afc_run1a1x014",
+      "screen_id": "scr_tasks",
+      "screen_name": "Tasks › List",
+      "observed": {
+        "effect": "The list shows 'undefined' in the assignee column",
+        "measurement": { "metric": "text_found", "value": "undefined", "unit": null }
+      },
+      "frame": {
+        "sha256": "12c36113a917e9b85c5034faff62e738e9f946863e069888ef9e246ac4a6ea45",
+        "mime": "image/png",
+        "width": 1280,
+        "height": 720,
+        "masked": false
+      }
+    }
+  ]
+}
