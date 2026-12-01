@@ -45,12 +45,12 @@ Each step below takes one command. Steps that differ have one block per system: 
 1. **Clone** the branch to check, into a new folder (PowerShell on Windows, zsh on macOS):
 
    ```bash
-   git clone --branch <BRANCH> https://github.com/mtopcu1/roverqa.git roverqa-check && cd roverqa-check && git ls-files --eol deploy/agent-entrypoint.sh
+   git clone --branch <BRANCH> https://github.com/mtopcu1/roverqa.git roverqa-check && cd roverqa-check && git ls-files --eol packages/agent/bin/roverqa-agent.mjs deploy/agent-entrypoint.sh
    ```
 
    - `<BRANCH>`: `main`, or a pull request's branch before it is merged.
 
-   You should see `i/lf    w/lf    attr/text eol=lf` before the file name. `w/crlf` means the scripts would break in the containers. In PowerShell 7, `&&` and `cd` work as shown.
+   You should see `w/lf` and `attr/text=auto eol=lf` on both lines. `w/crlf` means the containers would fail to start. In PowerShell 7, `&&` and `cd` work as shown.
 
 2. **Write the settings file** with fresh keys, a placeholder vision endpoint and a run that bootstrap should refuse to start.
 
@@ -145,7 +145,7 @@ For a failure, name the step and paste the error line instead of `pass`.
 
 | Error | Fix |
 |---|---|
-| Step 1 shows `w/crlf` | The branch has no `.gitattributes` with `eol=lf`: report it. Don't build from that clone. |
+| Step 1 shows `w/crlf` | The branch's `.gitattributes` doesn't make every text file LF (`* text=auto eol=lf`): report it. Don't build from that clone. |
 | `Read-Host : A parameter cannot be found that matches parameter name 'MaskInput'` | That's Windows PowerShell 5.1. Run `pwsh` and repeat the step. |
 | Build stops with `exit code: 137` or containers exit `137` | Too little memory for Docker Desktop: [set up Docker first](../quickstart.md#set-up-docker-first). |
 | `mounts denied` | The clone is outside Docker Desktop's shared folders: clone under your home folder. |

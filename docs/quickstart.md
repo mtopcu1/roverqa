@@ -279,7 +279,7 @@ Docker Desktop runs the same stacks as Linux. Macs with Apple Silicon build and 
 | File sharing | Clone under your home folder: **Settings → Resources → File sharing** shares `/Users` by default. The stacks mount `deploy/bootstrap.mjs` from the clone | Nothing to set: with WSL 2 every drive is shared |
 | Docker socket (App inside the agent) | Works as is: Docker Desktop answers `/var/run/docker.sock` mounts | Same |
 | A server on this machine (vision model, your app) | `host.docker.internal`, built in | Same |
-| Line endings | Nothing to do | Nothing to do: the repo's `.gitattributes` keeps scripts and Dockerfiles at LF whatever `core.autocrlf` says |
+| Line endings | Nothing to do | Nothing to do: the repo's `.gitattributes` keeps every text file at LF whatever `core.autocrlf` says |
 
 ### Commands that differ
 
@@ -328,7 +328,7 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 | Error | Fix |
 |---|---|
 | Agent containers stop with exit code `137` | Docker Desktop ran out of memory. Raise it ([set up Docker](#set-up-docker-first)) or lower `ROVERQA_MAX_AGENTS`. |
-| `exec /usr/local/bin/roverqa-agent-entrypoint: no such file or directory`, or `$'\r': command not found` | The clone has Windows line endings (a clone made before the repo had `.gitattributes`). In the repo: `git pull`, then `git rm -rq --cached . ; git reset --hard` (this drops your changes to tracked files; `deploy/.env` is ignored and stays), then build again with `up -d --build`. |
+| `/usr/bin/env: 'node\r': No such file or directory` (the agent restarts over and over, or `agent-image` exits `127`), `exec /usr/local/bin/roverqa-agent-entrypoint: no such file or directory`, or `$'\r': command not found` | The clone has Windows line endings (a clone made before the repo's `.gitattributes` made every text file LF). In the repo: `git pull`, then `git rm -rq --cached . ; git reset --hard` (this drops your changes to tracked files; `deploy/.env` is ignored and stays), then build again with `up -d --build`. |
 | `Cannot connect to the Docker daemon` or `open //./pipe/docker_engine` | Docker Desktop isn't running. Start it and wait until it says **Engine running**. |
 | `mounts denied: … is not shared from the host` (macOS) | The clone is outside the shared folders. Move it under your home folder, or add its folder in **Settings → Resources → File sharing**. |
 | `no matching manifest for linux/arm64` | An image you set has no arm64 build (Apple Silicon). Build it from this checkout with `up -d --build`, or use an image that has one. |
