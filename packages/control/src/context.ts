@@ -28,6 +28,7 @@ import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
 import { layeredVerification, type VerificationEngineFactory } from './findings/verification.js';
+import { githubApiBase } from './github/api-base.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
@@ -39,7 +40,7 @@ import { Hosts } from './hosts/hosts.js';
 import { HostHub } from './hosts/hub.js';
 import { controlVersion } from './http/handlers.js';
 import { MapEngine } from './map/engine.js';
-import { DefaultMapProvider, type MapProvider } from './map/provider.js';
+import { DefaultMapProvider, type MapProvider, type MapProviderFactory } from './map/provider.js';
 import type { VisualPool } from './map/visual-pool.js';
 import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
@@ -71,8 +72,8 @@ export interface ControlOptions {
   claudeBin?: string;
   /**
    * GitHub API transport and base URL for every GitHub call (issue filing, the app setup routes, status, the Health
-   * check). Tests inject a mock. Default: the global fetch, then `ROVERQA_GITHUB_API_URL` (the e2e stack's fake
-   * GitHub), then https://api.github.com.
+   * check). Tests inject a mock. Default: the global fetch, then `ROVERQA_GITHUB_API_URL` (only with
+   * ROVERQA_TEST_MODE=1 or an allowlisted host: github/api-base.ts), then https://api.github.com.
    */
   githubFetch?: FetchLike;
   githubApiBase?: string;
@@ -108,6 +109,11 @@ export interface ControlOptions {
    * turns it off.
    */
   mapMaintenanceOnStart?: boolean;
+  /**
+   * The map every consumer uses (map/provider.ts). Default: `DefaultMapProvider`, today's map in control's database.
+   * Registration only, like `verificationEngine`: there is no loader and no setting for it.
+   */
+  mapProvider?: MapProviderFactory;
 }
 
 export class Control {
@@ -125,6 +131,8 @@ export class Control {
   readonly blobs: BlobStore;
   /** The map every consumer uses: identity, routes, steering feed, recall, coverage (map/provider.ts). */
   readonly mapProvider: MapProvider;
+  /** Today's map over control's database: `mapProvider` unless `ControlOptions.mapProvider` replaced it. */
+  private readonly defaultMapProvider: MapProvider;
   /** The default provider's parts. Only the provider, seeding and tests reach into them. */
   readonly map: MapEngine;
   readonly memory: Memory;
@@ -167,6 +175,9 @@ export class Control {
     this.clock = opts.clock ?? systemClock;
     this.log = redactingLog(opts.log ?? makeLogger('control'), this.redactor);
     this.periodic = new PeriodicTasks(this.clock, this.log);
+    // Checked before anything is opened: a GitHub base URL that isn't allowed stops control here.
+    const githubBase = opts.githubApiBase ? { url: opts.githubApiBase, via: null } : githubApiBase(env);
+    if (githubBase.via) this.log('warn', 'GitHub API calls go to a non-default URL', { url: githubBase.url, via: githubBase.via });
     const dataDir = this.config.data_dir;
     const dbPath = opts.dbPath ?? join(dataDir, 'control.db');
     if (dbPath !== ':memory:') mkdirSync(dataDir, { recursive: true });
@@ -195,17 +206,20 @@ export class Control {
     this.githubTokens = new GitHubTokenProvider({
       secrets: this.secrets,
       fetch: opts.githubFetch ?? (fetch as unknown as FetchLike),
-      apiBase: opts.githubApiBase ?? env.ROVERQA_GITHUB_API_URL ?? 'https://api.github.com',
+      apiBase: githubBase.url,
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
     });
     this.blobs = new BlobStore(this.db, join(dataDir, 'blobs'), this.clock, blobLimits(opts, env));
-    ({ map: this.map, memory: this.memory, provider: this.mapProvider } = this.defaultMap(opts.visualPool));
+    let fallback: MapProvider;
+    ({ map: this.map, memory: this.memory, provider: fallback } = this.defaultMap(opts.visualPool));
+    this.defaultMapProvider = fallback;
+    this.mapProvider = opts.mapProvider?.({ db: this.db, log: this.log, fallback }) ?? fallback;
     this.mapMaintenanceOnStart = opts.mapMaintenanceOnStart ?? true;
-    this.findings = new Findings(this.db, this.clock, this.bus);
+    this.findings = new Findings(this.db, this.clock, this.bus, this.mapProvider);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
-    this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.memory, this.periodic);
+    this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.mapProvider, this.periodic);
     this.appInstances = new AppInstances({
       db: this.db,
       store: this.store,
@@ -226,6 +240,7 @@ export class Control {
     this.runs.instances = this.appInstances;
     this.reproPdf = new ReproPdfService({
       db: this.db,
+      map: this.mapProvider,
       readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
       project: (id) => this.store.project(id),
       publicUrl: () => this.config.public_url,
@@ -237,7 +252,7 @@ export class Control {
       bus: this.bus,
       store: this.store,
       findings: this.findings,
-      memory: this.mapProvider,
+      map: this.mapProvider,
       embedder: this.embedder,
       policy: () => this.settings.get().findings,
       filer: this.issueFiler(),
@@ -258,7 +273,7 @@ export class Control {
     this.runs.failOnReject = (job) => this.findingsFlow.engine.owns(job.id)?.kind === 'analysis';
     this.caps.actions = this.runs;
     this.runs.caps = this.caps;
-    this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store);
+    this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store, this.mapProvider);
     this.runs.onRunEnded = (id) => {
       try {
         this.runMetrics.snapshot(id, true);
@@ -489,6 +504,7 @@ export class Control {
     this.runs.dispatch.close();
     this.pipeline.close();
     this.mapProvider.close();
+    if (this.defaultMapProvider !== this.mapProvider) this.defaultMapProvider.close();
     this.db.close();
     this.dirLock?.release();
   }

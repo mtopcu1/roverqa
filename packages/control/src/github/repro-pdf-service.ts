@@ -8,6 +8,7 @@ import { buildReproPdf, type ReproPdfInput, reproPdfPageCount } from '@roverqa/s
 import type { Db } from '../db/migrate.js';
 import { issueContext } from '../findings/issue-context.js';
 import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
+import type { MapLookups } from '../map/provider.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import { maskFinding } from './evidence.js';
 
@@ -18,6 +19,8 @@ const LAYOUT_VERSION = 2;
 
 export interface ReproPdfDeps {
   db: Db;
+  /** The map: screen names for the cover, thumbnails when no screenshot was recorded. */
+  map: Pick<MapLookups, 'screensById' | 'screenThumbnails'>;
   readBlob: (sha256: string) => Buffer | null;
   project: (id: string) => ProjectConfig;
   publicUrl: () => string;
@@ -47,7 +50,7 @@ export class ReproPdfService {
   input(stored: Finding, given?: VerificationReport): Omit<ReproPdfInput, 'readImage'> {
     const f = maskFinding(stored);
     const report = given ?? this.d.report?.(stored) ?? verificationReport(stored);
-    const ctx = issueContext(this.d.db, this.d.project(f.project_id), f);
+    const ctx = issueContext(this.d.db, this.d.map, this.d.project(f.project_id), f);
     const env = ctx.environment;
     const environment = env ? [env.build_id, `${env.viewport.width}×${env.viewport.height}`, env.locale].filter(Boolean).join(' · ') : null;
     const shown = report.path;
@@ -123,17 +126,6 @@ export class ReproPdfService {
   }
 
   private thumbs(path: Finding['repro_path']): Map<string, ImageRef> {
-    const ids = [...new Set(path.map((p) => p.expected_screen_id).filter((x): x is string => !!x))];
-    if (!ids.length) return new Map();
-    const rows = all<Pick<RowOf<'screens'>, 'id' | 'thumbnail_json'>>(
-      this.d.db,
-      `SELECT id, thumbnail_json FROM screens WHERE id IN (${ids.map(() => '?').join(',')})`,
-      ...ids,
-    );
-    return new Map(
-      rows
-        .filter((r): r is { id: string; thumbnail_json: string } => !!r.thumbnail_json)
-        .map((r) => [r.id as string, JSON.parse(r.thumbnail_json) as ImageRef]),
-    );
+    return this.d.map.screenThumbnails(path.map((p) => p.expected_screen_id).filter((x): x is string => !!x));
   }
 }
