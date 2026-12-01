@@ -302,7 +302,7 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES` in `pac
 | POST | `/engine/v1/map/coverage` | `EngineCoverageRequest` → `EngineCoverage` |
 | POST | `/engine/v1/map/steering` | `EngineSteeringRequest` → `EngineSteering`: ranked shortlist targets, each with its `source` and a one-line `why` |
 | POST | `/engine/v1/leads/{lead_id}/promote` | `PromoteLeadRequest` → the promoted `Lead`. A suspect is refused with `bad_request`, a lead of another project with `not_found`. |
-| POST | `/engine/v1/leads/{lead_id}/dismiss` | `DismissLeadRequest` → the dismissed `Lead`, never verified. Idempotent. A suspect or a promoted warning is refused with `bad_request`, a lead of another project with `not_found`. |
+| POST | `/engine/v1/leads/{lead_id}/dismiss` | `DismissLeadRequest` → the dismissed `Lead`, never verified. Idempotent. A suspect is refused with `bad_request`, a promoted warning with `conflict`, a lead of another project with `not_found`. |
 
 > [!NOTE]
 > Control answers its own map reads from the snapshot it pulls, never with one call per read. The other routes are called when an agent or a user asks.
