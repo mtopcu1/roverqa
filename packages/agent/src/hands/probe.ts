@@ -2,7 +2,7 @@
 // an input, counted from the input (docs/findings.md#slow-response-and-no-reaction). Both callers watch the screen
 // the same way: a local pixel diff against the screen before the input every GRACE_CHECK_MS, no vision calls.
 import { GRACE_CHECK_MS } from '@roverqa/shared';
-import type { ActOutcome } from './hands.js';
+import type { ActOutcome } from './port.js';
 
 /**
  * The input moment of an act on the caller's clock. A Midscene act plans first, then acts, then waits on its own
