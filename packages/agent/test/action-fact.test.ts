@@ -133,7 +133,10 @@ describe('discovery sends an action fact per act', () => {
       action: { kind: 'click', instruction: 'click Edit', target: 'Edit button', credential_refs: [] },
       located: { prompt: 'Edit button', center: [148, 54], refined: false },
       measure: { settle_ms: 600, grace_ms: 3000, check_ms: 250 },
+      // The run's build of the app.
+      environment: { app_version: ctx.buildId },
     });
+    expect(ctx.buildId).toBeTruthy();
     // The first look at 600 ms already shows the change; the content lands at 700 ms; still for 500 ms after that.
     const t = (iso: string | null) => (iso ? Date.parse(iso) - Date.parse(f!.timestamps.acted_at) : null);
     expect([t(f!.timestamps.first_reaction_at), t(f!.timestamps.settled_at)]).toEqual([600, 850]);
