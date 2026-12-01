@@ -149,23 +149,23 @@ Two controls on every task page behave the same way every time, so Rover's grace
 
 | What | Count | Notes |
 |---|---|---|
-| Projects (boards) | 3 | Website redesign (`WEB`), Mobile app (`MOB`), Marketing launch (`MKT`) |
-| Tasks | 40 | Statuses To do / In progress / Review / Done, priorities, due dates, comments |
-| Members | 5 | All active; `alex@taskboard.test` is the owner. Every member's password is `demo1234`. |
-| Labels | 6 | Bug, Feature, Design, Docs, Research, Security |
+| Projects (boards) | 4 | Website redesign (`WEB`), Mobile app (`MOB`), Marketing launch (`MKT`), Customer onboarding and knowledge base migration (`KB`) |
+| Tasks | 47 | Statuses To do / In progress / Review / Done, priorities, due dates, estimates, comments |
+| Members | 6 | All active; `alex@taskboard.test` is the owner. Every member's password is `demo1234`. |
+| Labels | 7 | Bug, Feature, Design, Docs, Research, Security, Compliance |
 
 ### Screens
 
 | Area | Screens and dialogs | URL |
 |---|---|---|
 | Sign in | Sign in | `/signin` |
-| Board | Board overview, New task dialog | `/board?project=<id>` |
-| Tasks | List, No results, Detail, New task, Edit task, Delete confirmation | `/tasks`, `/tasks/<id>`, `/tasks/<id>/edit` |
-| Projects | List, Detail | `/projects`, `/projects/<id>` |
+| Board | Board overview, New task dialog, Clear completed | `/board?project=<id>` |
+| Tasks | List (search, sort, delete with undo), No results, Detail, New task, Edit task, Delete confirmation | `/tasks`, `/tasks/<id>`, `/tasks/<id>/edit` |
+| Projects | List, Detail (star), Project settings | `/projects`, `/projects/<id>`, `/projects/<id>/settings` |
 | Members | List, Invite dialog, Remove confirmation | `/members` |
-| Reports | Reports | `/reports` |
+| Reports | Overview, Workload, CSV and PDF export | `/reports`, `/reports/workload` |
 | Search | Search results | `/search?q=<text>` |
-| Settings | Profile, Labels (+ New label, Delete label), Appearance (theme) | `/settings/<tab>` |
+| Settings | Profile, Labels (+ New label, Delete label), Appearance (theme), Preferences (date format, weekly summary) | `/settings/<tab>` |
 | Other | Keyboard shortcuts dialog (`?`), Page not found | any |
 
 ### HTTP endpoints
@@ -177,3 +177,8 @@ Two controls on every task page behave the same way every time, so Rover's grace
 | `POST /api/login` | Sign in, returns a bearer token |
 | `GET /api/bootstrap` | Everything the UI needs after sign-in |
 | `/api/tasks`, `/api/members`, `/api/labels`, `/api/me` | Create, update and delete for the UI |
+| `POST /api/tasks/<id>/restore` | Undo a task delete |
+| `PATCH /api/projects/<id>`, `POST` and `DELETE /api/projects/<id>/star` | Project settings and stars |
+| `DELETE /api/projects/<id>/completed` | Clear the project's done tasks |
+| `POST /api/exports`, `GET /api/exports/<id>`, `GET /api/exports/<id>/file` | Start a CSV or PDF export, poll its progress, download it |
+| `PUT /api/me/settings` | Date format and weekly summary; sends a confirmation email |

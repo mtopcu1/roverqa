@@ -1,8 +1,9 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useId, useState } from 'react';
 import { ApiRequestError, api } from '../api.ts';
 import { useData } from '../data.tsx';
-import { PRIORITIES, STATUSES, type Task, type TaskInput } from '../shared/types.ts';
+import { STATUSES, type Task, type TaskInput } from '../shared/types.ts';
 import { Modal } from './Modal.tsx';
+import { PriorityPicker } from './PriorityPicker.tsx';
 
 interface Props {
   task?: Task;
@@ -13,8 +14,8 @@ interface Props {
 
 function initialValues(task: Task | undefined, defaults: Partial<TaskInput> | undefined, projectId: string): TaskInput {
   if (task) {
-    const { projectId, title, description, status, priority, assigneeId, labelIds, dueDate } = task;
-    return { projectId, title, description, status, priority, assigneeId, labelIds, dueDate };
+    const { projectId, title, description, status, priority, assigneeId, labelIds, dueDate, estimate } = task;
+    return { projectId, title, description, status, priority, assigneeId, labelIds, dueDate, estimate };
   }
   return {
     projectId,
@@ -25,6 +26,7 @@ function initialValues(task: Task | undefined, defaults: Partial<TaskInput> | un
     assigneeId: null,
     labelIds: [],
     dueDate: null,
+    estimate: '',
     ...defaults,
   };
 }
@@ -37,6 +39,7 @@ export function TaskFormDialog({ task, defaults, onClose, onSaved }: Props) {
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof TaskInput>(key: K, value: TaskInput[K]) => setForm((f) => ({ ...f, [key]: value }));
   const activeMembers = data.members.filter((m) => m.status === 'active');
+  const priorityId = useId();
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -69,7 +72,7 @@ export function TaskFormDialog({ task, defaults, onClose, onSaved }: Props) {
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" form={formId} className="btn primary" disabled={saving}>
+          <button type="submit" form={formId} className="btn primary" disabled={saving || !form.title}>
             {task ? 'Save changes' : 'Create task'}
           </button>
         </>
@@ -86,7 +89,7 @@ export function TaskFormDialog({ task, defaults, onClose, onSaved }: Props) {
           <span>Description</span>
           <textarea rows={3} value={form.description} onChange={(e) => set('description', e.target.value)} />
         </label>
-        <div className="field-row">
+        <div className="field-row three">
           <label className="field">
             <span>Project</span>
             <select value={form.projectId} onChange={(e) => set('projectId', e.target.value)}>
@@ -109,6 +112,16 @@ export function TaskFormDialog({ task, defaults, onClose, onSaved }: Props) {
               ))}
             </select>
           </label>
+          <label className="field">
+            <span>Estimate</span>
+            <input
+              className="estimate-input"
+              value={form.estimate}
+              onChange={(e) => set('estimate', e.target.value.trim())}
+              placeholder="e.g. 4h or 30m"
+            />
+            {errors.estimate && <small className="field-error">{errors.estimate}</small>}
+          </label>
         </div>
         <div className="field-row three">
           <label className="field">
@@ -121,15 +134,9 @@ export function TaskFormDialog({ task, defaults, onClose, onSaved }: Props) {
               ))}
             </select>
           </label>
-          <label className="field">
+          <label className="field" htmlFor={priorityId}>
             <span>Priority</span>
-            <select value={form.priority} onChange={(e) => set('priority', e.target.value as TaskInput['priority'])}>
-              {PRIORITIES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <PriorityPicker id={priorityId} task={task} value={form.priority} onChange={(p) => set('priority', p)} />
           </label>
           <label className="field">
             <span>Due date</span>
