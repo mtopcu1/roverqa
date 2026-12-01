@@ -26,7 +26,7 @@ import {
   VisionEndpoint,
 } from './config.js';
 import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from './host-protocol.js';
-import { FindingVerification } from './model/finding-verification.js';
+import { FINDING_VERIFICATION_ROUTE } from './model/finding-verification.js';
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
@@ -907,17 +907,7 @@ export const API_ROUTES = [
     params: P.finding,
     response: Finding,
   },
-  {
-    method: 'get',
-    path: v1('/findings/{finding_id}/verification'),
-    operationId: 'getFindingVerification',
-    summary:
-      "The finding's verification by the engine: its state, the planned strategies in order and the engine's report " +
-      '(verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it',
-    tag: 'findings',
-    params: P.finding,
-    response: FindingVerification,
-  },
+  { ...FINDING_VERIFICATION_ROUTE, path: v1('/findings/{finding_id}/verification'), params: P.finding },
   {
     method: 'get',
     path: v1('/findings/{finding_id}/repro.pdf'),

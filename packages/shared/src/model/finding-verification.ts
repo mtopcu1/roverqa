@@ -39,3 +39,14 @@ export const FindingVerification = named(
   "A finding's verification by the engine: its state, the planned strategies and the report.",
 );
 export type FindingVerification = z.infer<typeof FindingVerification>;
+
+/** The read route's fixed parts (api.ts adds its path and params): kept with the schema so the route table stays small. */
+export const FINDING_VERIFICATION_ROUTE = {
+  method: 'get',
+  operationId: 'getFindingVerification',
+  summary:
+    "The finding's verification by the engine: its state, the planned strategies in order and the engine's report " +
+    '(verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it',
+  tag: 'findings',
+  response: FindingVerification,
+} as const;
