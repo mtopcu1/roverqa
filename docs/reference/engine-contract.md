@@ -276,6 +276,7 @@ Control uses a feature only when the engine lists its capability:
 | `elements` | Serves a screen's elements and one element ([View routes](#view-routes)). Only read along with `map`. |
 | `revisits` | Serves a screen's revisits ([View routes](#view-routes)). Only read along with `map`. |
 | `usage` | Reports what it spent on a project (`GET /usage`): the CPU time of its perception |
+| `ruleset` | Lists its shipped rules, takes a project's ruleset settings and tries a user rule ([Ruleset routes](#ruleset-routes)) |
 
 `EngineHealth.status` is `ok`, `degraded` or `down`. `EngineHealth.components` (optional) lists the engine's parts, each with its own `name`, `status`, `detail` and `metric`: control shows `perception` as a health row of its own. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
 
@@ -330,6 +331,38 @@ Reads for the dashboard (`ENGINE_VIEW_ROUTES` in `packages/shared/src/engine/vie
 A change no earlier act explains has `explained_by: null` and a low `confidence`. The dashboard lists it for review only; it never becomes a lead on its own.
 
 `screen_id` is the engine's own, from its map: control calls the `elements` and `revisits` routes only while the engine serves the map.
+
+### Ruleset routes
+
+An engine with the `ruleset` capability answers these as well (`ENGINE_RULESET_ROUTES` in `packages/shared/src/engine/ruleset.ts`). Users set them per project in the Ruleset tab of project Settings (added by the dashboard change).
+
+| Method | Path | Body → answer |
+|---|---|---|
+| GET | `/engine/v1/ruleset` | `project_id` → `EngineRuleset`: the shipped rules, each with `id`, `group`, `name`, a short `description` and `enabled_by_default` |
+| PUT | `/engine/v1/ruleset/settings` | `RulesetSettings` → `RulesetSettingsAck`: the version the engine now holds |
+| POST | `/engine/v1/ruleset/test` | `RuleTestRequest` → `RuleTestResult`. Nothing is saved and no lead is raised. |
+
+`RulesetSettings` is always a project's whole set:
+
+| Field | Meaning |
+|---|---|
+| `version` | Grows with every change in control. The engine keeps the highest it was sent and ignores an older one, answering with the version it holds, so a late retry never undoes a newer change. |
+| `disabled_rules` | Shipped rules switched off. An id the engine doesn't know is ignored. |
+| `enabled_rules` | Shipped rules switched on although `enabled_by_default` is false. A rule in neither list follows its default. |
+| `user_rules` | The project's own rules (`UserRule`), at most 100. A rule with `enabled: false` is kept and not checked. |
+| `intuition` | The intuition judge: `enabled` (off by default) and `app_behaviour`, the user's own words on how the app should behave. |
+
+A `UserRule` is built from three blocks:
+
+| Block | Values |
+|---|---|
+| `where` (`RuleWhere`) | `any` screen, `screens` by id (control's map), or `name_contains` a text (any case) |
+| `what` (`RuleCheck`) | `text_present` / `text_absent` a text, `count` of a subject compared by `op` (`lt`, `lte`, `eq`, `gte`, `gt`), `element_visible`, `response_time` |
+| `limit` (`RuleLimit`) | `count`: a whole number, unit null. `response_time`: 1 to 600000, unit `ms`. The others: null. |
+
+A user rule's id starts with `u-`, so it never takes a shipped rule's id. A lead it raises is a `ruleset` lead whose `oracle.rule_id` is that id and whose `oracle.limit` is the rule's limit.
+
+`RuleTestRequest` names the rule and the sessions of the project's last run. The result counts the actions checked (on screens the rule applies to) and the hits, with up to 20 samples: the fact, the screen, what was observed and a frame.
 
 ## Settings
 
@@ -398,6 +431,16 @@ While an engine with the `leads` capability is enabled, control reads each proje
 - **Unmapped.** A lead about a fact control has no record of (it never forwarded the fact, or the fact is from a replay without a session) is stored as `unmapped` with the reason. Control tries it again on every poll for 7 days.
 
 A failed poll is logged once per new error. The next poll starts from the stored cursor.
+
+### Ruleset
+
+Control keeps each project's ruleset settings (`packages/control/src/engine/ruleset.ts`) and sends them to an engine with `ruleset`:
+
+- **On save.** Every save in the Ruleset tab stores the whole set with the next `version` and sends it at once.
+- **Retries.** A send that fails is kept with its error and tried again every 30 s, doubling up to an hour. Without the capability the settings stay `pending` with the reason, and are sent once the engine offers it. An engine that comes back with another build gets them again.
+- **Shipped rules.** The tab lists `GET /ruleset` as the engine answers it. Control doesn't keep its own copy, so without the engine the list is empty with the reason.
+- **Stats.** Hits, confirmed and false alarms per rule come from the `ruleset` leads control stored and the findings they became. Confirmed: reproduced, confirmed, filed or finished. False alarm: not reproduced, rejected, dropped, or a dismissed lead. A rule is flagged noisy at 50% false alarms or more of its judged hits.
+- **Test on last run.** Control sends the rule with the sessions of the project's last run that had any.
 
 ### Verification
 
@@ -474,6 +517,8 @@ pnpm --filter @roverqa/control exec vitest run test/engine-e2e.test.ts
 | Finding `inconclusive`: `the engine could not judge the round of strategy N: …` | The engine was unreachable when the replay job ended, or doesn't know the plan any more (it restarted without its store). Same fix. |
 | `an enabled engine needs url and token_ref` | Set both, or set `enabled: false`. |
 | Health row: `Control keeps its own map` | The engine doesn't list the `map` capability in its hello (an older engine). Upgrade the engine; nothing else to change. |
+| Ruleset tab: `The engine doesn't take ruleset settings yet` | The engine doesn't list `ruleset`. Settings are kept and sent once it does; upgrade the engine. |
+| Ruleset tab: `Changed elsewhere` on save (409) | Someone saved the ruleset since you opened it. Reload the tab and make the change again. |
 | `engine-openapi.json is up to date` test fails | Run `pnpm gen:openapi` in `packages/shared` and commit both JSON files. |
 | A report with `not_reproduced` is refused | An attempt didn't reach the trigger, or the round is short: the verdict is `inconclusive`. |
 | A plan is refused with `full_path at most once, and last` | Move `full_path` to the end of `strategies`; any other order is fine. |

@@ -11,9 +11,9 @@ import { id, named } from '../common.js';
 import { MapSnapshot } from '../model/map.js';
 import { RouteEdgeBroken, ShortlistTarget } from '../model/steering.js';
 import { RPC_METHODS } from '../protocol.js';
+import type { EngineRouteDef } from '../route-def.js';
 import { Lead } from './lead.js';
 import { EngineId, openEnum } from './open.js';
-import type { EngineRouteDef } from './routes.js';
 import { ENGINE_API_PREFIX } from './service.js';
 
 const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;

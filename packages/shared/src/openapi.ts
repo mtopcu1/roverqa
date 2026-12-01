@@ -5,6 +5,7 @@ import { API_ROUTES, type RouteDef } from './api.js';
 import { registry } from './common.js';
 import { ENGINE_MAP_ROUTES } from './engine/map-routes.js';
 import { ENGINE_ROUTES, type EngineRouteDef } from './engine/routes.js';
+import { ENGINE_RULESET_ROUTES } from './engine/ruleset.js';
 import { ENGINE_CONTRACT_HEADER, ENGINE_CONTRACT_VERSION } from './engine/service.js';
 import { ENGINE_VIEW_ROUTES } from './engine/view-routes.js';
 import { PROTOCOL_VERSION } from './protocol.js';
@@ -217,7 +218,7 @@ export function buildOpenApi(): Json {
  */
 export function buildEngineOpenApi(): Json {
   const { paths, schemas } = buildDoc({
-    routes: [...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES, ...ENGINE_VIEW_ROUTES],
+    routes: [...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES, ...ENGINE_VIEW_ROUTES, ...ENGINE_RULESET_ROUTES],
     error: 'EngineError',
     prune: true,
   });

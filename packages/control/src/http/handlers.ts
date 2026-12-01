@@ -388,6 +388,10 @@ export const handlers: Handlers = {
     );
   },
   getStep: (ctl, { params }) => ctl.store.step(params.step_id),
+  listSessionEffects: (ctl, { params }) => {
+    const session = ctl.store.session(params.session_id);
+    return ctl.engineViews.sessionEffects(ctl.store.job(session.job_id).project_id, session.id);
+  },
 
   // --- agents
   listAgents: (ctl) => ctl.store.agents(),
@@ -400,6 +404,14 @@ export const handlers: Handlers = {
     return ctl.mapProvider.snapshot(params.project_id);
   },
   getScreen: (ctl, { params }) => ctl.mapProvider.screen(params.screen_id),
+  // The engine's views of a screen: read only while the engine serves the map (engine/views.ts).
+  listScreenElements: (ctl, { params }) => ctl.engineViews.screenElements(params.screen_id),
+  getElement: (ctl, { params }) => {
+    projectExists(ctl, params.project_id);
+    return ctl.engineViews.element(params.project_id, params.element_id);
+  },
+  listScreenRevisits: (ctl, { params }) => ctl.engineViews.screenRevisits(params.screen_id),
+  getScreenRevisit: (ctl, { params }) => ctl.engineViews.screenRevisit(params.screen_id, params.revisit_id),
   listObservations: (ctl, { params, query }) => {
     projectExists(ctl, params.project_id);
     const offset = decodeCursor(query.cursor);

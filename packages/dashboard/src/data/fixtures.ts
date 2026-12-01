@@ -34,6 +34,7 @@ import {
   userActionAllowed,
 } from '@roverqa/shared';
 import { type Api, ApiRequestError } from './api.js';
+import { fixtureEngineViews } from './fixture-engine-views.js';
 import { fixtureAnalysing, fixtureFindingReads } from './fixture-findings.js';
 import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { fixtureLeads } from './fixture-leads.js';
@@ -594,8 +595,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         updated_at: new Date(now()).toISOString(),
       };
       const i = credentials.findIndex((c) => c.name === name);
-      if (i >= 0) credentials[i] = meta;
-      else credentials.push(meta);
+      credentials.splice(i >= 0 ? i : credentials.length, 1, meta);
       return meta;
     },
     deleteCredential: (a) => {
@@ -606,6 +606,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     getSettings: () => settings,
     ...fixtureGitHub(() => data.project, opts.github),
     ...fixtureLeads(() => data, now),
+    ...fixtureEngineViews(() => data, visibleSteps, now),
     updateSettings: (a) => {
       settings = Settings.parse(mergePatch(settings, a.body));
       return settings;
