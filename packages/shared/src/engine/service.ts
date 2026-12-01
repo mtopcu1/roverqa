@@ -4,6 +4,7 @@
 // `reject` with `supported_versions`) and on the control API's error body (ApiError).
 import { z } from 'zod';
 import { named, Timestamp } from '../common.js';
+import { isKnown } from './open.js';
 
 /** The engine contract version this build speaks. Bumped only for a change an older peer can't ignore. */
 export const ENGINE_CONTRACT_VERSION = 1;
@@ -21,10 +22,20 @@ export function negotiateEngineContract(ours: readonly number[], theirs: readonl
 
 const Version = z.number().int().positive();
 
-/** What the engine can do. Control uses only what both sides list. */
-export const ENGINE_CAPABILITIES = ['action_facts', 'leads', 'rave_plans', 'rave_reports'] as const;
+/**
+ * What the engine can do: take action facts, raise leads, write verification plans and judge them into reports.
+ * Control uses only what both sides know: an engine may list capabilities this build has never heard of (a newer
+ * engine), and those are dropped when the answer is read, never a reason to fail the hello.
+ */
+export const ENGINE_CAPABILITIES = ['action_facts', 'leads', 'verify_plans', 'verify_reports'] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
 export type EngineCapability = z.infer<typeof EngineCapability>;
+
+/** Capabilities as the engine lists them: any strings; read as the known ones only. */
+const Capabilities = z
+  .array(z.string().min(1).max(64))
+  .transform((caps) => caps.filter((c): c is EngineCapability => isKnown(ENGINE_CAPABILITIES, c)))
+  .meta({ description: `Known: ${ENGINE_CAPABILITIES.join(', ')}. Others are ignored.` });
 
 /** Control → engine, first call (and after the engine restarts): the versions control speaks. */
 export const EngineHello = named(
@@ -47,7 +58,7 @@ export const EngineHelloResponse = named(
       contract_version: Version,
       supported_versions: z.array(Version).min(1),
       engine_version: z.string().min(1),
-      capabilities: z.array(EngineCapability),
+      capabilities: Capabilities,
     })
     .refine((r) => r.supported_versions.includes(r.contract_version), {
       message: 'contract_version is one of supported_versions',

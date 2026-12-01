@@ -1,11 +1,12 @@
 // C2: the action fact (docs/reference/engine-contract.md#action-fact). One act measured by the shared hands: the frame
-// before, the action, when the app first reacted and when it settled, the frame after. Discovery and replay send the
+// before, the action, when the app first reacted and when it settled, the frame after. Discovery and replay use the
 // same record, measured the same way, so an engine can compare what an action did across runs.
 //
-// The agent sends it as the durable `action.fact` frame (protocol.ts), next to the existing `step` frame: additive, a
-// control that doesn't know it yet stores nothing and acks it like any durable frame.
+// The agent sends it as the durable `action.fact` frame (protocol.ts), next to the existing `step` frame, and only to a
+// control whose `welcome.accepted_frames` lists it (OPTIONAL_AGENT_FRAMES): an older control never sees it.
 import { z } from 'zod';
 import { CRED_REF_PATTERN, CredentialName, ImageRef, id, named, Point, Rect, Timestamp, Viewport } from '../common.js';
+import { EngineId, openEnum } from './open.js';
 
 /** What kind of input the action was. `browser_*` are browser controls, not a click on the page. */
 export const ACTION_KINDS = [
@@ -27,6 +28,30 @@ export const ActionKind = named('ActionKind', z.enum(ACTION_KINDS));
 export type ActionKind = z.infer<typeof ActionKind>;
 
 /**
+ * How closely an element matched one the engine knows, strongest first: the same element in the same start state,
+ * the same element in another state, the same kind of element elsewhere, or only similar by meaning. Open: a newer
+ * engine may add levels.
+ */
+export const MATCH_LEVELS = ['same_element_same_state', 'same_element_other_state', 'same_kind_elsewhere', 'similar_meaning'] as const;
+export const MatchLevel = named('MatchLevel', openEnum(MATCH_LEVELS));
+export type MatchLevel = z.infer<typeof MatchLevel>;
+
+/**
+ * An element as the engine identifies it: its opaque id, how sure the match is (0 to 1) and, where the engine
+ * compared it with history, at which level. The content description (`target`) stays the way to find it again; this
+ * is what lets a replay re-find it by identity first.
+ */
+export const ElementIdentity = named(
+  'ElementIdentity',
+  z.object({
+    element_id: EngineId,
+    match_score: z.number().min(0).max(1).nullable(),
+    match_level: MatchLevel.nullable().optional(),
+  }),
+);
+export type ElementIdentity = z.infer<typeof ElementIdentity>;
+
+/**
  * The action as it can be performed again: a content description of the target (never coordinates as the way to find
  * it) and the exact input. Typed text holds `{{cred:name}}` references only, never a credential value, and every
  * reference it holds is listed in `credential_refs`.
@@ -40,6 +65,8 @@ export const FactAction = named(
       instruction: z.string().nullable(),
       /** Content description of the target ("the Save button in the task form"); null for keys, scrolls, waits. */
       target: z.string().nullable(),
+      /** The target's identity, when an engine identified it. Missing on facts from agents that know no engine. */
+      element: ElementIdentity.nullable().optional(),
       input: z.object({
         /** Exact text typed, credential references only. */
         text: z.string().nullable(),
@@ -97,6 +124,22 @@ export type ActStatus = z.infer<typeof ActStatus>;
 
 const at = (t: string | null | undefined) => (t == null ? null : Date.parse(t));
 
+/** When the act happened, first changed the screen and came to rest. Shared by facts, leads and attempts. */
+export const FactTimings = named(
+  'FactTimings',
+  z.object({
+    /** The input moment: just before the input reached the page, never before the locate. */
+    acted_at: Timestamp,
+    /** First visible change, at `measure.check_ms` resolution; null = none. */
+    first_reaction_at: Timestamp.nullable(),
+    /** When the after frame was taken: settled, or the grace period ended. null with no after frame. */
+    settled_at: Timestamp.nullable(),
+    /** A long operation (visible progress) from its start to its end, when there was one. */
+    long_operation_ms: z.number().int().nonnegative().nullable().optional(),
+  }),
+);
+export type FactTimings = z.infer<typeof FactTimings>;
+
 export const ActionFact = named(
   'ActionFact',
   z
@@ -105,14 +148,17 @@ export const ActionFact = named(
       id: id('actionFact'),
       project_id: id('project'),
       job_id: id('job'),
-      session_id: id('session'),
-      /** 1-based, gapless per session, in the order the acts happened. */
+      /** The exploring session. null only for a replay, which has no session: its facts are keyed by job and attempt. */
+      session_id: id('session').nullable(),
+      /** Replays without a session: the 0-based attempt within the job. Missing on discovery facts. */
+      attempt: z.number().int().nonnegative().nullable().optional(),
+      /** 1-based, gapless per session (per job attempt for a replay), in the order the acts happened. */
       seq: z.number().int().positive(),
       /** The step this act belongs to, when the act was part of one. */
       step_id: id('step').nullable(),
-      /** `discovery`: an exploring session. `replay`: a verification replay (`plan_id` says which plan). */
+      /** `discovery`: an exploring session. `replay`: a verification replay (`plan_id` says which plan, when any). */
       source: z.enum(['discovery', 'replay']),
-      plan_id: id('ravePlan').nullable().optional(),
+      plan_id: EngineId.nullable().optional(),
       action: FactAction,
       located: LocatedTarget.nullable(),
       act_status: ActStatus,
@@ -120,14 +166,7 @@ export const ActionFact = named(
       before: ImageRef,
       /** The masked frame the settle ended on; null when the act didn't happen. */
       after: ImageRef.nullable(),
-      timestamps: z.object({
-        /** The input moment: just before the input reached the page, never before the locate. */
-        acted_at: Timestamp,
-        /** First visible change, at `measure.check_ms` resolution; null = none. */
-        first_reaction_at: Timestamp.nullable(),
-        /** When the after frame was taken: settled, or the grace period ended. null with no after frame. */
-        settled_at: Timestamp.nullable(),
-      }),
+      timestamps: FactTimings,
       settle: SettleResult,
       /** null when the act didn't happen (`act_status` not ok). */
       outcome: OutcomeClass.nullable(),
@@ -149,6 +188,8 @@ export const ActionFact = named(
       after_observation_id: id('observation').nullable().optional(),
     })
     .superRefine((f, ctx) => {
+      if (f.session_id === null && (f.source !== 'replay' || f.attempt == null))
+        ctx.addIssue({ code: 'custom', path: ['session_id'], message: 'only a replay fact goes without a session, keyed by its attempt' });
       const acted = at(f.timestamps.acted_at) as number;
       const first = at(f.timestamps.first_reaction_at);
       const settled = at(f.timestamps.settled_at);

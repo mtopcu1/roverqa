@@ -277,7 +277,7 @@ Callers judge: did the act do what it was meant to, is the symptom there. The ha
 | Settle | After the first change, look every 250 ms until the screen is still for 500 ms (`SETTLE_QUIET_MS`): `settled`. Still changing at the end of the grace period: `not_settled`. No change: `no_reaction`. Runs after the grace logic and changes none of its numbers. | `SharedHands.settle`, `ActRun.settle` |
 | Action fact | One `action.fact` per act, after its `step` ([engine contract](engine-contract.md#action-fact)): the action by content description, before and settled frames, input moment, first reaction, settle. A fact that breaks the contract is dropped and logged; the act goes on. | `hands/fact.ts`, `SharedHands.fact` |
 
-The replayer also sends live `repro.progress` (reset, setup, replay or AI steps per step, brain, check) for the finding's page. It doesn't send action facts yet: a repro job has no session. The engine's replay (RAVE plans) sends them with `source: replay`.
+The replayer also sends live `repro.progress` (reset, setup, replay or AI steps per step, brain, check) for the finding's page. It doesn't send action facts yet: a repro job has no session. An engine's verification replay sends them with `source: replay`, keyed by job and attempt.
 
 > [!NOTE]
 > The old paths under `agent/src/runtime/` and `agent/src/repro/replay.ts` re-export from `hands/`, so existing tests import them unchanged. New code imports `hands/index.js`.

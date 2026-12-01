@@ -1,4 +1,4 @@
-// C6: the RAVE report, the verdict of a replay with the round that decided it. A broken path or a lost job is never
+// C6: the verification report, the verdict of a replay with the round that decided it. A broken path or a lost job is never
 // "not reproduced": the schema itself refuses such a report.
 import { describe, expect, it } from 'vitest';
 import {
@@ -6,17 +6,17 @@ import {
   DURABLE_AGENT_MESSAGES,
   PROTOCOL_VERSION,
   parseStrict,
-  RAVE_VERDICTS,
-  RaveAttempt,
-  RaveReport,
   unknownKeys,
+  VERIFY_VERDICTS,
+  VerifyAttempt,
+  VerifyReport,
 } from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 
 type Obj = Record<string, unknown>;
 type Report = Obj & { attempts: Obj[]; round: Obj };
-const report = () => engineFixture('rave-report') as Report;
-const ok = (r: unknown) => RaveReport.safeParse(r).success;
+const report = () => engineFixture('verify-report') as Report;
+const ok = (r: unknown) => VerifyReport.safeParse(r).success;
 
 /** The sample's round re-judged as not reproduced: every attempt reached the trigger and the symptom wasn't there. */
 function notReproduced(r: Report): Report {
@@ -38,17 +38,17 @@ function notReproduced(r: Report): Report {
   };
 }
 
-describe('RAVE report (C6)', () => {
+describe('verification report (C6)', () => {
   it('the sample report parses strictly and round-trips', () => {
-    const parsed = parseStrict(RaveReport, report());
-    expect(RaveReport.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
-    expect(RAVE_VERDICTS).toEqual(['reproduced', 'flaky', 'not_reproduced', 'inconclusive']);
+    const parsed = parseStrict(VerifyReport, report());
+    expect(VerifyReport.parse(JSON.parse(JSON.stringify(parsed)))).toEqual(parsed);
+    expect(VERIFY_VERDICTS).toEqual(['reproduced', 'flaky', 'not_reproduced', 'inconclusive']);
   });
 
   it('is lenient about unknown keys', () => {
     const newer = { ...report(), later: 1 };
     expect(ok(newer)).toBe(true);
-    expect(unknownKeys(RaveReport, newer)).toEqual([{ path: '', keys: ['later'] }]);
+    expect(unknownKeys(VerifyReport, newer)).toEqual([{ path: '', keys: ['later'] }]);
   });
 
   it('reproduced needs confirm_min reproduced attempts, otherwise it is flaky', () => {
@@ -95,8 +95,8 @@ describe('RAVE report (C6)', () => {
 
   it('an attempt that never reached the trigger is inconclusive', () => {
     const a = report().attempts[0] as Obj;
-    expect(RaveAttempt.safeParse({ ...a, reached_trigger: false }).success).toBe(false);
-    expect(RaveAttempt.safeParse({ ...a, reached_trigger: false, outcome: 'inconclusive', reason_code: 'wrong_screen' }).success).toBe(
+    expect(VerifyAttempt.safeParse({ ...a, reached_trigger: false }).success).toBe(false);
+    expect(VerifyAttempt.safeParse({ ...a, reached_trigger: false, outcome: 'inconclusive', reason_code: 'wrong_screen' }).success).toBe(
       true,
     );
   });
@@ -104,19 +104,45 @@ describe('RAVE report (C6)', () => {
   it('a reproduced attempt met every condition', () => {
     const a = report().attempts[0] as Obj;
     const observed = { conditions: [{ kind: 'element_fact', met: null, detail: 'counter not found', measured: null }] };
-    expect(RaveAttempt.safeParse({ ...a, observed }).success).toBe(false);
+    expect(VerifyAttempt.safeParse({ ...a, observed }).success).toBe(false);
   });
 
-  it('the agent reports each attempt as a durable rave.attempt frame', () => {
-    expect(DURABLE_AGENT_MESSAGES).toContain('rave.attempt');
+  it('carries the environment and the full path with the shortest steps marked; older reports without them parse', () => {
+    const parsed = VerifyReport.parse(report());
+    expect(parsed.environment?.fresh_start).toBe('reset');
+    const marked = (parsed.full_path ?? []).filter((s) => s.in_shortest).map((s) => s.step.instruction);
+    expect(marked).toEqual([parsed.shortest_steps[0]?.instruction, parsed.shortest_steps.at(-1)?.instruction]);
+    const { full_path: _f, environment: _e, ...older } = report();
+    expect(ok(older)).toBe(true);
+  });
+
+  it('an unknown reason code reads as error and keeps the code as sent', () => {
+    const r = { ...report(), attempts: [], round: null, verdict: 'inconclusive', winning_strategy: null, shortest_steps: [] };
+    const parsed = VerifyReport.parse({ ...r, reason_code: 'gpu_unavailable' });
+    expect(parsed.reason_code).toBe('error');
+    expect(parsed.reason_code_raw).toBe('gpu_unavailable');
+    expect(VerifyReport.parse({ ...r, reason_code: 'deadline' }).reason_code_raw).toBeUndefined();
+    const a = report().attempts[0] as Obj;
+    const attempt = VerifyAttempt.parse({ ...a, reached_trigger: false, outcome: 'inconclusive', reason_code: 'tab_crashed' });
+    expect([attempt.reason_code, attempt.reason_code_raw]).toEqual(['error', 'tab_crashed']);
+  });
+
+  it('a near miss is a not_reproduced attempt', () => {
+    const a = notReproduced(report()).attempts[0] as Obj;
+    expect(VerifyAttempt.safeParse({ ...a, near_miss: true }).success).toBe(true);
+    expect(VerifyAttempt.safeParse({ ...report().attempts[0], near_miss: true }).success).toBe(false);
+  });
+
+  it('the agent reports each attempt as a durable verify.attempt frame', () => {
+    expect(DURABLE_AGENT_MESSAGES).toContain('verify.attempt');
     const frame = {
       v: PROTOCOL_VERSION,
       id: 'f1',
       ts: '2026-11-24T10:20:00.000Z',
       seq: 4,
-      type: 'rave.attempt',
+      type: 'verify.attempt',
       payload: { attempt: report().attempts[0] },
     };
-    expect(AgentMessage.parse(frame).type).toBe('rave.attempt');
+    expect(AgentMessage.parse(frame).type).toBe('verify.attempt');
   });
 });

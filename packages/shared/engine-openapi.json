@@ -211,7 +211,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RavePlan"
+                  "$ref": "#/components/schemas/VerifyPlan"
                 }
               }
             }
@@ -253,7 +253,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
             }
           }
         ],
@@ -284,7 +284,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RaveAttemptInput"
+                "$ref": "#/components/schemas/VerifyAttemptInput"
               }
             }
           }
@@ -305,7 +305,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
             }
           }
         ],
@@ -357,7 +357,7 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
             }
           }
         ],
@@ -367,7 +367,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RaveReport"
+                  "$ref": "#/components/schemas/VerifyReport"
                 }
               }
             }
@@ -404,8 +404,27 @@
             "pattern": "^job_[0-9A-Za-z]{4,40}$"
           },
           "session_id": {
-            "type": "string",
-            "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^ses_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempt": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "seq": {
             "type": "integer",
@@ -433,8 +452,7 @@
           "plan_id": {
             "anyOf": [
               {
-                "type": "string",
-                "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
+                "$ref": "#/components/schemas/EngineId"
               },
               {
                 "type": "null"
@@ -471,38 +489,7 @@
             ]
           },
           "timestamps": {
-            "type": "object",
-            "properties": {
-              "acted_at": {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              "first_reaction_at": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/Timestamp"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "settled_at": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/Timestamp"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "acted_at",
-              "first_reaction_at",
-              "settled_at"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/FactTimings"
           },
           "settle": {
             "$ref": "#/components/schemas/SettleResult"
@@ -709,6 +696,202 @@
         ],
         "additionalProperties": false
       },
+      "BeforeState": {
+        "type": "object",
+        "properties": {
+          "screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overlay": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "causes": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fact_id": {
+                  "type": "string",
+                  "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "fact_id",
+                "summary",
+                "confidence"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "conditions": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "screen_id",
+          "screen_name",
+          "causes",
+          "conditions"
+        ],
+        "additionalProperties": false
+      },
+      "BeforeStateInput": {
+        "type": "object",
+        "properties": {
+          "screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "overlay": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "view": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ViewState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "causes": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fact_id": {
+                  "type": "string",
+                  "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+                },
+                "summary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "confidence": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "fact_id",
+                "summary",
+                "confidence"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "conditions": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "screen_id",
+          "screen_name"
+        ],
+        "additionalProperties": false
+      },
       "BlobRef": {
         "type": "object",
         "properties": {
@@ -791,6 +974,9 @@
                   "string",
                   "null"
                 ]
+              },
+              "fresh_start": {
+                "$ref": "#/components/schemas/FreshStartMethod"
               }
             },
             "required": [
@@ -818,6 +1004,18 @@
                     "type": "null"
                   }
                 ]
+              },
+              "max_steps": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -838,14 +1036,40 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
       },
-      "EngineCapability": {
-        "type": "string",
-        "enum": [
-          "action_facts",
-          "leads",
-          "rave_plans",
-          "rave_reports"
-        ]
+      "ElementIdentity": {
+        "type": "object",
+        "properties": {
+          "element_id": {
+            "$ref": "#/components/schemas/EngineId"
+          },
+          "match_score": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "match_level": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MatchLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "element_id",
+          "match_score"
+        ],
+        "additionalProperties": false
       },
       "EngineError": {
         "type": "object",
@@ -983,10 +1207,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/EngineCapability"
-            }
+            "description": "Known: action_facts, leads, verify_plans, verify_reports. Others are ignored."
           }
         },
         "required": [
@@ -996,6 +1217,10 @@
           "capabilities"
         ],
         "additionalProperties": false
+      },
+      "EngineId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "EngineOk": {
         "type": "object",
@@ -1162,6 +1387,16 @@
               "null"
             ]
           },
+          "element": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElementIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "input": {
             "type": "object",
             "properties": {
@@ -1276,6 +1511,16 @@
               "null"
             ]
           },
+          "element": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElementIdentity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "input": {
             "type": "object",
             "properties": {
@@ -1371,6 +1616,52 @@
         ],
         "additionalProperties": false
       },
+      "FactTimings": {
+        "type": "object",
+        "properties": {
+          "acted_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "first_reaction_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "long_operation_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "acted_at",
+          "first_reaction_at",
+          "settled_at"
+        ],
+        "additionalProperties": false
+      },
       "FindingKind": {
         "type": "string",
         "enum": [
@@ -1401,6 +1692,22 @@
           "discovery"
         ],
         "additionalProperties": false
+      },
+      "FreshStartMethod": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "reset",
+              "warm",
+              "restore"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
       },
       "ImageRef": {
         "type": "object",
@@ -1550,8 +1857,7 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string",
-            "pattern": "^led_[0-9A-Za-z]{4,40}$"
+            "$ref": "#/components/schemas/EngineId"
           },
           "project_id": {
             "type": "string",
@@ -1561,43 +1867,37 @@
             "type": "string",
             "pattern": "^afc_[0-9A-Za-z]{4,40}$"
           },
+          "kind": {
+            "$ref": "#/components/schemas/LeadKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LeadStatus"
+          },
+          "promoted_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Severity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "action": {
             "$ref": "#/components/schemas/FactAction"
           },
           "before": {
-            "type": "object",
-            "properties": {
-              "screen_id": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^scr_[0-9A-Za-z]{4,40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "screen_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "conditions": {
-                "default": [],
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "screen_id",
-              "screen_name",
-              "conditions"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/BeforeState"
           },
           "expected": {
             "type": "object",
@@ -1624,7 +1924,7 @@
                 "properties": {
                   "metric": {
                     "type": "string",
-                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
                   },
                   "value": {
                     "type": [
@@ -1677,6 +1977,16 @@
                 "items": {
                   "$ref": "#/components/schemas/ImageRef"
                 }
+              },
+              "timings": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FactTimings"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -1696,7 +2006,7 @@
               },
               "reason_code": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
               }
             },
             "required": [
@@ -1731,8 +2041,7 @@
         "type": "object",
         "properties": {
           "id": {
-            "type": "string",
-            "pattern": "^led_[0-9A-Za-z]{4,40}$"
+            "$ref": "#/components/schemas/EngineId"
           },
           "project_id": {
             "type": "string",
@@ -1742,42 +2051,37 @@
             "type": "string",
             "pattern": "^afc_[0-9A-Za-z]{4,40}$"
           },
+          "kind": {
+            "$ref": "#/components/schemas/LeadKind"
+          },
+          "status": {
+            "$ref": "#/components/schemas/LeadStatus"
+          },
+          "promoted_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "severity": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Severity"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "action": {
             "$ref": "#/components/schemas/FactActionInput"
           },
           "before": {
-            "type": "object",
-            "properties": {
-              "screen_id": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^scr_[0-9A-Za-z]{4,40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "screen_name": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "conditions": {
-                "default": [],
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            },
-            "required": [
-              "screen_id",
-              "screen_name"
-            ],
-            "additionalProperties": false
+            "$ref": "#/components/schemas/BeforeStateInput"
           },
           "expected": {
             "type": "object",
@@ -1804,7 +2108,7 @@
                 "properties": {
                   "metric": {
                     "type": "string",
-                    "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
                   },
                   "value": {
                     "type": [
@@ -1857,6 +2161,16 @@
                 "items": {
                   "$ref": "#/components/schemas/ImageRefInput"
                 }
+              },
+              "timings": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FactTimings"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -1875,7 +2189,7 @@
               },
               "reason_code": {
                 "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
               }
             },
             "required": [
@@ -1906,6 +2220,13 @@
         ],
         "additionalProperties": false
       },
+      "LeadKind": {
+        "type": "string",
+        "enum": [
+          "suspect",
+          "warning"
+        ]
+      },
       "LeadOracle": {
         "oneOf": [
           {
@@ -1917,7 +2238,7 @@
               },
               "rule_id": {
                 "type": "string",
-                "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$"
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
               },
               "limit": {
                 "type": "object",
@@ -2023,6 +2344,22 @@
         ],
         "additionalProperties": false
       },
+      "LeadStatus": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "open",
+              "promoted",
+              "dismissed"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
+      },
       "LocatedTarget": {
         "type": "object",
         "properties": {
@@ -2055,11 +2392,20 @@
         "additionalProperties": false
       },
       "MatchLevel": {
-        "type": "string",
-        "enum": [
-          "same_state",
-          "same_screen",
-          "same_area"
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "same_element_same_state",
+              "same_element_other_state",
+              "same_kind_elsewhere",
+              "similar_meaning"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
         ]
       },
       "OracleLayer": {
@@ -2129,7 +2475,7 @@
                 "const": "done"
               },
               "report": {
-                "$ref": "#/components/schemas/RaveReport"
+                "$ref": "#/components/schemas/VerifyReport"
               }
             },
             "required": [
@@ -2157,1050 +2503,6 @@
         "items": false,
         "minItems": 2,
         "maxItems": 2
-      },
-      "RaveAttempt": {
-        "type": "object",
-        "properties": {
-          "plan_id": {
-            "type": "string",
-            "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
-          },
-          "finding_id": {
-            "type": "string",
-            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
-          },
-          "job_id": {
-            "type": "string",
-            "pattern": "^job_[0-9A-Za-z]{4,40}$"
-          },
-          "strategy": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "strategy_kind": {
-            "$ref": "#/components/schemas/RaveStrategyKind"
-          },
-          "index": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "started_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "ended_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "reached_trigger": {
-            "type": "boolean"
-          },
-          "outcome": {
-            "type": "string",
-            "enum": [
-              "reproduced",
-              "not_reproduced",
-              "inconclusive"
-            ]
-          },
-          "reason_code": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RaveReasonCode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "observed": {
-            "type": "object",
-            "properties": {
-              "conditions": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RaveConditionResult"
-                }
-              },
-              "fact_id": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^afc_[0-9A-Za-z]{4,40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "conditions"
-            ],
-            "additionalProperties": false
-          },
-          "evidence": {
-            "type": "object",
-            "properties": {
-              "before": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ImageRef"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "after": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ImageRef"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "frames": {
-                "default": [],
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ImageRef"
-                }
-              }
-            },
-            "required": [
-              "before",
-              "after",
-              "frames"
-            ],
-            "additionalProperties": false
-          },
-          "host_load": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "plan_id",
-          "finding_id",
-          "job_id",
-          "strategy",
-          "strategy_kind",
-          "index",
-          "started_at",
-          "ended_at",
-          "reached_trigger",
-          "outcome",
-          "reason_code",
-          "reason",
-          "observed",
-          "evidence",
-          "host_load"
-        ],
-        "additionalProperties": false
-      },
-      "RaveAttemptInput": {
-        "type": "object",
-        "properties": {
-          "plan_id": {
-            "type": "string",
-            "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
-          },
-          "finding_id": {
-            "type": "string",
-            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
-          },
-          "job_id": {
-            "type": "string",
-            "pattern": "^job_[0-9A-Za-z]{4,40}$"
-          },
-          "strategy": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "strategy_kind": {
-            "$ref": "#/components/schemas/RaveStrategyKind"
-          },
-          "index": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "started_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "ended_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "reached_trigger": {
-            "type": "boolean"
-          },
-          "outcome": {
-            "type": "string",
-            "enum": [
-              "reproduced",
-              "not_reproduced",
-              "inconclusive"
-            ]
-          },
-          "reason_code": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/RaveReasonCode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "observed": {
-            "type": "object",
-            "properties": {
-              "conditions": {
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/RaveConditionResult"
-                }
-              },
-              "fact_id": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "pattern": "^afc_[0-9A-Za-z]{4,40}$"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "conditions"
-            ],
-            "additionalProperties": false
-          },
-          "evidence": {
-            "type": "object",
-            "properties": {
-              "before": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ImageRefInput"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "after": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ImageRefInput"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "frames": {
-                "default": [],
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ImageRefInput"
-                }
-              }
-            },
-            "required": [
-              "before",
-              "after"
-            ],
-            "additionalProperties": false
-          },
-          "host_load": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "plan_id",
-          "finding_id",
-          "job_id",
-          "strategy",
-          "strategy_kind",
-          "index",
-          "started_at",
-          "ended_at",
-          "reached_trigger",
-          "outcome",
-          "reason_code",
-          "reason",
-          "observed",
-          "evidence",
-          "host_load"
-        ],
-        "additionalProperties": false
-      },
-      "RaveCondition": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "before_after"
-              },
-              "outcome": {
-                "$ref": "#/components/schemas/OutcomeClass"
-              },
-              "region": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/Rect"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "description": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "kind",
-              "outcome",
-              "region",
-              "description"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "element_fact"
-              },
-              "target": {
-                "type": "string",
-                "minLength": 1
-              },
-              "property": {
-                "type": "string",
-                "enum": [
-                  "visible",
-                  "enabled",
-                  "text",
-                  "value",
-                  "count"
-                ]
-              },
-              "op": {
-                "type": "string",
-                "enum": [
-                  "eq",
-                  "ne",
-                  "lt",
-                  "gt",
-                  "contains"
-                ]
-              },
-              "value": {
-                "type": [
-                  "string",
-                  "number",
-                  "boolean"
-                ]
-              }
-            },
-            "required": [
-              "kind",
-              "target",
-              "property",
-              "op",
-              "value"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "response_time"
-              },
-              "expect": {
-                "type": "string",
-                "enum": [
-                  "slow_response",
-                  "no_reaction",
-                  "first_click"
-                ]
-              },
-              "slow_response_ms": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991
-              },
-              "grace_ms": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              "check_ms": {
-                "type": "integer",
-                "exclusiveMinimum": 0,
-                "maximum": 9007199254740991
-              }
-            },
-            "required": [
-              "kind",
-              "expect",
-              "slow_response_ms",
-              "grace_ms",
-              "check_ms"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "const": "visual_question"
-              },
-              "question": {
-                "type": "string",
-                "minLength": 1
-              },
-              "symptom_kind": {
-                "$ref": "#/components/schemas/SymptomKind"
-              }
-            },
-            "required": [
-              "kind",
-              "question",
-              "symptom_kind"
-            ],
-            "additionalProperties": false
-          }
-        ]
-      },
-      "RaveConditionResult": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "type": "string",
-            "enum": [
-              "before_after",
-              "element_fact",
-              "response_time",
-              "visual_question"
-            ]
-          },
-          "met": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "detail": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "measured": {
-            "type": [
-              "number",
-              "string",
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "kind",
-          "met",
-          "detail",
-          "measured"
-        ],
-        "additionalProperties": false
-      },
-      "RaveEvidencePlan": {
-        "type": "object",
-        "properties": {
-          "show_path": {
-            "type": "string",
-            "enum": [
-              "shortest",
-              "full"
-            ]
-          },
-          "images": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "image": {
-                  "$ref": "#/components/schemas/ImageRef"
-                },
-                "caption": {
-                  "type": "string"
-                },
-                "role": {
-                  "type": "string",
-                  "enum": [
-                    "symptom",
-                    "symptom_before",
-                    "repro",
-                    "step",
-                    "timing"
-                  ]
-                },
-                "step": {
-                  "anyOf": [
-                    {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "image",
-                "caption",
-                "role",
-                "step"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "show_path",
-          "images"
-        ],
-        "additionalProperties": false
-      },
-      "RavePlan": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
-          },
-          "finding_id": {
-            "type": "string",
-            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
-          },
-          "lead_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^led_[0-9A-Za-z]{4,40}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "oracle_layer": {
-            "$ref": "#/components/schemas/OracleLayer"
-          },
-          "target": {
-            "type": "object",
-            "properties": {
-              "project_id": {
-                "type": "string",
-                "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-              },
-              "url": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "format": "uri"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "reset": {
-                "type": "object",
-                "properties": {
-                  "url": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "format": "uri"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "command": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "url",
-                  "command"
-                ],
-                "additionalProperties": false
-              },
-              "viewport": {
-                "$ref": "#/components/schemas/Viewport"
-              },
-              "app_version": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "project_id",
-              "url",
-              "reset",
-              "viewport",
-              "app_version"
-            ],
-            "additionalProperties": false
-          },
-          "setup": {
-            "default": [],
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReproStep"
-            }
-          },
-          "trigger": {
-            "type": "object",
-            "properties": {
-              "steps": {
-                "minItems": 1,
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ReproStep"
-                }
-              },
-              "from_screen": {
-                "type": "object",
-                "properties": {
-                  "screen_id": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^scr_[0-9A-Za-z]{4,40}$"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "name": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "phash": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{16}$"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "screen_id",
-                  "name",
-                  "phash"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "steps",
-              "from_screen"
-            ],
-            "additionalProperties": false
-          },
-          "strategies": {
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RaveStrategy"
-            }
-          },
-          "conditions": {
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RaveCondition"
-            }
-          },
-          "limits": {
-            "type": "object",
-            "properties": {
-              "deadline_at": {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              "max_host_load": {
-                "anyOf": [
-                  {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "deadline_at",
-              "max_host_load"
-            ],
-            "additionalProperties": false
-          },
-          "created_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          }
-        },
-        "required": [
-          "id",
-          "finding_id",
-          "lead_id",
-          "oracle_layer",
-          "target",
-          "setup",
-          "trigger",
-          "strategies",
-          "conditions",
-          "limits",
-          "created_at"
-        ],
-        "additionalProperties": false
-      },
-      "RaveReasonCode": {
-        "type": "string",
-        "enum": [
-          "confirmed",
-          "partial",
-          "symptom_absent",
-          "path_broken",
-          "wrong_screen",
-          "job_lost",
-          "host_busy",
-          "deadline",
-          "app_unavailable",
-          "conflict",
-          "error"
-        ]
-      },
-      "RaveReport": {
-        "type": "object",
-        "properties": {
-          "plan_id": {
-            "type": "string",
-            "pattern": "^rvp_[0-9A-Za-z]{4,40}$"
-          },
-          "finding_id": {
-            "type": "string",
-            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
-          },
-          "verdict": {
-            "$ref": "#/components/schemas/RaveVerdict"
-          },
-          "reason_code": {
-            "$ref": "#/components/schemas/RaveReasonCode"
-          },
-          "reason": {
-            "type": "string",
-            "minLength": 1
-          },
-          "winning_strategy": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "index": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "kind": {
-                    "$ref": "#/components/schemas/RaveStrategyKind"
-                  }
-                },
-                "required": [
-                  "index",
-                  "kind"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "shortest_steps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReproStep"
-            }
-          },
-          "round": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "strategy": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "kind": {
-                    "$ref": "#/components/schemas/RaveStrategyKind"
-                  },
-                  "attempts_planned": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "confirm_min": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "required": [
-                  "strategy",
-                  "kind",
-                  "attempts_planned",
-                  "confirm_min"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "attempts": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RaveAttempt"
-            }
-          },
-          "hypotheses": {
-            "default": [],
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/RaveRoundLog"
-            }
-          },
-          "evidence_plan": {
-            "$ref": "#/components/schemas/RaveEvidencePlan"
-          },
-          "finished_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          }
-        },
-        "required": [
-          "plan_id",
-          "finding_id",
-          "verdict",
-          "reason_code",
-          "reason",
-          "winning_strategy",
-          "shortest_steps",
-          "round",
-          "attempts",
-          "hypotheses",
-          "evidence_plan",
-          "finished_at"
-        ],
-        "additionalProperties": false
-      },
-      "RaveRoundLog": {
-        "type": "object",
-        "properties": {
-          "strategy": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "kind": {
-            "$ref": "#/components/schemas/RaveStrategyKind"
-          },
-          "hypothesis_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^hyp_[0-9A-Za-z]{4,40}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "summary": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "attempts": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "reproduced": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "verdict": {
-            "$ref": "#/components/schemas/RaveVerdict"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "strategy",
-          "kind",
-          "hypothesis_id",
-          "summary",
-          "attempts",
-          "reproduced",
-          "verdict",
-          "note"
-        ],
-        "additionalProperties": false
-      },
-      "RaveStrategy": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/RaveStrategyKind"
-          },
-          "path": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReproStep"
-            }
-          },
-          "attempts": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          },
-          "confirm_min": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          },
-          "hypothesis": {
-            "default": null,
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string",
-                    "pattern": "^hyp_[0-9A-Za-z]{4,40}$"
-                  },
-                  "summary": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "id",
-                  "summary"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "kind",
-          "path",
-          "attempts",
-          "confirm_min",
-          "hypothesis"
-        ],
-        "additionalProperties": false
-      },
-      "RaveStrategyKind": {
-        "type": "string",
-        "enum": [
-          "shortened_full_path",
-          "shortest_visible_path",
-          "brain_hypothesis",
-          "full_path"
-        ]
-      },
-      "RaveVerdict": {
-        "type": "string",
-        "enum": [
-          "reproduced",
-          "flaky",
-          "not_reproduced",
-          "inconclusive"
-        ]
       },
       "Reaction": {
         "type": "string",
@@ -3894,6 +3196,859 @@
         "format": "date-time",
         "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
       },
+      "VerifyAttemptInput": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "$ref": "#/components/schemas/EngineId"
+          },
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "strategy": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "strategy_kind": {
+            "$ref": "#/components/schemas/VerifyStrategyKind"
+          },
+          "index": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "started_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "ended_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "reached_trigger": {
+            "type": "boolean"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "reproduced",
+              "not_reproduced",
+              "inconclusive"
+            ]
+          },
+          "near_miss": {
+            "type": "boolean"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VerifyReasonCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason_code_raw": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "observed": {
+            "type": "object",
+            "properties": {
+              "conditions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/VerifyConditionResult"
+                }
+              },
+              "fact_id": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "element": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ElementIdentity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "timings": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/FactTimings"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "conditions"
+            ],
+            "additionalProperties": false
+          },
+          "evidence": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImageRefInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "after": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ImageRefInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "frames": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ImageRefInput"
+                }
+              }
+            },
+            "required": [
+              "before",
+              "after"
+            ],
+            "additionalProperties": false
+          },
+          "host_load": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "plan_id",
+          "finding_id",
+          "job_id",
+          "strategy",
+          "strategy_kind",
+          "index",
+          "started_at",
+          "ended_at",
+          "reached_trigger",
+          "outcome",
+          "reason_code",
+          "reason",
+          "observed",
+          "evidence",
+          "host_load"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyCondition": {
+        "anyOf": [
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "before_after"
+                  },
+                  "outcome": {
+                    "$ref": "#/components/schemas/OutcomeClass"
+                  },
+                  "region": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Rect"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "outcome",
+                  "region",
+                  "description"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "element_fact"
+                  },
+                  "target": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "element": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/ElementIdentity"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "property": {
+                    "type": "string",
+                    "enum": [
+                      "visible",
+                      "enabled",
+                      "text",
+                      "value",
+                      "count"
+                    ]
+                  },
+                  "op": {
+                    "type": "string",
+                    "enum": [
+                      "eq",
+                      "ne",
+                      "lt",
+                      "gt",
+                      "contains"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "target",
+                  "property",
+                  "op",
+                  "value"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "response_time"
+                  },
+                  "expect": {
+                    "type": "string",
+                    "enum": [
+                      "slow_response",
+                      "no_reaction",
+                      "first_click"
+                    ]
+                  },
+                  "slow_response_ms": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "grace_ms": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "check_ms": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "kind",
+                  "expect",
+                  "slow_response_ms",
+                  "grace_ms",
+                  "check_ms"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "rule"
+                  },
+                  "rule_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                  },
+                  "limit": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "type": "number"
+                          },
+                          "unit": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "value",
+                          "unit"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "region": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Rect"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "rule_id",
+                  "limit",
+                  "region"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "action_pair"
+                  },
+                  "rule_id": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+                  },
+                  "second": {
+                    "minItems": 1,
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ReproStep"
+                    }
+                  },
+                  "relation": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "returns_to_start",
+                          "returns_to_previous_screen",
+                          "unchanged",
+                          "persists",
+                          "count_increments"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+                      }
+                    ]
+                  },
+                  "description": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "rule_id",
+                  "second",
+                  "relation",
+                  "description"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "visual_question"
+                  },
+                  "question": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "symptom_kind": {
+                    "$ref": "#/components/schemas/SymptomKind"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "question",
+                  "symptom_kind"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": {}
+          }
+        ]
+      },
+      "VerifyConditionResult": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "before_after",
+                  "element_fact",
+                  "response_time",
+                  "rule",
+                  "action_pair",
+                  "visual_question"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+              }
+            ]
+          },
+          "met": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "measured": {
+            "type": [
+              "number",
+              "string",
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "met",
+          "detail",
+          "measured"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyPlan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/EngineId"
+          },
+          "finding_id": {
+            "type": "string",
+            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+          },
+          "lead_id": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EngineId"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "oracle_layer": {
+            "$ref": "#/components/schemas/OracleLayer"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "project_id": {
+                "type": "string",
+                "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reset": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "command": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "url",
+                  "command"
+                ],
+                "additionalProperties": false
+              },
+              "viewport": {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              "app_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "fresh_start": {
+                "$ref": "#/components/schemas/FreshStartMethod"
+              }
+            },
+            "required": [
+              "project_id",
+              "url",
+              "reset",
+              "viewport",
+              "app_version"
+            ],
+            "additionalProperties": false
+          },
+          "setup": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproStep"
+            }
+          },
+          "before_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BeforeState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "trigger": {
+            "type": "object",
+            "properties": {
+              "steps": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReproStep"
+                }
+              },
+              "from_screen": {
+                "type": "object",
+                "properties": {
+                  "screen_id": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "name": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "phash": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{16}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "screen_id",
+                  "name",
+                  "phash"
+                ],
+                "additionalProperties": false
+              },
+              "element": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ElementIdentity"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "steps",
+              "from_screen"
+            ],
+            "additionalProperties": false
+          },
+          "strategies": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerifyStrategy"
+            }
+          },
+          "conditions": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VerifyCondition"
+            }
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "deadline_at": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "max_host_load": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "max_steps": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "deadline_at",
+              "max_host_load"
+            ],
+            "additionalProperties": false
+          },
+          "created_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "finding_id",
+          "lead_id",
+          "oracle_layer",
+          "target",
+          "setup",
+          "trigger",
+          "strategies",
+          "conditions",
+          "limits",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyReasonCode": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "confirmed",
+              "partial",
+              "symptom_absent",
+              "path_broken",
+              "wrong_screen",
+              "job_lost",
+              "host_busy",
+              "deadline",
+              "app_unavailable",
+              "conflict",
+              "error"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
+      },
+      "VerifyReport": {},
+      "VerifyStrategy": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/VerifyStrategyKind"
+          },
+          "path": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReproStep"
+            }
+          },
+          "attempts": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "confirm_min": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "hypothesis": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "$ref": "#/components/schemas/EngineId"
+                  },
+                  "summary": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "id",
+                  "summary"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "path",
+          "attempts",
+          "confirm_min",
+          "hypothesis"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyStrategyKind": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "shortened_full_path",
+              "shortest_visible_path",
+              "brain_hypothesis",
+              "full_path"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
+      },
       "Viewport": {
         "type": "object",
         "properties": {
@@ -3943,6 +4098,72 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 4
+          }
+        },
+        "additionalProperties": false
+      },
+      "ViewState": {
+        "type": "object",
+        "properties": {
+          "filter": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tab": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sort": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "scroll": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "x": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  },
+                  "y": {
+                    "type": "integer",
+                    "minimum": -9007199254740991,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "other": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false

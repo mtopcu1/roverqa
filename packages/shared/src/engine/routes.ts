@@ -7,9 +7,10 @@ import { id, named, Pagination, Timestamp } from '../common.js';
 import { SuspectReport } from '../protocol.js';
 import { ActionFact } from './action-fact.js';
 import { Lead } from './lead.js';
-import { RavePlan } from './rave-plan.js';
-import { RaveAttempt, RaveReport } from './rave-report.js';
+import { EngineId } from './open.js';
 import { ENGINE_API_PREFIX, EngineHealth, EngineHello, EngineHelloResponse } from './service.js';
+import { VerifyPlan } from './verify-plan.js';
+import { VerifyAttempt, VerifyReport } from './verify-report.js';
 
 /** Up to this many facts per POST /facts call. */
 export const ENGINE_MAX_FACTS_PER_BATCH = 500;
@@ -36,8 +37,8 @@ export const CreatePlanRequest = named(
   z.object({
     suspect: SuspectReport,
     /** The app to replay on (control knows the instances and the reset). */
-    target: RavePlan.shape.target,
-    limits: RavePlan.shape.limits,
+    target: VerifyPlan.shape.target,
+    limits: VerifyPlan.shape.limits,
   }),
 );
 export type CreatePlanRequest = z.infer<typeof CreatePlanRequest>;
@@ -60,7 +61,7 @@ export const PlanNextStep = named(
   'PlanNextStep',
   z.discriminatedUnion('next', [
     z.object({ next: z.literal('run_strategy'), strategy: z.number().int().nonnegative() }),
-    z.object({ next: z.literal('done'), report: RaveReport }),
+    z.object({ next: z.literal('done'), report: VerifyReport }),
   ]),
 );
 export type PlanNextStep = z.infer<typeof PlanNextStep>;
@@ -70,7 +71,7 @@ export type EngineRouteDef = Omit<RouteDef, 'tag'> & { tag: 'engine' };
 
 const Ok = named('EngineOk', z.object({ ok: z.literal(true) }));
 const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;
-const planParams = z.object({ plan_id: id('ravePlan') });
+const planParams = z.object({ plan_id: EngineId });
 
 export const ENGINE_ROUTES = [
   {
@@ -112,7 +113,7 @@ export const ENGINE_ROUTES = [
     summary: 'Plan the verification of a suspect',
     tag: 'engine',
     body: CreatePlanRequest,
-    response: RavePlan,
+    response: VerifyPlan,
     status: 201,
   },
   {
@@ -122,7 +123,7 @@ export const ENGINE_ROUTES = [
     summary: 'Record one replay attempt',
     tag: 'engine',
     params: planParams,
-    body: RaveAttempt,
+    body: VerifyAttempt,
     response: Ok,
   },
   {
@@ -142,6 +143,6 @@ export const ENGINE_ROUTES = [
     summary: 'The report of a finished plan',
     tag: 'engine',
     params: planParams,
-    response: RaveReport,
+    response: VerifyReport,
   },
 ] as const satisfies readonly EngineRouteDef[];

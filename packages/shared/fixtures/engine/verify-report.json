@@ -1,5 +1,5 @@
 {
-  "plan_id": "rvp_lead0001a",
+  "plan_id": "plan-lead0001a",
   "finding_id": "fnd_lead0001",
   "verdict": "reproduced",
   "reason_code": "confirmed",
@@ -75,6 +75,102 @@
       "role": "trigger"
     }
   ],
+  "full_path": [
+    {
+      "step": {
+        "instruction": "Sign in as {{cred:member_email}}",
+        "transition_id": null,
+        "expected_screen_id": "scr_board",
+        "expected_screen_name": "Board overview",
+        "trigger": false,
+        "actions": [
+          {
+            "action_type": "Input",
+            "center": null,
+            "text": "{{cred:member_email}}",
+            "key": null,
+            "scroll": null,
+            "locate_prompt": "the Email field of the sign-in form"
+          },
+          {
+            "action_type": "Input",
+            "center": null,
+            "text": "{{cred:member_password}}",
+            "key": null,
+            "scroll": null,
+            "locate_prompt": "the Password field of the sign-in form"
+          },
+          {
+            "action_type": "Tap",
+            "center": [
+              640,
+              420
+            ],
+            "text": null,
+            "key": null,
+            "scroll": null,
+            "locate_prompt": "the Sign in button"
+          }
+        ],
+        "role": "preamble"
+      },
+      "in_shortest": true
+    },
+    {
+      "step": {
+        "instruction": "Open Board",
+        "transition_id": null,
+        "expected_screen_id": "scr_board",
+        "trigger": false,
+        "role": "step"
+      },
+      "in_shortest": false
+    },
+    {
+      "step": {
+        "instruction": "Open Tasks",
+        "transition_id": null,
+        "expected_screen_id": "scr_tasks",
+        "trigger": false,
+        "role": "step"
+      },
+      "in_shortest": false
+    },
+    {
+      "step": {
+        "instruction": "Search for 'analytics'",
+        "transition_id": null,
+        "expected_screen_id": "scr_tasks",
+        "trigger": false,
+        "role": "step"
+      },
+      "in_shortest": false
+    },
+    {
+      "step": {
+        "instruction": "Delete task WEB-6",
+        "transition_id": null,
+        "expected_screen_id": "scr_tasks",
+        "expected_screen_name": "Tasks › List",
+        "trigger": true,
+        "actions": [
+          {
+            "action_type": "Tap",
+            "center": [
+              1180,
+              312
+            ],
+            "text": null,
+            "key": null,
+            "scroll": null,
+            "locate_prompt": "the Delete button in the row of task WEB-6 'Set up analytics events'"
+          }
+        ],
+        "role": "trigger"
+      },
+      "in_shortest": true
+    }
+  ],
   "round": {
     "strategy": 1,
     "kind": "shortest_visible_path",
@@ -83,9 +179,9 @@
   },
   "attempts": [
     {
-      "plan_id": "rvp_lead0001a",
+      "plan_id": "plan-lead0001a",
       "finding_id": "fnd_lead0001",
-      "job_id": "job_rave0001b",
+      "job_id": "job_verify001b",
       "strategy": 1,
       "strategy_kind": "shortest_visible_path",
       "index": 0,
@@ -110,7 +206,17 @@
             "measured": "12"
           }
         ],
-        "fact_id": "afc_rave0001b0"
+        "fact_id": "afc_verify01b0",
+        "element": {
+          "element_id": "el-tasks-row-web6-delete",
+          "match_score": 0.95,
+          "match_level": "same_element_same_state"
+        },
+        "timings": {
+          "acted_at": "2026-11-24T10:10:00.000Z",
+          "first_reaction_at": null,
+          "settled_at": "2026-11-24T10:10:40.000Z"
+        }
       },
       "evidence": {
         "before": {
@@ -129,12 +235,13 @@
         },
         "frames": []
       },
-      "host_load": 0.35
+      "host_load": 0.35,
+      "near_miss": false
     },
     {
-      "plan_id": "rvp_lead0001a",
+      "plan_id": "plan-lead0001a",
       "finding_id": "fnd_lead0001",
-      "job_id": "job_rave0001b",
+      "job_id": "job_verify001b",
       "strategy": 1,
       "strategy_kind": "shortest_visible_path",
       "index": 1,
@@ -159,7 +266,17 @@
             "measured": "12"
           }
         ],
-        "fact_id": "afc_rave0001b1"
+        "fact_id": "afc_verify01b1",
+        "element": {
+          "element_id": "el-tasks-row-web6-delete",
+          "match_score": 0.95,
+          "match_level": "same_element_same_state"
+        },
+        "timings": {
+          "acted_at": "2026-11-24T10:11:00.000Z",
+          "first_reaction_at": null,
+          "settled_at": "2026-11-24T10:11:40.000Z"
+        }
       },
       "evidence": {
         "before": {
@@ -178,12 +295,13 @@
         },
         "frames": []
       },
-      "host_load": 0.35
+      "host_load": 0.35,
+      "near_miss": false
     },
     {
-      "plan_id": "rvp_lead0001a",
+      "plan_id": "plan-lead0001a",
       "finding_id": "fnd_lead0001",
-      "job_id": "job_rave0001b",
+      "job_id": "job_verify001b",
       "strategy": 1,
       "strategy_kind": "shortest_visible_path",
       "index": 2,
@@ -208,7 +326,17 @@
             "measured": "12"
           }
         ],
-        "fact_id": "afc_rave0001b2"
+        "fact_id": "afc_verify01b2",
+        "element": {
+          "element_id": "el-tasks-row-web6-delete",
+          "match_score": 0.95,
+          "match_level": "same_element_same_state"
+        },
+        "timings": {
+          "acted_at": "2026-11-24T10:12:00.000Z",
+          "first_reaction_at": null,
+          "settled_at": "2026-11-24T10:12:40.000Z"
+        }
       },
       "evidence": {
         "before": {
@@ -227,7 +355,8 @@
         },
         "frames": []
       },
-      "host_load": 0.35
+      "host_load": 0.35,
+      "near_miss": false
     }
   ],
   "hypotheses": [
@@ -252,6 +381,16 @@
       "note": null
     }
   ],
+  "environment": {
+    "app_version": "1.4.2",
+    "viewport": {
+      "width": 1280,
+      "height": 720,
+      "device_scale_factor": 1
+    },
+    "fresh_start": "reset",
+    "host_load": 0.35
+  },
   "evidence_plan": {
     "show_path": "shortest",
     "images": [

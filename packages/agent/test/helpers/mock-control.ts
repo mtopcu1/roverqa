@@ -8,6 +8,7 @@ import {
   ControlMessage,
   DURABLE_AGENT_MESSAGES,
   type JobAssignment,
+  OPTIONAL_AGENT_FRAMES,
   PROTOCOL_VERSION,
   RPC_METHODS,
   type RpcMethod,
@@ -23,6 +24,13 @@ export interface MockControlOptions {
   heartbeatMs?: number;
   rpc?: Partial<Record<RpcMethod, RpcImpl>>;
   log?: (m: string) => void;
+  /** `welcome.accepted_frames`. Default: every durable type. */
+  acceptedFrames?: readonly string[];
+  /**
+   * Act like a control from before `accepted_frames`: no list in welcome, and a frame added since
+   * (OPTIONAL_AGENT_FRAMES) fails its parse and closes the connection with 4006, as such a control does.
+   */
+  legacy?: boolean;
 }
 
 export class MockControl {
@@ -115,6 +123,11 @@ export class MockControl {
         return;
       }
       this.received.push(frame);
+      if (this.opts.legacy && (OPTIONAL_AGENT_FRAMES as readonly string[]).includes(frame.type)) {
+        this.invalid.push(`legacy control can't parse ${frame.type}`);
+        ws.close(4006, 'protocol error');
+        return;
+      }
       if (frame.type === 'hello') {
         this.hellos.push(frame);
         this.send(ws, {
@@ -128,6 +141,7 @@ export class MockControl {
             heartbeat_interval_ms: this.opts.heartbeatMs ?? 15_000,
             last_agent_seq: this.lastAgentSeq,
             server_time: new Date().toISOString(),
+            ...(this.opts.legacy ? {} : { accepted_frames: [...(this.opts.acceptedFrames ?? DURABLE_AGENT_MESSAGES)] }),
           },
         });
         // Resend control's unacked durable frames after the agent's last processed one.

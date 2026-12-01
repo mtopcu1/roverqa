@@ -1,1 +1,1 @@
-{ "contract_version": 1, "supported_versions": [1], "engine_version": "0.1.0", "capabilities": ["action_facts", "leads", "rave_plans", "rave_reports"] }
+{ "contract_version": 1, "supported_versions": [1], "engine_version": "0.1.0", "capabilities": ["action_facts", "leads", "verify_plans", "verify_reports"] }

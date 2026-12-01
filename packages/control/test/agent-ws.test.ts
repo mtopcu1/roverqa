@@ -302,6 +302,30 @@ describe('agent WebSocket: handshake', () => {
     expect(await agent.waitClose()).toBe(CloseCode.protocolError);
   });
 
+  it('welcome lists the durable frame types control takes, the optional ones included', async () => {
+    const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
+    const w = await agent.connect();
+    expect(w.type === 'welcome' && w.payload.accepted_frames).toEqual(expect.arrayContaining(['step', 'action.fact', 'verify.attempt']));
+  });
+
+  it('acks and drops a durable frame type it does not know, and keeps the connection', async () => {
+    const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
+    await agent.connect();
+    agent.sendRaw('from.the.future', { anything: [1, 2, 3] }, 1);
+    await agent.acked(1);
+    agent.sendRaw('also.new', { live: true });
+    agent.sendRaw('from.the.future', { anything: [] }, 1);
+    await agent.acked(1);
+    expect(agent.closeCode).toBeNull();
+    // The seq is spent: a reconnect resumes after it.
+    await agent.close();
+    const again = await agent.connect();
+    expect(again.type === 'welcome' && again.payload.last_agent_seq).toBe(1);
+    // A gap is still a protocol error, whatever the type.
+    agent.sendRaw('from.the.future', {}, 5);
+    expect(await agent.waitClose()).toBe(CloseCode.protocolError);
+  });
+
   it('closes with 4006 on a durable seq gap', async () => {
     const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
     await agent.connect();

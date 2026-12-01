@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   AgentMessage,
   ControlMessage,
+  controlAccepts,
   DURABLE_AGENT_MESSAGES,
   DURABLE_CONTROL_MESSAGES,
+  OPTIONAL_AGENT_FRAMES,
   PROTOCOL_VERSION,
   RPC_METHODS,
 } from '../src/index.js';
@@ -53,6 +55,34 @@ describe('agent ↔ control protocol', () => {
         payload: { code: 'version_unsupported', message: 'x', supported_versions: [1] },
       }).type,
     ).toBe('reject');
+  });
+
+  it('welcome lists the durable frames control takes; the agent sends an optional frame only when listed', () => {
+    const payload = {
+      protocol_version: 1,
+      agent_id: 'agt_abc123',
+      connection_id: 'conn1',
+      resume_token: 'rt',
+      heartbeat_interval_ms: 15000,
+      last_agent_seq: 0,
+      server_time: ts,
+    };
+    const listed = ControlMessage.parse({
+      v: 1,
+      id: 'c1',
+      ts,
+      type: 'welcome',
+      payload: { ...payload, accepted_frames: ['step', 'from.the.future'] },
+    });
+    expect(listed.type === 'welcome' && listed.payload.accepted_frames).toEqual(['step', 'from.the.future']);
+    expect(OPTIONAL_AGENT_FRAMES).toEqual(['action.fact', 'verify.attempt']);
+    for (const t of OPTIONAL_AGENT_FRAMES) expect(DURABLE_AGENT_MESSAGES).toContain(t);
+    // An older control sends no list: none of the optional frames, every other frame as before.
+    expect(controlAccepts('action.fact', undefined)).toBe(false);
+    expect(controlAccepts('step', undefined)).toBe(true);
+    expect(controlAccepts('action.fact', ['step'])).toBe(false);
+    expect(controlAccepts('action.fact', ['step', 'action.fact'])).toBe(true);
+    expect(controlAccepts('verify.attempt', [...DURABLE_AGENT_MESSAGES])).toBe(true);
   });
 
   it('rejects frames from another protocol version', () => {
