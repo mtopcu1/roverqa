@@ -2601,6 +2601,8 @@ function main() {
     personas,
     vision_roles: { insight_endpoint_id: VEP, locate_endpoint_id: null },
     reserve_verification_slots: 1,
+    verification_burst: 3,
+    engine_lead_suspects_per_screen: 5,
     created_at: '2026-11-19T08:00:00.000Z',
   };
 
