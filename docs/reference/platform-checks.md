@@ -97,6 +97,14 @@ Each step below takes one command. Steps that differ have one block per system: 
    agent-1      | {"t":"…","level":"info","component":"agent","msg":"connected to control as agt_… (0 buffered frames resent)"}
    ```
 
+   Then check that control answers (Windows: PowerShell; macOS: `curl -s http://localhost:8640/api/v1/health`):
+
+   ```powershell
+   Invoke-RestMethod http://127.0.0.1:8640/api/v1/health
+   ```
+
+   You should see `ok` `True` and the `version`. Use `127.0.0.1` in PowerShell: `localhost` times out there, because Windows tries `::1` first and the stack listens on `127.0.0.1` only.
+
    Then open `http://localhost:8640` in the machine's browser and sign in with the admin password from step 2: the dashboard opens. `http://localhost:8080` shows TaskBoard.
 
 5. **Switch to the App inside the agent stack** (both systems; empty token again):

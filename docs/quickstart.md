@@ -293,6 +293,7 @@ All other steps are the same on every system. The Docker commands work unchanged
 | 4: encryption key | `openssl rand -hex 32` | `[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))` |
 | 4: check it works | Same as bash | `Select-String -Path deploy/.env -Pattern '^(ROVERQA_ADMIN_PASSWORD\|ROVERQA_ENCRYPTION_KEY\|ROVER_VISION_BASE_URL\|ROVER_VISION_MODEL)=.' \| ForEach-Object { $_.Matches[0].Groups[1].Value }` |
 | 6: start with the token | Below | Below |
+| 7 and Upgrade: check control answers | `curl -s http://localhost:8640/api/v1/health` | `Invoke-RestMethod http://127.0.0.1:8640/api/v1/health` (shows `ok` `True` and the `version`). Use `127.0.0.1`, not `localhost`: [why](#troubleshooting-on-macos-and-windows) |
 | Uninstall | Same as bash | Below |
 
 Step 6 on macOS (zsh, the default shell: its `read` takes the prompt differently from bash):
@@ -333,6 +334,7 @@ Use the compose file you started with. Check it works: `docker ps -a --filter la
 | `mounts denied: … is not shared from the host` (macOS) | The clone is outside the shared folders. Move it under your home folder, or add its folder in **Settings → Resources → File sharing**. |
 | `no matching manifest for linux/arm64` | An image you set has no arm64 build (Apple Silicon). Build it from this checkout with `up -d --build`, or use an image that has one. |
 | `Read-Host : A parameter cannot be found that matches parameter name 'MaskInput'` | That's Windows PowerShell 5.1. Run the command in PowerShell 7 (`pwsh`). |
+| `Invoke-WebRequest` or `Invoke-RestMethod` on `http://localhost:8640` times out, while the browser and `curl` work (Windows) | Windows resolves `localhost` to `::1` first, and the stacks listen on `127.0.0.1` only. PowerShell doesn't fall back to `127.0.0.1`: use `http://127.0.0.1:8640` (and `http://127.0.0.1:8080`) in PowerShell. |
 
 ## Upgrade
 
