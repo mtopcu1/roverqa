@@ -129,7 +129,8 @@ export class Steering {
     this.db
       .prepare(
         `INSERT OR IGNORE INTO edge_breaks (id, project_id, job_id, session_id, step_id, transition_id, expected_screen_id,
-           actual_screen_id, observation_id, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           actual_screen_id, observation_id, at, via_step_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT last_step_id FROM transitions WHERE id = ?))`,
       )
       .run(
         e.id,
@@ -142,16 +143,28 @@ export class Steering {
         e.actual_screen_id,
         e.observation_id,
         e.at,
+        e.transition_id,
       );
   }
 
-  /** Transition ids whose last break is newer than their last successful traversal. */
+  /**
+   * Transition ids whose last break is newer than their last successful traversal. A break follows its edge through
+   * a rebuild: the step that traversed it (`via_step_id`, raw) names today's transition; else the stored id.
+   */
   brokenEdges(projectId: string): Set<string> {
     return new Set(
       all<{ transition_id: string }>(
         this.db,
-        `SELECT b.transition_id FROM edge_breaks b JOIN transitions t ON t.id = b.transition_id
-          WHERE b.project_id = ? GROUP BY b.transition_id HAVING MAX(b.at) > MAX(t.last_seen_at)`,
+        `WITH breaks AS (
+           SELECT COALESCE(
+                    (SELECT t.id FROM step_edges e JOIN transitions t
+                        ON t.from_screen_id = e.from_screen_id AND t.action = e.action AND t.to_screen_id = e.to_screen_id
+                      WHERE e.step_id = b.via_step_id),
+                    b.transition_id) AS transition_id,
+                  b.at
+             FROM edge_breaks b WHERE b.project_id = ?)
+         SELECT b.transition_id FROM breaks b JOIN transitions t ON t.id = b.transition_id
+          GROUP BY b.transition_id HAVING MAX(b.at) > MAX(t.last_seen_at)`,
         projectId,
       ).map((r) => r.transition_id),
     );
@@ -245,7 +258,8 @@ export class Steering {
     const run = job.run_id ? one<{ build_id: string | null }>(this.db, 'SELECT build_id FROM runs WHERE id = ?', job.run_id) : undefined;
     const claims = this.activeTargetClaims(projectId).filter((c) => c.job_id !== job.id);
     const claimedTargets = new Set<string>();
-    for (const c of claims) if (c.screen_id && c.element_key) claimedTargets.add(`${c.screen_id}#${c.element_key}`);
+    for (const c of claims)
+      if (c.screen_id && c.element_key) claimedTargets.add(`${this.map.ids.resolve(c.screen_id) ?? c.screen_id}#${c.element_key}`);
     const mode = job.mode;
     const random_share = mode?.kind === 'discovery' ? mode.randomness : this.cfg.random_share;
     const screens = this.frontierScreens(projectId, run?.build_id ?? null);
@@ -333,7 +347,7 @@ export class Steering {
     let description: string | null = null;
     if (p.override) {
       kind = 'override';
-      screenId = p.override.screen_id;
+      screenId = this.map.ids.resolve(p.override.screen_id) ?? p.override.screen_id;
       key = p.override.element_label ? `override|${p.override.element_label.trim().toLowerCase()}` : null;
       description = p.override.description;
     } else if (p.free || !p.target_id) {
@@ -343,8 +357,9 @@ export class Steering {
       const t = targets.find((x) => x.target_id === p.target_id);
       if (!t) throw new ControlError('bad_request', `target ${p.target_id} is not on shortlist ${p.shortlist_id ?? '(none)'}`);
       kind = t.random ? 'random' : 'shortlist';
-      screenId = t.screen_id;
-      targetId = t.target_id;
+      // A shortlist from before a rebuild may name a retired screen: pick and claim it under today's id.
+      screenId = this.map.ids.resolve(t.screen_id) ?? t.screen_id;
+      targetId = this.map.ids.resolveTarget(t.target_id, t.screen_id);
       key = t.target_id.slice(t.screen_id.length + 1);
       description = t.element ? `${t.screen_name}: ${t.element.type} "${t.element.label}"` : `${t.screen_name}: ${t.kind}`;
     }
@@ -368,7 +383,11 @@ export class Steering {
         .run(now, job.id);
       if (screenId && area) {
         const held = this.activeTargetClaims(job.project_id).find(
-          (c) => c.job_id !== job.id && c.screen_id === screenId && (key === null || c.element_key === null || c.element_key === key),
+          (c) =>
+            c.job_id !== job.id &&
+            !!c.screen_id &&
+            this.map.ids.resolve(c.screen_id) === screenId &&
+            (key === null || c.element_key === null || c.element_key === key),
         );
         if (held) claim = { claim_id: null, granted: false, held_by_other: true, expires_at: held.expires_at };
         else {
@@ -404,7 +423,7 @@ export class Steering {
           now,
         );
     })();
-    return { pick_id: pickId, kind, ...claim, route_needed: !!screenId && screenId !== (list?.screen_id ?? null) };
+    return { pick_id: pickId, kind, ...claim, route_needed: !!screenId && screenId !== this.map.ids.resolve(list?.screen_id) };
   }
 
   /** `claim.renew`: extend the lease while the agent still works on the target. Expired or released: not renewed. */

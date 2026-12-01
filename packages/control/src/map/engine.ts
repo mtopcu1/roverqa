@@ -29,6 +29,7 @@ import { hashId, newId } from '../util/ids.js';
 import { regroupFlows } from './flows.js';
 import { RebuildQueue } from './rebuild-queue.js';
 import { embedStale, replayProject, withScrollPrediction } from './replay.js';
+import { ScreenIds } from './screen-ids.js';
 import { foldScreenStats, refreshScreenStats } from './screen-stats.js';
 import { type Hint, MATCHER_VERSION, MatchState, type MemberState, type ScreenState, sameKey } from './state.js';
 import { VISUAL_VERSION, visualSignature } from './visual.js';
@@ -71,8 +72,11 @@ export class MapEngine {
   private flowPaths = new Map<string, Set<string>>();
   private readonly pool: VisualPool;
   private readonly rebuilds: RebuildQueue;
+  /** Resolves screen ids a merge, split or rebuild retired (migration 0033). */
+  readonly ids: ScreenIds;
 
   constructor(private d: MapEngineDeps) {
+    this.ids = new ScreenIds(d.db);
     this.pool = d.visualPool ?? new VisualPool({ log: d.log });
     this.rebuilds = new RebuildQueue({ delayMs: d.deferredRebuildMs, log: d.log });
   }
