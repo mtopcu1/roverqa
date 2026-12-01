@@ -7,7 +7,6 @@
 
 import {
   errorMessage,
-  GRACE_CHECK_MS,
   type JobAssignment,
   type LocatedAction,
   type ReplayAction,
@@ -15,12 +14,10 @@ import {
   type ReproPhase,
   type ReproResponse,
   type ReproStep,
-  type SubStep,
   type UsageRecord,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 import { defaultResetApp } from '../app-reset.js';
-import { classifyChange, pixelDiff } from '../explore/diff.js';
 import {
   asReplayDriver,
   type BrowserPort,
@@ -41,6 +38,7 @@ import { hostLoad } from '../util/load.js';
 import { jobUsageScope, usageRecord } from '../util/usage.js';
 import type { VisionCaller } from '../vision/client.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
+import { recordedSubStep, type StepAct, sendReplayFact } from './facts.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult, withBefore } from './gate.js';
 
 type Attempt = z.infer<typeof ReproAttempt>;
@@ -87,49 +85,6 @@ export interface ReproDeps {
   hostLoad?: () => number;
   /** false: send no action facts (default: one per replayed step, source `replay`). */
   facts?: boolean;
-}
-
-/** A step's input as the action fact describes it. */
-interface StepAct {
-  /** The input moment of the step's last action. */
-  zero: number;
-  instruction: string;
-  /** The step's actions as sub-steps: the fact replays the last finished one. */
-  substeps: SubStep[];
-  failed: boolean;
-}
-
-/** A recorded action as the sub-step an action fact reads (hands/fact.ts `factAction`). */
-function recordedSubStep(
-  index: number,
-  a: ReplayAction,
-  at: { center: [number, number]; rect: SubStep['rect'] } | null,
-  startedAt: number,
-  returnedAt: number,
-  error: string | null,
-): SubStep {
-  return {
-    index,
-    kind: 'action',
-    status: error ? 'failed' : 'finished',
-    started_at: new Date(startedAt).toISOString(),
-    duration_ms: Math.max(0, Math.round(returnedAt - startedAt)),
-    thought: null,
-    output: null,
-    yaml_flow: null,
-    screenshot: null,
-    observation_id: null,
-    locate_prompt: a.locate_prompt,
-    ...(a.to_locate_prompt ? { to_locate_prompt: a.to_locate_prompt } : {}),
-    center: at?.center ?? null,
-    rect: at?.rect ?? null,
-    action_type: a.action_type,
-    typed_text: a.text,
-    key_name: a.key,
-    scroll: a.scroll,
-    tokens: null,
-    error,
-  };
 }
 
 type ResponseCheck = NonNullable<Plan['response_check']>;
@@ -456,43 +411,14 @@ export class ReproRunner {
     if (!act || this.d.facts === false) return;
     // A fact never breaks the replay: a screenshot that fails here is logged, and the step goes on.
     try {
-      await this.sendFact(h, act, before, after, measured);
+      await sendReplayFact(h, act, before, after, measured, {
+        now: () => this.now(),
+        graceMs: this.graceMs,
+        settleMs: this.d.settleMs ?? 0,
+      });
     } catch (e) {
       this.log(`action fact not sent: ${errorMessage(e)}`);
     }
-  }
-
-  private async sendFact(
-    h: Driver,
-    act: StepAct,
-    before: Shot,
-    after: Shot | null,
-    measured: { responseMs: number | null } | null,
-  ): Promise<void> {
-    const zero = act.zero;
-    const ok = !act.failed;
-    const frame = after ?? (await h.peek());
-    const afterAt = this.now();
-    const reacted = ok && (measured ? measured.responseMs !== null : classifyChange(pixelDiff(before.png, frame.png)) !== 'none');
-    let settle = await h.settle({ zero, after: frame, afterAt, reacted, deadline: zero + this.graceMs });
-    // A measured trigger's first reaction is the measurement, not the later look the settle starts from.
-    const first = measured?.responseMs ?? null;
-    if (first !== null && settle.firstReactionMs !== null) settle = { ...settle, firstReactionMs: Math.min(first, settle.firstReactionMs) };
-    const dist = hammingDistance(perceptualHash(before.png), perceptualHash(settle.frame.png));
-    h.store(before);
-    h.fact({
-      stepId: null,
-      instruction: act.instruction,
-      browser: null,
-      substeps: act.substeps,
-      status: ok ? 'ok' : 'failed',
-      zero,
-      before: before.ref,
-      settle,
-      outcome: !reacted ? 'inert' : dist > SAME_SCREEN_PHASH_DISTANCE ? 'exit' : 'local',
-      refined: false,
-      measure: { settle_ms: this.d.settleMs ?? 0, grace_ms: this.graceMs, check_ms: GRACE_CHECK_MS },
-    });
   }
 
   /** Sign in on a fresh app (the plan's setup preamble) before a brain-guided attempt. Returns an error, or null. */
