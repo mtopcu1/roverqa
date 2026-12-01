@@ -115,6 +115,7 @@ export class SteeringLoop {
     const brake = this.brake;
     if (!brake || !this.inBrakedArea(here) || this.hit(instruction, here)) return null;
     // Escape and Back are how an agent leaves a dialog or a record: never refused.
+    // nosemgrep: regex_dos -- constant, anchored keyword alternation: linear
     if (/^\s*(press (the )?(escape|esc)\b|go back\b|navigate back\b|press back\b)/i.test(instruction)) return null;
     const elsewhere = (this.unanswered ?? []).filter((t) => !sameArea(t.area, brake.area));
     if (elsewhere.length === 0 || this.brakeRefusals >= MAX_BRAKE_REFUSALS) return null;

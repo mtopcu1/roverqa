@@ -66,6 +66,7 @@ function requestLog(ctl: Control) {
   // Agents retry a 507 (blob storage full) until there is room: one line a minute, with the count in between.
   const full = { lastAt: Number.NEGATIVE_INFINITY, repeats: 0 };
   return async (c: Context, next: () => Promise<void>) => {
+    // nosemgrep: regex_dos -- constant, anchored, length-bounded {1,64}: linear
     const given = c.req.header('x-request-id');
     const id = given && REQUEST_ID.test(given) ? given : ulid();
     c.set('requestId', id);
@@ -126,11 +127,13 @@ function authenticate(ctl: Control, c: Context, route: ApiRoute): ReqContext['ca
 function checkCaller(ctl: Control, c: Context, route: ApiRoute): ReqContext['caller'] {
   const secret = bearer(c.req.header('authorization'));
   if (route.tag === 'agent-transport') {
+    // nosemgrep: node_secret -- the bearer token read from the request, not a hardcoded value
     const v = secret ? ctl.auth.verifyToken(secret, 'agent') : null;
     if (v?.status === 'ok') return { via: 'agent', token_id: v.token.id };
     throw new ControlError('unauthorized', 'agent token required');
   }
   if (secret) {
+    // nosemgrep: node_secret -- the bearer token read from the request, not a hardcoded value
     const v = ctl.auth.verifyToken(secret, 'api');
     if (v.status === 'ok') return { via: 'token', token_id: v.token.id, name: v.token.name };
     throw new ControlError('unauthorized', v.status === 'revoked' ? 'token revoked' : 'invalid token');
@@ -155,6 +158,7 @@ export function createApp(ctl: Control): Hono {
   // Every request body is bounded before anyone parses it. The blob upload has its own, larger limit, checked after
   // the agent token so an anonymous client can't make control buffer 64 MB.
   app.use('*', async (c, next) => {
+    // nosemgrep: regex_dos -- constant, anchored, single quantifier: linear
     if (!c.req.raw.body || (c.req.method === 'PUT' && BLOB_PATH.test(c.req.path))) return next();
     const max = PUBLIC_PATHS.has(`${c.req.method} ${c.req.path}`) ? BODY_LIMITS.public : BODY_LIMITS.default;
     try {

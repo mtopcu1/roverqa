@@ -50,6 +50,14 @@ export const BRAIN_AUTH_FAILURE = /^Claude token missing or invalid\b/;
 /** How an agent words a job stopped by the plan's usage limit or by a rate limit / overload (agent `brainErrorDetail`). */
 const BRAIN_USAGE_LIMIT = /^Claude usage limit reached\b/;
 const BRAIN_RATE_LIMIT = /^Claude rate limit or overload\b/;
+/**
+ * The reset time in a usage-limit detail (`… (resets 2026-11-25T14:00:00.000Z) …`), or NaN. The detail comes from an
+ * agent, so the timestamp is bounded: an unbounded `[^)]+` rescans the rest of the text from every `(resets (`, which is
+ * quadratic on a long detail without a closing parenthesis.
+ */
+export function usageLimitResetAt(detail: string): number {
+  return Date.parse(/\(resets ([^()]{1,40})\)/.exec(detail)?.[1] ?? '');
+}
 /** A usage limit without a reset time, and a rate limit or overload, show on the row this long. */
 const BRAIN_LIMIT_SHOW_MS = 60 * 60_000;
 const BRAIN_OVERLOAD_SHOW_MS = 15 * 60_000;
@@ -170,7 +178,9 @@ export class HealthService {
   private noteBrainLimit(detail: string, jobId: string): void {
     if (this.brainFailure?.kind === 'auth') return; // a token failure says more
     const now = this.d.clock.now().getTime();
-    const reset = BRAIN_USAGE_LIMIT.test(detail) ? Date.parse(/\(resets ([^)]+)\)/.exec(detail)?.[1] ?? '') : Number.NaN;
+    // nosemgrep: regex_dos -- anchored literal; the reset parser is bounded (usageLimitResetAt)
+    const reset = BRAIN_USAGE_LIMIT.test(detail) ? usageLimitResetAt(detail) : Number.NaN;
+    // nosemgrep: regex_dos -- anchored literal, linear
     const until = Number.isFinite(reset) ? reset : now + (BRAIN_USAGE_LIMIT.test(detail) ? BRAIN_LIMIT_SHOW_MS : BRAIN_OVERLOAD_SHOW_MS);
     this.setBrainFailure({
       detail: detail.slice(0, 400),

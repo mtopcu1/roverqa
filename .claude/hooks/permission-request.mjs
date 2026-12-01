@@ -444,6 +444,7 @@ function denyGh(args) {
 
 /** Is this path (as typed) a secret file? */
 function isSecretPath(p, word) {
+  // nosemgrep: regex_dos -- constant /\s/, linear
   if (!p || /\s/.test(p)) return false;
   const raw = p.replace(/^(?:--?[\w-]+=)/, ''); // --file=.env
   const base = raw.split('/').pop();
@@ -687,6 +688,7 @@ function allowFilter(values) {
   const [name, ...a] = values;
   const flagsOnly = (xs) => xs.every((x) => /^-[A-Za-z]*\d*$|^--[a-z-]+(=\d+)?$|^\d+$/.test(x));
   if (name === 'head' || name === 'tail')
+    // nosemgrep: regex_dos -- constant, anchored, disjoint quantifiers: linear
     return flagsOnly(a.filter((x, k) => !(/^-[nc]$/.test(a[k - 1] ?? '') && /^\d+$/.test(x)))) && !a.includes('-f');
   if (name === 'wc') return flagsOnly(a);
   if (name === 'sort') return flagsOnly(a) && !a.some((x) => x.startsWith('-o') || x.startsWith('--output'));
