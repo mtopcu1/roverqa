@@ -478,6 +478,31 @@
           "before": {
             "$ref": "#/components/schemas/ImageRefInput"
           },
+          "baseline": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "image": {
+                    "$ref": "#/components/schemas/ImageRefInput"
+                  },
+                  "delay_ms": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "image",
+                  "delay_ms"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "after": {
             "anyOf": [
               {
