@@ -18,6 +18,8 @@ export interface FakeContainer {
   Networks?: string[];
   /** What the container printed (an agent's stdout and stderr). */
   Output?: string;
+  /** Tar archives put into the container (`PUT /containers/{id}/archive`), with the path they were unpacked at. */
+  Archives?: { path: string; tar: Buffer }[];
 }
 
 const json = (status: number, body: unknown): DockerResponse => ({ status, body: Buffer.from(JSON.stringify(body)) });
@@ -59,6 +61,8 @@ export class FakeDocker {
   startError: string | null = null;
   /** `docker create` fails with this daemon error. */
   createError: string | null = null;
+  /** `PUT /containers/{id}/archive` fails with this daemon error. */
+  archiveError: string | null = null;
   /** Images whose pull hangs until the promise resolves (`repo:tag`). */
   slowImages = new Map<string, Promise<void>>();
   /** Jobs whose container's `docker stop` never returns (a hung daemon call). */
@@ -129,7 +133,8 @@ export class FakeDocker {
   }
 
   byJob(jobId: string): FakeContainer | undefined {
-    return [...this.containers.values()].find((c) => c.Labels['io.roverqa.job-id'] === jobId);
+    // A warm container a job claimed has no job label: its name carries the job.
+    return [...this.containers.values()].find((c) => c.Labels['io.roverqa.job-id'] === jobId || c.Name === `/roverqa-agent-${jobId}`);
   }
 
   transport: DockerTransport = async (method, path, body) => {
@@ -252,6 +257,12 @@ export class FakeDocker {
         const tail = Number(query.get('tail'));
         const lines = c.Output.split('\n');
         return { status: 200, body: muxed((tail > 0 ? lines.slice(-tail) : lines).join('\n')) };
+      }
+      if (method === 'PUT' && action === '/archive') {
+        if (this.archiveError) return json(500, { message: this.archiveError });
+        if (c.State !== 'running') return json(500, { message: 'container is not running' });
+        c.Archives = [...(c.Archives ?? []), { path: query.get('path') ?? '', tar: body as Buffer }];
+        return { status: 200, body: Buffer.alloc(0) };
       }
       if (method === 'POST' && action === '/rename') {
         c.Name = `/${query.get('name')}`;

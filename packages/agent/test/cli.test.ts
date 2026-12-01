@@ -1,6 +1,6 @@
 // The agent CLI as an operator runs it: config mistakes are explained, not hidden behind a generic message.
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -109,5 +109,25 @@ describe('agent doctor with a bad environment', () => {
     expect(r.code).toBe(1);
     const row = rows(r.stdout).find((c) => c.check === 'Control reachable');
     expect(row).toMatchObject({ status: 'fail', detail: 'ROVERQA_CONTROL_URL is not a valid URL: notaurl' });
+  }, 30_000);
+});
+
+describe('agent CLI warm', () => {
+  it('needs ROVERQA_LAUNCH_FILE (the host supervisor sets it on warm containers)', () => {
+    const r = cli(['warm']);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/ROVERQA_LAUNCH_FILE is not set/);
+  }, 30_000);
+
+  it('takes the launch file (then deletes it) and runs the job like run --once', () => {
+    const launch = file(
+      'launch.json',
+      JSON.stringify({ agent_token: 'rqa_token', agent_name: 'buildbox-1', control_url: 'http://127.0.0.1:9', env: {} }),
+    );
+    // No app URL in the launch: `run` stops on its own check, which shows the launch reached it.
+    const r = cli(['warm'], { ROVERQA_LAUNCH_FILE: launch, ROVERQA_AGENT_TOKEN: 'warm-waiting-for-launch' });
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/run: set ROVERQA_APP_URL/);
+    expect(existsSync(launch)).toBe(false);
   }, 30_000);
 });
