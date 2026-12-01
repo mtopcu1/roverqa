@@ -43,7 +43,10 @@ const SELECT = [
   sub(3, { locate_prompt: "the option 'Done' in the open status dropdown", center: [100, 80] }),
 ];
 /** "Type the email": a tap on the field, then an Input that names no field (it types into the focused one). */
-const TYPE_EMAIL = [sub(0, { locate_prompt: 'the Email field', center: [100, 200] }), sub(1, { action_type: 'Input', typed_text: '{{cred:email}}' })];
+const TYPE_EMAIL = [
+  sub(0, { locate_prompt: 'the Email field', center: [100, 200] }),
+  sub(1, { action_type: 'Input', typed_text: '{{cred:email}}' }),
+];
 
 describe('the fact keeps every input of the act', () => {
   it('a two-click select lists both clicks in order; the action is the last one', () => {

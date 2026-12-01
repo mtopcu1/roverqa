@@ -275,7 +275,7 @@ Callers judge: did the act do what it was meant to, is the symptom there. The ha
 | A typed value that did not stick | Reported on the act that typed it (`typedMismatches`). A planned act fails; a replay goes on, and a replay that saw no symptom is inconclusive. | `SharedHands.act`, `takeTypedMismatches` |
 | Same screen | dHash distance ≤ 12 (`SAME_SCREEN_PHASH_DISTANCE`): navigation in a plan, a replaced screen, the replay's screen checks. | `hands/screen.ts` |
 | Settle | After the first change, look every 250 ms until the screen is still for 500 ms (`SETTLE_QUIET_MS`): `settled`. Still changing at the end of the grace period: `not_settled`. No change: `no_reaction`. Runs after the grace logic and changes none of its numbers. | `SharedHands.settle`, `ActRun.settle` |
-| Action fact | One `action.fact` per act (discovery: after its `step`; replay: per replayed step) ([engine contract](engine-contract.md#action-fact)): the action by content description, before and settled frames, input moment, first reaction, settle. A fact that breaks the contract is dropped and logged; the act goes on. | `hands/fact.ts`, `SharedHands.fact` |
+| Action fact | One `action.fact` per act (discovery: after its `step`; replay: per replayed step) ([engine contract](engine-contract.md#action-fact)): the action by content description, every input of the act in order (`action.sequence`: a select is two clicks, a typed field is a click and the text), before and settled frames, input moment, first reaction, settle. `action` is the last input. A fact that breaks the contract is dropped and logged; the act goes on. | `hands/fact.ts`, `SharedHands.fact` |
 | Baseline frame | On the first act on a newly reached screen (the first act, or a screen other than the last act's before frame by the same-screen rule), the hands wait `ROVERQA_BASELINE_MS` (default `300`, `0` = off) and take the before frame again. The new one is the before frame; the first goes to the act's fact as `baseline`, stored like the others. Cost: one wait and one screenshot per newly reached screen. | `hands/baseline.ts`, `SharedHands.before` |
 
 The replayer also sends live `repro.progress` (reset, setup, replay or AI steps per step, brain, check) for the finding's page.
@@ -288,6 +288,7 @@ The replayer sends action facts too, with `source: replay` and the same frame as
 - A measured trigger's first reaction is the measured response. Its fact is sent before any second click.
 - A step's before frame follows the baseline rule above, so the trigger has a baseline frame whenever it is the first act on its screen.
 - A step that couldn't run sends a fact with `act_status: failed` and no after frame.
+- A step with several actions (a select, a click then typing) lists them all in `action.sequence`. A plan step built from a fact replays them all, in order (`factReplayActions` in `@roverqa/shared`).
 
 An engine's verification replay sends facts the same way, with its `plan_id`.
 
