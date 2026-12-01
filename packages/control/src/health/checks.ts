@@ -363,10 +363,9 @@ async function visionChatPart(
   key: string | null,
 ): Promise<{ part: VisionPart; thinking: boolean | null; call: VisionPaidCall | null }> {
   try {
-    // nosemgrep: regex_dos -- constant literal /<think>/, linear
     const a = await chat(d, ep, key, 'Reply with the single word OK.', 32);
     const call = paidCall(a, 0);
-    const thinks = a.reasoning.trim().length > 0 || /<think>/i.test(a.text);
+    const thinks = a.reasoning.trim().length > 0 || a.text.toLowerCase().includes('<think>');
     if (!thinks) return { part: { status: 'ok', marks: ['instruct ✓'], problems: [], fix: null }, thinking: false, call };
     const instructFix = `Serve the instruct (non-thinking) variant of the model, e.g. ${ep.model.replace(/Thinking/i, 'Instruct')}`;
     return { part: { status: 'fail', marks: [], problems: ['model produces thinking output'], fix: instructFix }, thinking: true, call };
