@@ -222,8 +222,10 @@ function healthChecks(): string {
   const stubSettings = { get: () => ({ vision_endpoints: [{ id: '<ENDPOINT_ID>', name: '<ENDPOINT_NAME>' }] }) };
   const stubStore = { projects: () => [{ id: '<PROJECT_ID>', name: '<PROJECT_NAME>', github: { repo: '<OWNER>/<REPO>' } }] };
   const stubBus = { tap: () => () => {} };
-  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings and projects; the bus and secrets are only hooked.
-  const svc = new HealthService({ settings: stubSettings, secrets: {} } as any, stubStore as any, stubBus as any);
+  // An enabled engine, so its row (shown only then) is listed too.
+  const engine = () => ({ enabled: true, url: 'http://engine', token_ref: 'secret:ENGINE' });
+  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings, projects and the engine; the bus and secrets are only hooked.
+  const svc = new HealthService({ settings: stubSettings, secrets: {}, engine } as any, stubStore as any, stubBus as any);
   const fnOf = (run: string) => run.match(/\b(check\w+)\(/)?.[1] ?? null;
   const hints = fixHints();
   const rows = svc.defs().map((d) => {

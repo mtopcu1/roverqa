@@ -61,6 +61,9 @@ Every variable read in `packages/control`, `packages/agent` and `packages/host` 
 | `ROVERQA_DOCTOR_PER_JOB` | agent | [agent/src/cli.ts](../../packages/agent/src/cli.ts) |
 | `ROVERQA_EMBEDDER` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_ENCRYPTION_KEY` | shared (default ref) | [shared/src/config.ts](../../packages/shared/src/config.ts) |
+| `ROVERQA_ENGINE_TOKEN` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
+| `ROVERQA_ENGINE_TOKEN_REF` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
+| `ROVERQA_ENGINE_URL` | control | [control/src/cli/options.ts](../../packages/control/src/cli/options.ts) |
 | `ROVERQA_GITHUB_API_URL` | control | [control/src/context.ts](../../packages/control/src/context.ts) |
 | `ROVERQA_GIT_SHA` | host, shared (logger) | [host/src/cli.ts](../../packages/host/src/cli.ts)<br>[shared/src/build-info.ts](../../packages/shared/src/build-info.ts) |
 | `ROVERQA_HEADFUL` | agent | [agent/src/config.ts](../../packages/agent/src/config.ts) |

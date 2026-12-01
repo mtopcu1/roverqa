@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { type ControlConfig, errorMessage } from '@roverqa/shared';
+import { type ControlConfig, EngineSettings, errorMessage } from '@roverqa/shared';
 import type { ControlOptions } from '../context.js';
 import { HashEmbedder } from '../embedder/index.js';
 import { StartupError, UsageError } from '../util/errors.js';
@@ -39,7 +39,7 @@ function port(raw: string, source: string, Err: typeof StartupError): number {
 /**
  * Control options from (lowest to highest priority): defaults, the JSON config file (`--config`, or ROVERQA_CONFIG),
  * environment variables (ROVERQA_DATA_DIR, ROVERQA_PORT, ROVERQA_HOST, ROVERQA_PUBLIC_URL, ROVERQA_DASHBOARD_DIR,
- * ROVERQA_EMBEDDER, ROVERQA_MAP_STARTUP_MAINTENANCE),
+ * ROVERQA_EMBEDDER, ROVERQA_MAP_STARTUP_MAINTENANCE, ROVERQA_ENGINE_URL, ROVERQA_ENGINE_TOKEN_REF),
  * then flags.
  */
 export function controlOptions(values: Record<string, string | boolean | undefined>): ControlOptions {
@@ -65,6 +65,8 @@ export function controlOptions(values: Record<string, string | boolean | undefin
     public_url: env.ROVERQA_PUBLIC_URL ?? config.public_url ?? `http://localhost:${listen.port}`,
     data_dir: (values['data-dir'] as string | undefined) ?? env.ROVERQA_DATA_DIR ?? config.data_dir ?? './data',
   };
+  const engine = engineFromEnv(env);
+  if (engine) config.engine = engine;
   const opts: ControlOptions = { config, dashboardDir: env.ROVERQA_DASHBOARD_DIR ?? null };
   const embedder = (values.embedder as string | undefined) ?? env.ROVERQA_EMBEDDER;
   if (embedder === 'hash') opts.embedder = new HashEmbedder();
@@ -74,6 +76,23 @@ export function controlOptions(values: Record<string, string | boolean | undefin
   else if (maintenance && maintenance !== 'on')
     throw new StartupError(`ROVERQA_MAP_STARTUP_MAINTENANCE must be on or off, got "${env.ROVERQA_MAP_STARTUP_MAINTENANCE}"`);
   return opts;
+}
+
+/**
+ * The engine from control's environment: ROVERQA_ENGINE_URL enables it (its token from ROVERQA_ENGINE_TOKEN_REF, default
+ * `env:ROVERQA_ENGINE_TOKEN`). Unset or empty: null, and the config file's `engine` stands.
+ */
+export function engineFromEnv(env: NodeJS.ProcessEnv): EngineSettings | null {
+  const url = env.ROVERQA_ENGINE_URL?.trim();
+  if (!url) return null;
+  const r = EngineSettings.safeParse({ enabled: true, url, token_ref: env.ROVERQA_ENGINE_TOKEN_REF?.trim() || 'env:ROVERQA_ENGINE_TOKEN' });
+  if (!r.success) {
+    const i = r.error.issues[0]!;
+    const what =
+      i.path[0] === 'token_ref' ? `ROVERQA_ENGINE_TOKEN_REF must be env:NAME or secret:NAME` : `ROVERQA_ENGINE_URL is not a URL: "${url}"`;
+    throw new StartupError(`${what}. Unset ROVERQA_ENGINE_URL to run without an engine.`);
+  }
+  return r.data;
 }
 
 /**
