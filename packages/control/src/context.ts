@@ -28,6 +28,7 @@ import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
 import { layeredVerification, type VerificationEngineFactory } from './findings/verification.js';
+import { githubApiBase } from './github/api-base.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
@@ -71,8 +72,8 @@ export interface ControlOptions {
   claudeBin?: string;
   /**
    * GitHub API transport and base URL for every GitHub call (issue filing, the app setup routes, status, the Health
-   * check). Tests inject a mock. Default: the global fetch, then `ROVERQA_GITHUB_API_URL` (the e2e stack's fake
-   * GitHub), then https://api.github.com.
+   * check). Tests inject a mock. Default: the global fetch, then `ROVERQA_GITHUB_API_URL` (only with
+   * ROVERQA_TEST_MODE=1 or an allowlisted host: github/api-base.ts), then https://api.github.com.
    */
   githubFetch?: FetchLike;
   githubApiBase?: string;
@@ -167,6 +168,9 @@ export class Control {
     this.clock = opts.clock ?? systemClock;
     this.log = redactingLog(opts.log ?? makeLogger('control'), this.redactor);
     this.periodic = new PeriodicTasks(this.clock, this.log);
+    // Checked before anything is opened: a GitHub base URL that isn't allowed stops control here.
+    const githubBase = opts.githubApiBase ? { url: opts.githubApiBase, via: null } : githubApiBase(env);
+    if (githubBase.via) this.log('warn', 'GitHub API calls go to a non-default URL', { url: githubBase.url, via: githubBase.via });
     const dataDir = this.config.data_dir;
     const dbPath = opts.dbPath ?? join(dataDir, 'control.db');
     if (dbPath !== ':memory:') mkdirSync(dataDir, { recursive: true });
@@ -195,7 +199,7 @@ export class Control {
     this.githubTokens = new GitHubTokenProvider({
       secrets: this.secrets,
       fetch: opts.githubFetch ?? (fetch as unknown as FetchLike),
-      apiBase: opts.githubApiBase ?? env.ROVERQA_GITHUB_API_URL ?? 'https://api.github.com',
+      apiBase: githubBase.url,
       now: () => this.clock.now().getTime(),
       redactor: this.redactor,
     });

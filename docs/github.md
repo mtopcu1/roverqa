@@ -99,6 +99,32 @@ No webhooks: Rover checks your issues every 10 minutes instead.
 
 When an app is connected, Rover uses the app. The token is the fallback, e.g. while the app isn't installed on the repo yet.
 
+## Use a self-hosted GitHub
+
+Control calls `https://api.github.com` by default. Every call carries a token, so control sends them elsewhere only to a host you list.
+
+1. Add both variables to `deploy/.env` (bash, on the control host, in the repository folder):
+
+   ```bash
+   cat >> deploy/.env <<'ENV'
+   ROVERQA_GITHUB_API_URL=https://<GHE_HOST>/api/v3
+   ROVERQA_GITHUB_API_HOSTS=<GHE_HOST>
+   ENV
+   ```
+
+   - `<GHE_HOST>`: your GitHub Enterprise Server's host name, e.g. `github.example.com`. The URL must be `https`.
+
+2. Restart control:
+
+   ```bash
+   docker compose -f deploy/docker-compose.yml up -d control
+   ```
+
+Check it works: `docker compose -f deploy/docker-compose.yml logs control | grep "non-default URL"` shows `via: allowlist`.
+
+> [!WARNING]
+> Control refuses to start when `ROVERQA_GITHUB_API_URL` names a host that `ROVERQA_GITHUB_API_HOSTS` doesn't list. `ROVERQA_TEST_MODE=1` lifts the check: set it only in test stacks with a fake GitHub, never on a control with real tokens.
+
 ## Disconnect or revoke
 
 1. **Settings → GitHub & issues → Disconnect**. Control deletes the app's id, key and installation from its secrets. Filing falls back to the personal token, if there is one.
@@ -128,6 +154,7 @@ To rotate the key without changing anything else: **Reconnect**, then **Create a
 | `GitHub: GitHub rejected the app's token for <OWNER>/<REPO> (401 …)` | **Reconnect**. |
 | `GitHub: no access to <OWNER>/<REPO> (404 while …)` | Wrong repo name, or the app isn't installed on it, or the fine-grained token doesn't list it. Fix the repo in **Settings → GitHub & issues**, or add it to the installation or the token. |
 | `GitHub: the repository <OWNER>/<REPO> is empty (409)` | GitHub refused Rover's first commit. Push any commit to the repo, then **Create GitHub issue** again. |
+| `ROVERQA_GITHUB_API_URL sends GitHub calls, with their tokens, to …` at start | The URL's host isn't allowed. Unset `ROVERQA_GITHUB_API_URL`, or list its host in `ROVERQA_GITHUB_API_HOSTS` ([self-hosted GitHub](#use-a-self-hosted-github)). |
 | `GitHub: can't reach api.github.com (…)` | Control got no answer from GitHub: DNS, proxy, TLS, or no answer within 30 s (`GitHub did not answer within 30 s`). From the control container: `curl -sI https://api.github.com`. |
 | `… the GitHub App's installation is suspended` | An owner suspended the app on GitHub. Unsuspend it on GitHub: in the account or organization settings, **GitHub Apps → Configure**. |
 | `… the organization enforces SAML single sign-on` | Authorize the personal token for the organization: **Settings → Developer settings → Personal access tokens → Configure SSO**. Or connect the GitHub App instead. |
