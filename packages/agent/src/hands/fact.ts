@@ -69,7 +69,7 @@ const BROWSER_KIND: Record<BrowserAction, ActionKind> = {
 export function factAction(instruction: string | null, browser: BrowserAction | null, substeps: SubStep[]): FactAction {
   const a = substeps.findLast((s) => s.kind === 'action' && s.status === 'finished') ?? null;
   const text = a?.typed_text ?? null;
-  const refs = [...new Set([...(text ?? '').matchAll(CRED_REF_PATTERN)].map((m) => m[1] as string))];
+  const refs = [...new Set([...(text ?? '').matchAll(CRED_REF_PATTERN)].flatMap((m) => (m[1] ? [m[1]] : [])))];
   return {
     kind: browser ? BROWSER_KIND[browser] : ((a?.action_type ? KIND[a.action_type] : undefined) ?? 'other'),
     instruction,
