@@ -164,6 +164,14 @@ A job that vanished ends its round with `job_end: lost`, which never counts as "
 - `<ENGINE_URL>`: the engine's base URL; routes live under `/engine/v1` on it.
 - `<SECRET_NAME>`: the secret holding the bearer token. An enabled engine needs both.
 
+Or set it in control's environment (`deploy/.env` in the compose stack), which replaces the config file's `engine`:
+
+- `ROVERQA_ENGINE_URL`: the engine's base URL; set, it enables the engine.
+- `ROVERQA_ENGINE_TOKEN_REF`: where its token is, `env:NAME` or `secret:NAME`. Default `env:ROVERQA_ENGINE_TOKEN`.
+
+> [!NOTE]
+> Control doesn't call the engine yet. Until it does, an enabled engine's health row is `warn` with "engine configured, transport pending", or `fail` while its token reference resolves to nothing (`checkEngine`). Control logs the same line at start.
+
 | Engine | Health row (kind `engine`) |
 |---|---|
 | Disabled | No row: skipped, never failing |
