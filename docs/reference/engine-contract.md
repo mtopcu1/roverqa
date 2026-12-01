@@ -255,8 +255,26 @@ Or set it in control's environment (`deploy/.env` in the compose stack), which r
 - `ROVERQA_ENGINE_URL`: the engine's base URL; set, it enables the engine.
 - `ROVERQA_ENGINE_TOKEN_REF`: where its token is, `env:NAME` or `secret:NAME`. Default `env:ROVERQA_ENGINE_TOKEN`.
 
-> [!NOTE]
-> Control doesn't call the engine yet. Until it does, an enabled engine's health row is `warn` with "engine configured, transport pending", or `fail` while its token reference resolves to nothing (`checkEngine`). Control logs the same line at start.
+### How control calls the engine
+
+Agents report to control only. Control is the engine's only caller (`packages/control/src/engine/client.ts`):
+
+- **Hello first.** Control sends `POST /hello` before its first call, and again when the engine answers `version_unsupported` (it restarted or was upgraded). Every later call carries the agreed version in `x-roverqa-engine-contract`.
+- **Token.** Control resolves `token_ref` on every call and sends it as `Authorization: Bearer`. A changed secret applies without a restart. Control never logs the value.
+- **Timeouts and retries.** A call times out after 10 s. Control tries it 3 times in all, waiting 250 ms, then 500 ms, or the engine's `Retry-After` when longer (10 s at most). It retries only a network error, a timeout, `429` and `5xx`. Any other `4xx` fails at once.
+- **Circuit breaker.** After 5 failed calls in a row, control sends the engine nothing for 30 s. Then one call tries again: success closes the breaker, failure keeps it open for another 30 s. A `4xx` answer doesn't count.
+- **Contract checks.** Control checks every answer against the contract. One that doesn't match fails the call (`bad_response`); control never uses it.
+
+The health row probes the engine with `POST /hello` (when no version is agreed yet) and then `GET /health`, once each, past the breaker. An answer closes the breaker.
+
+### Action facts
+
+While an engine is enabled, control stores every action fact an agent reports before it acknowledges the frame (`packages/control/src/engine/facts.ts`). Every 2 s it sends what waits with `POST /facts`:
+
+- **Order.** The stream that has waited longest goes first. A stream is a discovery session, or a replay's job and attempt. Within a stream, facts go by `seq`, at most 500 per call.
+- **Outages.** Facts wait through an engine outage and a control restart. A fact the engine already has counts as a duplicate, so a batch sent twice is harmless.
+- **Refused facts.** When the engine refuses a batch with `bad_request`, control sends it again fact by fact and drops only the facts the engine refuses.
+- **Limits.** Control drops facts older than 7 days, and the oldest ones past 200,000 waiting. It sends nothing to an engine without the `action_facts` capability, and drops what waits.
 
 | Engine | Health row (kind `engine`) |
 |---|---|

@@ -154,6 +154,15 @@ export class AgentScope {
         this.sessionIn(o.session_id, o.project_id);
         return;
       }
+      case 'action.fact': {
+        const f = msg.payload.fact;
+        this.jobWith(agentId, f.job_id, f.project_id);
+        if (f.session_id) this.sessionIn(f.session_id, f.project_id);
+        return;
+      }
+      case 'verify.attempt':
+        this.job(agentId, msg.payload.attempt.job_id);
+        return;
       case 'route.edge_broken': {
         const e = msg.payload.edge;
         this.jobWith(agentId, e.job_id, e.project_id);
