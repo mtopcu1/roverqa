@@ -23,6 +23,7 @@ import { SecretStore } from './credentials/store.js';
 import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
+import { EngineClient } from './engine/client.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
@@ -91,7 +92,7 @@ export interface ControlOptions {
   /** Supervisor image in the "Add host" command. Default: ROVERQA_HOST_IMAGE or roverqa/host:latest. */
   supervisorImage?: string;
   log?: Logger;
-  /** HTTP client for health checks (tests inject a fake; no network in CI). */
+  /** HTTP client for health checks and the engine (tests inject a fake; no network in CI). */
   fetch?: FetchFn;
   /** Claude token check; default: one `claude -p` turn with the token in the child's env. */
   validateClaudeToken?: ClaudeTokenValidator;
@@ -159,6 +160,8 @@ export class Control {
   readonly healthDeps: CheckDeps;
   /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
   readonly periodic: PeriodicTasks;
+  /** The optional engine (ControlConfig.engine); every call fails with `disabled` while it is off. */
+  readonly engine: EngineClient;
   readonly log: NonNullable<ControlOptions['log']>;
 
   constructor(opts: ControlOptions = {}) {
@@ -322,6 +325,14 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
+    this.engine = new EngineClient({
+      settings: () => this.config.engine,
+      resolveToken: (ref) => this.secrets.resolve(ref),
+      fetch: opts.fetch ?? ((url, init) => fetch(url, init)),
+      clock: this.clock,
+      controlVersion: controlVersion(),
+      log: this.log,
+    });
     this.healthDeps = {
       db: this.db,
       clock: this.clock,
@@ -343,12 +354,8 @@ export class Control {
       validateClaudeToken: opts.validateClaudeToken ?? cliTokenValidator(this.claudeBin, env),
       githubTokens: this.githubTokens,
       engine: () => this.config.engine,
+      engineCheck: () => this.engine.check(),
     };
-    // The engine's transport isn't built yet: an enabled engine shows on the health page and here, and gets nothing.
-    if (this.config.engine.enabled)
-      this.log('warn', 'engine configured, transport pending: control sends it nothing yet', {
-        url: new URL(this.config.engine.url!).origin,
-      });
     this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
     // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);

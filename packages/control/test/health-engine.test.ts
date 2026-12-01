@@ -1,11 +1,12 @@
-// The engine's health row: none while the engine is disabled; enabled, it says the engine is configured and its
-// transport is pending (warn), or fails when its token reference doesn't resolve. Also ROVERQA_ENGINE_URL.
+// The engine's health row: none while the engine is disabled; enabled, control probes it (hello, then /health) and
+// shows its status, or fails when its token reference doesn't resolve, it doesn't answer, or the two share no
+// contract version. Also ROVERQA_ENGINE_URL.
 import { afterEach, describe, expect, it } from 'vitest';
 import { engineFromEnv } from '../src/cli/options.js';
 import type { ControlOptions } from '../src/context.js';
-import { ENGINE_TRANSPORT_PENDING } from '../src/health/checks.js';
 import { StartupError } from '../src/util/errors.js';
 import { testControl } from './helpers/control.js';
+import { FakeEngine } from './helpers/fake-engine.js';
 
 let t: ReturnType<typeof testControl> | null = null;
 afterEach(() => {
@@ -13,11 +14,14 @@ afterEach(() => {
   t = null;
 });
 
+let engine: FakeEngine;
 const ENGINE = { enabled: true, url: 'https://engine.example.net:8443/base', token_ref: 'secret:ENGINE_TOKEN' };
 
 async function engineRow(config: ControlOptions['config'], token?: string) {
   const logs: string[] = [];
-  t = testControl({ config, log: (_level, msg) => logs.push(msg) });
+  engine = new FakeEngine(ENGINE.url);
+  if (token) engine.token = token;
+  t = testControl({ config, log: (_level, msg) => logs.push(msg), fetch: (url, init) => engine.fetch(url, init ?? {}) });
   if (token)
     t.ctl.secrets.putSecret('ENGINE_TOKEN', {
       value: token,
@@ -32,6 +36,32 @@ async function engineRow(config: ControlOptions['config'], token?: string) {
   return { row: report.checks.find((c) => c.kind === 'engine') ?? null, report, logs };
 }
 
+const engine0Token = 'tok-123';
+
+/** The row with the fake engine changed by `setup` before the check runs. */
+async function engineRowWith(setup: (e: FakeEngine) => void) {
+  t?.close();
+  const logs: string[] = [];
+  engine = new FakeEngine(ENGINE.url);
+  engine.token = engine0Token;
+  setup(engine);
+  t = testControl({
+    config: { engine: ENGINE },
+    log: (_level, msg) => logs.push(msg),
+    fetch: (url, init) => engine.fetch(url, init ?? {}),
+  });
+  t.ctl.secrets.putSecret('ENGINE_TOKEN', {
+    value: engine0Token,
+    kind: 'token',
+    description: '',
+    label: null,
+    expires_at: null,
+    mask_in_screenshots: true,
+  });
+  const report = await t.ctl.health.run('engine');
+  return { row: report.checks.find((c) => c.kind === 'engine') ?? null };
+}
+
 describe('engine health row', () => {
   it('none while the engine is disabled (the default): the page looks as before', async () => {
     const { row, logs } = await engineRow(undefined);
@@ -39,15 +69,32 @@ describe('engine health row', () => {
     expect(logs.some((m) => m.includes('engine'))).toBe(false);
   });
 
-  it('enabled: warn, "engine configured, transport pending", with the origin only; logged at start', async () => {
-    const { row, report, logs } = await engineRow({ engine: ENGINE }, 'tok-123');
-    expect(row).toMatchObject({ id: 'engine', kind: 'engine', name: 'Engine', status: 'warn' });
-    expect(row!.detail).toContain(ENGINE_TRANSPORT_PENDING);
+  it('enabled and answering: its own status, with the origin only, the agreed contract as the metric', async () => {
+    const { row, report } = await engineRow({ engine: ENGINE }, engine0Token);
+    expect(row).toMatchObject({ id: 'engine', kind: 'engine', name: 'Engine', status: 'ok', metric: 'contract v1' });
     expect(row!.detail).toContain('https://engine.example.net:8443');
+    expect(row!.detail).toContain('fake-1.0.0');
     expect(row!.detail).not.toContain('/base');
-    expect(JSON.stringify(report)).not.toContain('tok-123');
-    expect(report.summary.problems.map((p) => p.check_id)).toContain('engine');
-    expect(logs).toContain('engine configured, transport pending: control sends it nothing yet');
+    expect(JSON.stringify(report)).not.toContain(engine0Token);
+    expect(engine.paths()).toEqual(['POST /hello', 'GET /health']);
+  });
+
+  it('degraded is warn; not answering or no common version is fail, with a fix', async () => {
+    const { row: degraded } = await engineRowWith((e) => {
+      e.status = 'degraded';
+    });
+    expect(degraded).toMatchObject({ status: 'warn' });
+    const { row: down } = await engineRowWith((e) => {
+      e.failures = ['network'];
+    });
+    expect(down).toMatchObject({ status: 'fail' });
+    expect(down!.fix).toContain('/engine/v1/health');
+    const { row: old } = await engineRowWith((e) => {
+      e.versions = [9];
+    });
+    expect(old).toMatchObject({ status: 'fail' });
+    expect(old!.detail).toContain('no common contract version');
+    expect(old!.fix).toContain('share a contract version');
   });
 
   it('enabled without its token: fail, with where to set it', async () => {

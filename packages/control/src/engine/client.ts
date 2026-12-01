@@ -1,0 +1,431 @@
+// Control's HTTP client for an optional engine (docs/reference/engine-contract.md). Control is the only caller: agents
+// report to control, and control forwards facts, pulls leads and asks for verification plans here. The engine never
+// calls control back.
+//
+// Every call:
+// - agrees on a contract version first (POST /hello, once, and again after the engine forgets it),
+// - sends the bearer token that `token_ref` resolves to on control, read on every call so a rotated secret applies at
+//   once (the value is never logged),
+// - is cut off after a timeout,
+// - is retried with backoff on a network error, a timeout, 429 and 5xx (honouring Retry-After),
+// - goes through a circuit breaker: after a run of failed calls the engine is left alone for a cool-down, then one
+//   call tries it again.
+// An answer that doesn't match the contract is an error, never trusted.
+import {
+  type ActionFact,
+  type CreatePlanRequest,
+  ENGINE_API_PREFIX,
+  ENGINE_CONTRACT_HEADER,
+  ENGINE_CONTRACT_VERSION,
+  ENGINE_MAX_FACTS_PER_BATCH,
+  type EngineCapability,
+  EngineError,
+  EngineHealth,
+  type EngineHello,
+  EngineHelloResponse,
+  type EngineProbe,
+  type EngineSettings,
+  IngestFactsResponse,
+  LeadPage,
+  type Logger,
+  negotiateEngineContract,
+  PlanNextStep,
+  type RoundEndedRequest,
+  SUPPORTED_ENGINE_CONTRACT_VERSIONS,
+  type VerifyAttempt,
+  VerifyPlan,
+  VerifyReport,
+} from '@roverqa/shared';
+import { z } from 'zod';
+import type { Clock } from '../util/clock.js';
+
+export type EngineFetch = (url: string, init: RequestInit) => Promise<Response>;
+
+/**
+ * Why a call failed. The engine's own codes (EngineError), plus control's:
+ * - `disabled`: the engine is off in control's config; nothing was sent.
+ * - `no_token`: `token_ref` resolves to nothing on control; nothing was sent.
+ * - `circuit_open`: the breaker is open after repeated failures; nothing was sent.
+ * - `no_common_version`: the engine speaks no contract version control does.
+ * - `network`, `timeout`: no answer.
+ * - `bad_response`: an answer that doesn't match the contract.
+ */
+export type EngineCallErrorCode =
+  | EngineError['error']['code']
+  | 'disabled'
+  | 'no_token'
+  | 'circuit_open'
+  | 'no_common_version'
+  | 'network'
+  | 'timeout'
+  | 'bad_response';
+
+export class EngineCallError extends Error {
+  constructor(
+    readonly code: EngineCallErrorCode,
+    message: string,
+    /** HTTP status of the last answer; null when there was none. */
+    readonly status: number | null = null,
+    /** Seconds the engine asked to wait (Retry-After), when it said. */
+    readonly retryAfterS: number | null = null,
+  ) {
+    super(message);
+    this.name = 'EngineCallError';
+  }
+
+  /** Worth trying again later: no answer, or the engine said it is busy or broken. */
+  get transient(): boolean {
+    return (
+      this.code === 'network' ||
+      this.code === 'timeout' ||
+      this.code === 'circuit_open' ||
+      this.code === 'unavailable' ||
+      this.code === 'internal' ||
+      this.status === 429 ||
+      (this.status !== null && this.status >= 500)
+    );
+  }
+}
+
+export interface EngineClientOptions {
+  /** Read on every call: a changed config (or token) applies without a restart. */
+  settings: () => EngineSettings;
+  /** Resolves `token_ref` (SecretStore.resolve); null = not set. */
+  resolveToken: (ref: string) => string | null;
+  fetch: EngineFetch;
+  clock: Clock;
+  /** Control's release, sent in the hello. */
+  controlVersion: string;
+  log?: Logger;
+  /** Waits between retries; tests pass a fake. */
+  sleep?: (ms: number) => Promise<void>;
+  /** Per-request timeout. Default 10 s. */
+  timeoutMs?: number;
+  /** Attempts per call, the first included. Default 3. */
+  attempts?: number;
+  /** First retry delay, doubled each retry. Default 250 ms. */
+  backoffMs?: number;
+  /** Longest wait between retries, Retry-After included. Default 10 s. */
+  maxBackoffMs?: number;
+  /** Failed calls in a row that open the breaker. Default 5. */
+  breakerThreshold?: number;
+  /** How long an open breaker keeps calls away. Default 30 s. */
+  breakerCooldownMs?: number;
+}
+
+/** The agreed contract: the version on every call, and what the engine offers. */
+export interface EngineSession {
+  contract_version: number;
+  engine_version: string;
+  capabilities: EngineCapability[];
+}
+
+export type BreakerState = 'closed' | 'open' | 'half_open';
+
+/** What the health row shows: the probe (engineHealthStatus reads it) and one line about it. */
+export interface EngineCheck extends EngineProbe {
+  detail: string;
+  engine_version: string | null;
+}
+
+interface Call<T> {
+  method: 'GET' | 'POST';
+  path: string;
+  body?: unknown;
+  response: z.ZodType<T>;
+  /** Skip the breaker and retries: the health probe sees the engine as it is. */
+  probe?: boolean;
+}
+
+export class EngineClient {
+  private session: EngineSession | null = null;
+  private helloing: Promise<EngineSession> | null = null;
+  private failures = 0;
+  private openUntil = 0;
+  private readonly timeoutMs: number;
+  private readonly attempts: number;
+  private readonly backoffMs: number;
+  private readonly maxBackoffMs: number;
+  private readonly threshold: number;
+  private readonly cooldownMs: number;
+  private readonly sleep: (ms: number) => Promise<void>;
+
+  constructor(private readonly o: EngineClientOptions) {
+    this.timeoutMs = o.timeoutMs ?? 10_000;
+    this.attempts = Math.max(1, o.attempts ?? 3);
+    this.backoffMs = o.backoffMs ?? 250;
+    this.maxBackoffMs = o.maxBackoffMs ?? 10_000;
+    this.threshold = Math.max(1, o.breakerThreshold ?? 5);
+    this.cooldownMs = o.breakerCooldownMs ?? 30_000;
+    this.sleep = o.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+  }
+
+  get enabled(): boolean {
+    return this.o.settings().enabled;
+  }
+
+  /** The agreed contract; null until the first call (or after the engine forgot it). */
+  get agreed(): EngineSession | null {
+    return this.session;
+  }
+
+  breaker(): BreakerState {
+    if (this.failures < this.threshold) return 'closed';
+    return this.now() < this.openUntil ? 'open' : 'half_open';
+  }
+
+  /** Agrees on a contract version (POST /hello); later calls reuse it until the engine says it doesn't know it. */
+  hello(): Promise<EngineSession> {
+    if (this.session) return Promise.resolve(this.session);
+    this.helloing ??= this.doHello().finally(() => {
+      this.helloing = null;
+    });
+    return this.helloing;
+  }
+
+  /** Sends action facts, at most ENGINE_MAX_FACTS_PER_BATCH. Safe to retry: the engine skips ids it has. */
+  ingestFacts(facts: readonly ActionFact[]): Promise<IngestFactsResponse> {
+    if (!facts.length) return Promise.resolve({ accepted: 0, duplicates: 0 });
+    if (facts.length > ENGINE_MAX_FACTS_PER_BATCH)
+      throw new RangeError(`at most ${ENGINE_MAX_FACTS_PER_BATCH} facts per batch, got ${facts.length}`);
+    return this.call({ method: 'POST', path: '/facts', body: { facts }, response: IngestFactsResponse });
+  }
+
+  /** One page of a project's leads after `cursor` (null = from the start). */
+  leads(projectId: string, cursor: string | null, limit = 100): Promise<LeadPage> {
+    const q = new URLSearchParams({ project_id: projectId, limit: String(limit) });
+    if (cursor) q.set('cursor', cursor);
+    return this.call({ method: 'GET', path: `/leads?${q}`, response: LeadPage });
+  }
+
+  createPlan(req: CreatePlanRequest): Promise<VerifyPlan> {
+    return this.call({ method: 'POST', path: '/plans', body: req, response: VerifyPlan });
+  }
+
+  recordAttempt(planId: string, attempt: VerifyAttempt): Promise<void> {
+    return this.call({ method: 'POST', path: `/plans/${enc(planId)}/attempts`, body: attempt, response: Ok }).then(() => {});
+  }
+
+  roundEnded(planId: string, req: RoundEndedRequest): Promise<PlanNextStep> {
+    return this.call({ method: 'POST', path: `/plans/${enc(planId)}/rounds`, body: req, response: PlanNextStep });
+  }
+
+  report(planId: string): Promise<VerifyReport> {
+    return this.call({ method: 'GET', path: `/plans/${enc(planId)}/report`, response: VerifyReport });
+  }
+
+  /**
+   * The health row's probe: hello when not agreed yet, then GET /health, once each, past the breaker (a probe that
+   * gets an answer closes it). Never throws.
+   */
+  async check(): Promise<EngineCheck> {
+    const s = this.o.settings();
+    const base = { enabled: s.enabled, engine_version: null };
+    if (!s.enabled) return { ...base, health: null, reachable: false, detail: 'engine disabled' };
+    try {
+      const agreed = this.session ?? (await this.doHello(true));
+      const h = await this.call({ method: 'GET', path: '/health', response: EngineHealth, probe: true });
+      if (h.contract_version !== agreed.contract_version) {
+        // The engine restarted on another version: agree again on the next call.
+        this.session = null;
+      }
+      return {
+        enabled: true,
+        reachable: true,
+        health: h.status,
+        contract_version: agreed.contract_version,
+        engine_version: h.engine_version,
+        detail: `${h.status}: ${h.detail || 'no detail'} (engine ${h.engine_version}, contract v${agreed.contract_version})`,
+      };
+    } catch (e) {
+      const err = asCallError(e);
+      if (err.code === 'no_common_version')
+        return { ...base, enabled: true, reachable: true, health: null, contract_version: null, detail: err.message };
+      return { ...base, enabled: true, reachable: false, health: null, detail: err.message };
+    }
+  }
+
+  private async doHello(probe = false): Promise<EngineSession> {
+    const body: EngineHello = {
+      contract_version: ENGINE_CONTRACT_VERSION,
+      supported_versions: [...SUPPORTED_ENGINE_CONTRACT_VERSIONS],
+      control_version: this.o.controlVersion,
+    };
+    let r: EngineHelloResponse;
+    try {
+      r = await this.call({ method: 'POST', path: '/hello', body, response: EngineHelloResponse, hello: true, probe });
+    } catch (e) {
+      const err = asCallError(e);
+      if (err.code === 'version_unsupported') throw noCommonVersion(err.message);
+      throw err;
+    }
+    const v = negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, r.supported_versions);
+    if (v === null || !SUPPORTED_ENGINE_CONTRACT_VERSIONS.some((x) => x === r.contract_version))
+      throw noCommonVersion(
+        `the engine speaks contract ${r.supported_versions.join(', ')}; control speaks ${SUPPORTED_ENGINE_CONTRACT_VERSIONS.join(', ')}`,
+      );
+    this.session = { contract_version: r.contract_version, engine_version: r.engine_version, capabilities: r.capabilities };
+    this.o.log?.('info', 'engine contract agreed', {
+      contract_version: r.contract_version,
+      engine_version: r.engine_version,
+      capabilities: r.capabilities,
+    });
+    return this.session;
+  }
+
+  private async call<T>(c: Call<T> & { hello?: boolean }): Promise<T> {
+    const s = this.o.settings();
+    if (!s.enabled || !s.url || !s.token_ref) throw new EngineCallError('disabled', 'the engine is disabled in control’s config');
+    const token = this.o.resolveToken(s.token_ref);
+    if (!token) throw new EngineCallError('no_token', `the engine token ${s.token_ref} is not set`);
+    if (!c.probe && this.breaker() === 'open')
+      throw new EngineCallError(
+        'circuit_open',
+        `the engine failed ${this.failures} calls in a row; resting until ${new Date(this.openUntil).toISOString()}`,
+      );
+    const attempts = c.probe ? 1 : this.attempts;
+    let rehello = !c.hello;
+    // A failed hello throws its own error: it was retried (and counted) as a call of its own.
+    let version = c.hello ? null : (await this.hello()).contract_version;
+    for (let i = 0; ; i++) {
+      try {
+        const out = await this.once(s.url, token, version, c);
+        this.ok();
+        return out;
+      } catch (e) {
+        const err = asCallError(e);
+        // The engine no longer knows the agreed version (it restarted, or was upgraded): agree again, once.
+        if (err.code === 'version_unsupported' && rehello) {
+          rehello = false;
+          this.session = null;
+          version = (await this.hello()).contract_version;
+          i--;
+          continue;
+        }
+        if (!err.transient || err.code === 'circuit_open' || i + 1 >= attempts) {
+          if (err.transient) this.fail();
+          throw err;
+        }
+        await this.sleep(this.delay(i, err));
+      }
+    }
+  }
+
+  private async once<T>(baseUrl: string, token: string, version: number | null, c: Call<T>): Promise<T> {
+    const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: 'application/json' };
+    if (version !== null) headers[ENGINE_CONTRACT_HEADER] = String(version);
+    if (c.body !== undefined) headers['content-type'] = 'application/json';
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    let res: Response;
+    try {
+      res = await this.o.fetch(joinUrl(baseUrl, c.path), {
+        method: c.method,
+        headers,
+        ...(c.body !== undefined ? { body: JSON.stringify(c.body) } : {}),
+        signal: ctl.signal,
+        redirect: 'error',
+      });
+    } catch (e) {
+      if (ctl.signal.aborted) throw new EngineCallError('timeout', `${c.method} ${c.path}: no answer within ${this.timeoutMs} ms`);
+      throw new EngineCallError('network', `${c.method} ${c.path}: ${(e as Error).message ?? String(e)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+    const text = await readText(res, ctl);
+    if (!res.ok) throw errorFrom(res, text, c);
+    let json: unknown;
+    try {
+      json = text === '' ? undefined : JSON.parse(text);
+    } catch {
+      throw new EngineCallError('bad_response', `${c.method} ${c.path}: the answer is not JSON`, res.status);
+    }
+    const parsed = c.response.safeParse(json);
+    if (!parsed.success)
+      throw new EngineCallError('bad_response', `${c.method} ${c.path}: ${z.prettifyError(parsed.error).split('\n')[0]}`, res.status);
+    return parsed.data;
+  }
+
+  private delay(i: number, err: EngineCallError): number {
+    const backoff = this.backoffMs * 2 ** i;
+    const asked = err.retryAfterS !== null ? err.retryAfterS * 1000 : 0;
+    return Math.min(this.maxBackoffMs, Math.max(backoff, asked));
+  }
+
+  private ok(): void {
+    if (this.failures >= this.threshold) this.o.log?.('info', 'engine answers again: circuit closed');
+    this.failures = 0;
+    this.openUntil = 0;
+  }
+
+  private fail(): void {
+    this.failures++;
+    if (this.failures >= this.threshold) {
+      if (this.failures === this.threshold)
+        this.o.log?.('warn', 'engine circuit open', { failures: this.failures, cooldown_ms: this.cooldownMs });
+      this.openUntil = this.now() + this.cooldownMs;
+    }
+  }
+
+  private now(): number {
+    return this.o.clock.now().getTime();
+  }
+}
+
+const Ok = z.object({ ok: z.literal(true) });
+
+const enc = encodeURIComponent;
+
+/** The base URL may carry a path (`https://host/base`); routes go under it. */
+function joinUrl(base: string, path: string): string {
+  return `${base.replace(/\/+$/, '')}${ENGINE_API_PREFIX}${path}`;
+}
+
+/** Answers above this are cut off: an engine answer is a page of leads at most. */
+const MAX_BODY = 16 * 1024 * 1024;
+
+async function readText(res: Response, ctl: AbortController): Promise<string> {
+  const len = Number(res.headers.get('content-length') ?? 0);
+  if (len > MAX_BODY) {
+    ctl.abort();
+    throw new EngineCallError('bad_response', `the answer is ${len} bytes, more than ${MAX_BODY}`, res.status);
+  }
+  try {
+    const t = await res.text();
+    if (t.length > MAX_BODY) throw new EngineCallError('bad_response', `the answer is more than ${MAX_BODY} bytes`, res.status);
+    return t;
+  } catch (e) {
+    if (e instanceof EngineCallError) throw e;
+    throw new EngineCallError('network', `the answer was cut off: ${(e as Error).message}`, res.status);
+  }
+}
+
+function errorFrom(res: Response, text: string, c: Call<unknown>): EngineCallError {
+  const ra = res.headers.get('retry-after');
+  const retryAfterS = ra && /^\d+$/.test(ra.trim()) ? Number(ra.trim()) : null;
+  let body: EngineError | null = null;
+  try {
+    const p = EngineError.safeParse(JSON.parse(text));
+    body = p.success ? p.data : null;
+  } catch {
+    body = null;
+  }
+  const code: EngineCallErrorCode = body?.error.code ?? codeOfStatus(res.status);
+  const msg = body ? body.error.message : `HTTP ${res.status}`;
+  return new EngineCallError(code, `${c.method} ${c.path}: ${code}: ${msg}`, res.status, retryAfterS);
+}
+
+function codeOfStatus(status: number): EngineCallErrorCode {
+  if (status === 401 || status === 403) return 'unauthorized';
+  if (status === 404) return 'not_found';
+  if (status === 409) return 'conflict';
+  if (status === 503 || status === 429) return 'unavailable';
+  if (status >= 500) return 'internal';
+  return 'bad_request';
+}
+
+function asCallError(e: unknown): EngineCallError {
+  return e instanceof EngineCallError ? e : new EngineCallError('internal', (e as Error)?.message ?? String(e));
+}
+
+const noCommonVersion = (msg: string) => new EngineCallError('no_common_version', `no common contract version: ${msg}`);
