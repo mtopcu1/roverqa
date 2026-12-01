@@ -129,6 +129,7 @@ export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFac
       acted_at: iso(f.zero),
       first_reaction_at: s.firstReactionMs === null ? null : iso(f.zero + s.firstReactionMs),
       settled_at: ok ? iso(f.zero + s.settledMs) : null,
+      ...(s.firstLookMs !== undefined && s.firstReactionMs !== null ? { first_look_at: iso(f.zero + s.firstLookMs) } : {}),
     },
     settle: s.result,
     outcome: ok ? f.outcome : null,
