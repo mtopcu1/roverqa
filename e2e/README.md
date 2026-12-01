@@ -23,7 +23,7 @@ flowchart LR
 bash e2e/run.sh
 ```
 
-You should see `14 passed` after several minutes once the images are built. `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640` for slot 0, password in `e2e/e2e.env`).
+You should see `14 passed` after about 6 minutes once the images are built (the verdict tests wait for real verification jobs: about 4 of those minutes). `KEEP=1 bash e2e/run.sh` leaves the stack running (dashboard on `http://localhost:18640` for slot 0, password in `e2e/e2e.env`).
 
 > [!NOTE]
 > The first run needs Chromium for Playwright: `pnpm --filter @roverqa/e2e exec playwright install chromium`.
@@ -60,7 +60,7 @@ flowchart LR
 
 ## In CI
 
-The `e2e` job runs in the merge queue and on pull requests with the `e2e` label. On GitHub-hosted runners it takes 3 to 4 minutes: images from the layer cache, then the stack, then the tests. Why: [D12](../docs/reference/decisions/D12.md).
+The `e2e` job runs in the merge queue and on pull requests with the `e2e` label. On GitHub-hosted runners it takes 7 to 8 minutes: images from the layer cache, then the stack, then the tests. Why: [D12](../docs/reference/decisions/D12.md).
 
 ```mermaid
 flowchart LR
@@ -72,9 +72,9 @@ flowchart LR
 
 | Workflow | When | Layer cache | Typical time |
 |---|---|---|---|
-| `ci.yml`, job `e2e` | merge queue, `e2e` label | reads | 3 to 4 min |
+| `ci.yml`, job `e2e` | merge queue, `e2e` label | reads | 7 to 8 min |
 | `e2e-cache.yml` | push to main, by hand | writes | under 1 min warm, about 4 min cold |
-| `e2e-nightly.yml` | daily, by hand | none (`E2E_FRESH=1`) | about 7 min |
+| `e2e-nightly.yml` | daily, by hand | none (`E2E_FRESH=1`) | about 11 min |
 
 Run the nightly by hand, for example after a base image bump (bash, any machine with an authenticated `gh`):
 
