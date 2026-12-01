@@ -253,7 +253,7 @@ flowchart LR
 
 | Part | File | What it does |
 |---|---|---|
-| Hands interface | `hands/index.ts`, `hands/types.ts` | What both callers get: `act`, `locate`, `capture`, `peek`, `look`, `watch`, `waitForScreen`, `clickAgain`, `timing`, `isTimed`, `setup` |
+| Hands interface | `hands/index.ts`, `hands/types.ts` | What both callers get: `act`, `locate`, `capture`, `peek`, `look`, `watch`, `settle`, `waitForScreen`, `clickAgain`, `timing`, `isTimed`, `setup`, `fact` |
 | Shared hands | `hands/hands.ts` | The one implementation: locating with a retry, the first look after an act, the grace poll, the response timing |
 | Browser port | `hands/port.ts` | The raw browser, one call per Midscene or Playwright operation; tests use fakes |
 | Web port | `hands/browser.ts` | Midscene `aiAct` / `aiLocate` on Playwright Chromium, navigation guard, flow replay |
@@ -274,6 +274,10 @@ Callers judge: did the act do what it was meant to, is the symptom there. The ha
 | Small targets | Deep-locate (a cropped second pass) for targets under 50 px, with `vision_cost.crop_when_region_known` on. The replay asks for it too. | `BrowserHands.locate`, [Deep-locate](#deep-locate) |
 | A typed value that did not stick | Reported on the act that typed it (`typedMismatches`). A planned act fails; a replay goes on, and a replay that saw no symptom is inconclusive. | `SharedHands.act`, `takeTypedMismatches` |
 | Same screen | dHash distance ≤ 12 (`SAME_SCREEN_PHASH_DISTANCE`): navigation in a plan, a replaced screen, the replay's screen checks. | `hands/screen.ts` |
+| Settle | After the first change, look every 250 ms until the screen is still for 500 ms (`SETTLE_QUIET_MS`): `settled`. Still changing at the end of the grace period: `not_settled`. No change: `no_reaction`. Runs after the grace logic and changes none of its numbers. | `SharedHands.settle`, `ActRun.settle` |
+| Action fact | One `action.fact` per act, after its `step` ([engine contract](engine-contract.md#action-fact)): the action by content description, before and settled frames, input moment, first reaction, settle. A fact that breaks the contract is dropped and logged; the act goes on. | `hands/fact.ts`, `SharedHands.fact` |
+
+The replayer also sends live `repro.progress` (reset, setup, replay or AI steps per step, brain, check) for the finding's page. It doesn't send action facts yet: a repro job has no session. The engine's replay (RAVE plans) sends them with `source: replay`.
 
 > [!NOTE]
 > The old paths under `agent/src/runtime/` and `agent/src/repro/replay.ts` re-export from `hands/`, so existing tests import them unchanged. New code imports `hands/index.js`.
@@ -290,5 +294,6 @@ Callers judge: did the act do what it was meant to, is the symptom there. The ha
 | `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
 | Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |
 | With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
+| `action fact dropped: …` in control's log | The fact broke the contract (often a browser viewport below 320×240). The act ran as usual; fix the viewport in the project settings. |
 | A replay times a response differently from discovery | Both must go through `hands/`. Check the caller doesn't call the browser port directly for the act, the first look or the grace poll. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |

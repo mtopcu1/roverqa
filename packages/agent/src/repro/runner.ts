@@ -11,6 +11,7 @@ import {
   type LocatedAction,
   type ReplayAction,
   type ReproAttempt,
+  type ReproPhase,
   type ReproResponse,
   type ReproStep,
   type UsageRecord,
@@ -152,6 +153,8 @@ export class ReproRunner {
   private beforeTrigger: Shot | null = null;
   /** Change symptoms: the "before" image, right after the step marked `capture_before` (else `beforeTrigger`). */
   private captured: Shot | null = null;
+  /** The attempt in progress (0-based), for `repro.progress`. */
+  private attemptIndex = 0;
   /** Where the current attempt's content-located actions landed (data only). */
   private located: LocatedAction[] = [];
   /** The trigger's measured response in the current attempt (plans with a response_check). */
@@ -333,6 +336,8 @@ export class ReproRunner {
     for (let i = 0; i < path.length; i++) {
       if (this.d.isStopped?.()) return { ok: false, at: i, why: 'stopped' };
       const s = path[i]!;
+      const phase = s.role === 'preamble' ? 'setup' : aiFrom !== null && i >= aiFrom ? 'ai_steps' : 'replay';
+      this.progress(phase, i, path.length, s.expected_screen_name ?? null);
       if (s.trigger) {
         // The route has to end on the screen the trigger was recorded on; anywhere else proves nothing.
         const want = s.from_screen?.phash ?? null;
@@ -367,7 +372,9 @@ export class ReproRunner {
 
   /** Sign in on a fresh app (the plan's setup preamble) before a brain-guided attempt. Returns an error, or null. */
   private async signIn(h: Driver): Promise<string | null> {
-    for (const s of this.plan.setup ?? []) {
+    const setup = this.plan.setup ?? [];
+    for (const [i, s] of setup.entries()) {
+      this.progress('setup', i, setup.length, s.expected_screen_name ?? null);
       const before = await h.port.screenshot().catch(() => null);
       let err = await this.runStep(h, s, false, -1).catch((e: Error) => e.message);
       // A sign-in field that moved: once more as an AI step.
@@ -504,6 +511,7 @@ export class ReproRunner {
    * question, where an unchanged screen is the evidence.
    */
   private async check(h: Driver): Promise<Attempt['vision_check']> {
+    this.progress('check');
     const now = await h.peek();
     const png = now.png;
     const shot = now.ref;
@@ -533,7 +541,23 @@ export class ReproRunner {
     return r.check;
   }
 
+  /** Live progress for the finding's page (`repro.progress`, not durable). */
+  private progress(phase: ReproPhase, step: number | null = null, steps = 0, expected: string | null = null): void {
+    const a = this.d.assignment;
+    this.d.link.sendProgress?.({
+      job_id: a.job.id,
+      finding_id: this.plan.finding_id,
+      attempt: this.attemptIndex,
+      attempts: this.plan.attempts,
+      phase,
+      step,
+      steps,
+      expected_screen: expected,
+    });
+  }
+
   private async fresh(): Promise<Driver> {
+    this.progress('reset');
     await (this.d.resetApp ?? defaultResetApp)(this.plan.reset);
     // The attempt's one credential seam: references in and out, and every screenshot (evidence, vision checks, the
     // brain-guided fallback on the same browser) with typed credential fields blurred, as in a discovery session.
@@ -554,6 +578,7 @@ export class ReproRunner {
    * (broken) brain, signed in first. A break with nothing left to try is `inconclusive` with the reason.
    */
   async attempt(index: number): Promise<Attempt> {
+    this.attemptIndex = index;
     const started = nowIso();
     const base = { id: newId('reproAttempt'), job_id: this.d.assignment.job.id, index, started_at: started };
     const done = (p: Pick<Attempt, 'mode' | 'note' | 'outcome' | 'failed_at_step' | 'vision_check' | 'response' | 'reason'>): Attempt => ({
@@ -577,6 +602,7 @@ export class ReproRunner {
       // A fresh app is signed out: sign in before the brain starts, as the reporting session did.
       const signedOut = await this.signIn(h);
       if (signedOut) return done({ ...brain, note: signedOut, outcome: 'inconclusive', reason: SIGN_IN_FAILED });
+      this.progress('brain');
       const b = await this.brain!.run(h.port, this.plan);
       if (!b.ok)
         return done({

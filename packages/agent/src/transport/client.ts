@@ -15,6 +15,7 @@ import {
   HEARTBEAT_MAX_MS,
   HEARTBEAT_MIN_MS,
   PROTOCOL_VERSION,
+  type ReproProgress,
   RPC_METHODS,
   type RpcMethod,
   type RpcParams,
@@ -319,6 +320,18 @@ export class ControlClient extends EventEmitter {
       ts: new Date().toISOString(),
       type: 'log',
       payload: { level, message, job_id: jobId },
+    });
+  }
+
+  /** Live repro progress (not durable: a lost one is replaced by the next). */
+  sendProgress(progress: ReproProgress): void {
+    if (!this.online) return;
+    this.sendRaw({
+      v: PROTOCOL_VERSION,
+      id: `progress-${ulid()}`,
+      ts: new Date().toISOString(),
+      type: 'repro.progress',
+      payload: progress,
     });
   }
 
