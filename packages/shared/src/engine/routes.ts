@@ -1,0 +1,144 @@
+// The engine's HTTP routes (docs/reference/engine-contract.md#routes): served by the engine, called by control only.
+// The engine never calls control back; it reads frames from control's blob store by sha256 like any API client.
+// `pnpm gen:openapi` writes them to engine-openapi.json, separate from control's own openapi.json.
+import { z } from 'zod';
+import type { RouteDef } from '../api.js';
+import { id, named, Pagination, Timestamp } from '../common.js';
+import { SuspectReport } from '../protocol.js';
+import { ActionFact } from './action-fact.js';
+import { Lead } from './lead.js';
+import { RavePlan } from './rave-plan.js';
+import { RaveAttempt, RaveReport } from './rave-report.js';
+import { ENGINE_API_PREFIX, EngineHealth, EngineHello, EngineHelloResponse } from './service.js';
+
+/** Up to this many facts per POST /facts call. */
+export const ENGINE_MAX_FACTS_PER_BATCH = 500;
+
+export const IngestFactsRequest = named(
+  'IngestFactsRequest',
+  z.object({ facts: z.array(ActionFact).min(1).max(ENGINE_MAX_FACTS_PER_BATCH) }),
+);
+export type IngestFactsRequest = z.infer<typeof IngestFactsRequest>;
+
+/** How many facts were new; re-sent ones (same id) are skipped, so a retried batch is safe. */
+export const IngestFactsResponse = named(
+  'IngestFactsResponse',
+  z.object({ accepted: z.number().int().nonnegative(), duplicates: z.number().int().nonnegative() }),
+);
+export type IngestFactsResponse = z.infer<typeof IngestFactsResponse>;
+
+export const LeadPage = named('LeadPage', z.object({ items: z.array(Lead), page: Pagination }));
+export type LeadPage = z.infer<typeof LeadPage>;
+
+/** Control asks for a plan to verify a suspect: an engine lead, or a suspect an agent raised. */
+export const CreatePlanRequest = named(
+  'CreatePlanRequest',
+  z.object({
+    suspect: SuspectReport,
+    /** The app to replay on (control knows the instances and the reset). */
+    target: RavePlan.shape.target,
+    limits: RavePlan.shape.limits,
+  }),
+);
+export type CreatePlanRequest = z.infer<typeof CreatePlanRequest>;
+
+/** Control tells the engine a replay job ended, so it can judge the round. */
+export const RoundEndedRequest = named(
+  'RoundEndedRequest',
+  z.object({
+    strategy: z.number().int().nonnegative(),
+    job_id: id('job'),
+    /** `lost`: the job vanished (agent gone, deadline). Never read as "not reproduced". */
+    job_end: z.enum(['completed', 'failed', 'cancelled', 'lost']),
+    ended_at: Timestamp,
+  }),
+);
+export type RoundEndedRequest = z.infer<typeof RoundEndedRequest>;
+
+/** What control does next for a plan: queue a replay job for another strategy, or take the report. */
+export const PlanNextStep = named(
+  'PlanNextStep',
+  z.discriminatedUnion('next', [
+    z.object({ next: z.literal('run_strategy'), strategy: z.number().int().nonnegative() }),
+    z.object({ next: z.literal('done'), report: RaveReport }),
+  ]),
+);
+export type PlanNextStep = z.infer<typeof PlanNextStep>;
+
+const Ok = named('EngineOk', z.object({ ok: z.literal(true) }));
+const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;
+const planParams = z.object({ plan_id: id('ravePlan') });
+
+export const ENGINE_ROUTES = [
+  {
+    method: 'post',
+    path: e('/hello'),
+    operationId: 'engineHello',
+    summary: 'Agree on a contract version',
+    tag: 'engine',
+    body: EngineHello,
+    response: EngineHelloResponse,
+  },
+  { method: 'get', path: e('/health'), operationId: 'engineHealth', summary: 'Engine health', tag: 'engine', response: EngineHealth },
+  {
+    method: 'post',
+    path: e('/facts'),
+    operationId: 'engineIngestFacts',
+    summary: 'Send a batch of action facts',
+    tag: 'engine',
+    body: IngestFactsRequest,
+    response: IngestFactsResponse,
+  },
+  {
+    method: 'get',
+    path: e('/leads'),
+    operationId: 'engineListLeads',
+    summary: 'Leads raised since a cursor',
+    tag: 'engine',
+    query: z.object({
+      project_id: id('project'),
+      cursor: z.string().optional(),
+      limit: z.coerce.number().int().min(1).max(500).default(100),
+    }),
+    response: LeadPage,
+  },
+  {
+    method: 'post',
+    path: e('/plans'),
+    operationId: 'engineCreatePlan',
+    summary: 'Plan the verification of a suspect',
+    tag: 'engine',
+    body: CreatePlanRequest,
+    response: RavePlan,
+    status: 201,
+  },
+  {
+    method: 'post',
+    path: e('/plans/{plan_id}/attempts'),
+    operationId: 'engineRecordAttempt',
+    summary: 'Record one replay attempt',
+    tag: 'engine',
+    params: planParams,
+    body: RaveAttempt,
+    response: Ok,
+  },
+  {
+    method: 'post',
+    path: e('/plans/{plan_id}/rounds'),
+    operationId: 'engineRoundEnded',
+    summary: 'A replay job ended: judge its round',
+    tag: 'engine',
+    params: planParams,
+    body: RoundEndedRequest,
+    response: PlanNextStep,
+  },
+  {
+    method: 'get',
+    path: e('/plans/{plan_id}/report'),
+    operationId: 'engineGetReport',
+    summary: 'The report of a finished plan',
+    tag: 'engine',
+    params: planParams,
+    response: RaveReport,
+  },
+] as const satisfies readonly RouteDef[];

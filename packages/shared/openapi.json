@@ -8446,6 +8446,108 @@
         ],
         "additionalProperties": false
       },
+      "CreatePlanRequest": {
+        "type": "object",
+        "properties": {
+          "suspect": {
+            "$ref": "#/components/schemas/SuspectReport"
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "project_id": {
+                "type": "string",
+                "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "reset": {
+                "type": "object",
+                "properties": {
+                  "url": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "format": "uri"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "command": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "url",
+                  "command"
+                ],
+                "additionalProperties": false
+              },
+              "viewport": {
+                "$ref": "#/components/schemas/Viewport"
+              },
+              "app_version": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "project_id",
+              "url",
+              "reset",
+              "viewport",
+              "app_version"
+            ],
+            "additionalProperties": false
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "deadline_at": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "max_host_load": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "deadline_at",
+              "max_host_load"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "suspect",
+          "target",
+          "limits"
+        ],
+        "additionalProperties": false
+      },
       "CreateProjectRequest": {
         "type": "object",
         "properties": {
@@ -9117,6 +9219,178 @@
           "rowid",
           "model",
           "dims"
+        ],
+        "additionalProperties": false
+      },
+      "EngineCapability": {
+        "type": "string",
+        "enum": [
+          "action_facts",
+          "leads",
+          "rave_plans",
+          "rave_reports"
+        ]
+      },
+      "EngineError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "bad_request",
+                  "unauthorized",
+                  "not_found",
+                  "conflict",
+                  "version_unsupported",
+                  "unavailable",
+                  "internal"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {},
+              "request_id": {
+                "type": "string"
+              },
+              "supported_versions": {
+                "type": "array",
+                "items": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                }
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "error"
+        ],
+        "additionalProperties": false
+      },
+      "EngineHealth": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/EngineHealthState"
+          },
+          "contract_version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "engine_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "detail": {
+            "type": "string"
+          },
+          "checked_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "status",
+          "contract_version",
+          "engine_version",
+          "detail",
+          "checked_at"
+        ],
+        "additionalProperties": false
+      },
+      "EngineHealthState": {
+        "type": "string",
+        "enum": [
+          "ok",
+          "degraded",
+          "down"
+        ]
+      },
+      "EngineHello": {
+        "type": "object",
+        "properties": {
+          "contract_version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "supported_versions": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "control_version": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "contract_version",
+          "supported_versions",
+          "control_version"
+        ],
+        "additionalProperties": false
+      },
+      "EngineHelloResponse": {
+        "type": "object",
+        "properties": {
+          "contract_version": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "supported_versions": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "engine_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "capabilities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EngineCapability"
+            }
+          }
+        },
+        "required": [
+          "contract_version",
+          "supported_versions",
+          "engine_version",
+          "capabilities"
+        ],
+        "additionalProperties": false
+      },
+      "EngineOk": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
         ],
         "additionalProperties": false
       },
@@ -12447,6 +12721,43 @@
         ],
         "additionalProperties": false
       },
+      "IngestFactsRequest": {
+        "type": "object",
+        "properties": {
+          "facts": {
+            "minItems": 1,
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActionFact"
+            }
+          }
+        },
+        "required": [
+          "facts"
+        ],
+        "additionalProperties": false
+      },
+      "IngestFactsResponse": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "duplicates": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "accepted",
+          "duplicates"
+        ],
+        "additionalProperties": false
+      },
       "InputClass": {
         "type": "string",
         "enum": [
@@ -13391,6 +13702,25 @@
             "additionalProperties": false
           }
         ]
+      },
+      "LeadPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Lead"
+            }
+          },
+          "page": {
+            "$ref": "#/components/schemas/Pagination"
+          }
+        },
+        "required": [
+          "items",
+          "page"
+        ],
+        "additionalProperties": false
       },
       "LiveEvent": {
         "oneOf": [
@@ -14927,6 +15257,46 @@
           "waiting",
           "queued",
           "control"
+        ]
+      },
+      "PlanNextStep": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "run_strategy"
+              },
+              "strategy": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "next",
+              "strategy"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "done"
+              },
+              "report": {
+                "$ref": "#/components/schemas/RaveReport"
+              }
+            },
+            "required": [
+              "next",
+              "report"
+            ],
+            "additionalProperties": false
+          }
         ]
       },
       "Point": {
@@ -17943,6 +18313,39 @@
           "grace_ms",
           "check_ms",
           "slow_response_ms"
+        ],
+        "additionalProperties": false
+      },
+      "RoundEndedRequest": {
+        "type": "object",
+        "properties": {
+          "strategy": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "job_end": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "failed",
+              "cancelled",
+              "lost"
+            ]
+          },
+          "ended_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "strategy",
+          "job_id",
+          "job_end",
+          "ended_at"
         ],
         "additionalProperties": false
       },
