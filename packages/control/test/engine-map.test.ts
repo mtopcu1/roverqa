@@ -3,6 +3,7 @@
 // to the engine's, and map edits and boot upgrades are off. With the engine off nothing changes.
 import type { EngineSteerItem, ScreenObservation, Transition } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { HELLO_REFRESH_MS } from '../src/engine/client.js';
 import { seedFixtures } from '../src/seed.js';
 import { all, observationFromRow, one, type RowOf } from '../src/store/rows.js';
 import { ManualClock } from '../src/util/clock.js';
@@ -91,6 +92,18 @@ describe('engine map: an engine without the map capability (an older one)', () =
     expect(engine.paths().filter((p) => p.includes('/map/'))).toEqual([]);
     // One hello, answered from the agreed contract after that.
     expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
+  });
+
+  it('switches to the engine’s map once a renewed hello lists the map, without a restart', async () => {
+    const { ctl, engine } = await setup();
+    engine.capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports'];
+    await ctl.engineMap.sync();
+    expect(ctl.engineMap.on).toBe(false);
+    engine.capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports', 'map'];
+    (ctl.clock as ManualClock).advance(HELLO_REFRESH_MS);
+    await ctl.engineMap.sync();
+    expect(ctl.engineMap.on).toBe(true);
+    expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(2);
   });
 });
 
