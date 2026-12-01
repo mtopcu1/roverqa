@@ -56,6 +56,9 @@ describe('engine contract version (C8)', () => {
       'steering',
       'warning_dismiss',
       'plan_deadline',
+      'effects',
+      'elements',
+      'revisits',
       'ruleset',
     ]);
   });

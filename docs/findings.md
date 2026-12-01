@@ -279,6 +279,9 @@ One line under every finding says where it is. The same text shows in **Findings
 | Control decides | `Checking duplicates`, `Filing` |
 | Out of the pipeline | `Confirmed · direct path · layer 2, recorded cause`, `Filed · issue #12 · cause not found`, `Confirmed · direct path not computed yet` |
 | No attempt reached the trigger | `Inconclusive: couldn't get past sign-in`. A warning, not a verdict: the finding is retried later. |
+| A replay reached the trigger but couldn't decide | `Inconclusive: Replay of the full recorded path reached the step, but the rule check (r-dup) could not run on the replay screenshot`. When the engine gave its own reason, it follows after `the engine says:`. |
+
+Verification reasons are shown in plain words, and strategies by name (`full_path` reads **Full recorded path**). On the finding, **Details** under the reason holds the line exactly as control stored it; quote that one in a bug report.
 
 ### Reorder the queue
 
@@ -301,6 +304,8 @@ The finding keeps its priority: its later jobs (the next layer, a retry) queue a
 ### Watch a repro live
 
 1. **Open Queue** and click **Watch live** on a running finding (running explore and discovery jobs have it too). The **Live feed** opens on its agent.
+
+   Once the job's session is over, or its agent is no longer connected, the button says **Watch replay** and opens the session in the player on **Runs**. A finding's page has the same button. With no job running, it replays the session the finding was reported in.
 2. **Read the header** above the screenshots:
 
    | Row | Shows |

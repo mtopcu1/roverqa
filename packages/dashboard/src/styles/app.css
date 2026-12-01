@@ -3182,6 +3182,22 @@ fieldset.seg {
   margin: 12px 0 0;
 }
 
+.raw-reason {
+  margin-top: 4px;
+}
+
+.raw-reason summary {
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.raw-reason code {
+  display: block;
+  margin-top: 4px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* ------------------------------------------------------------------ queue */
 
 .queue {

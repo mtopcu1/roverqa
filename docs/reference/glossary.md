@@ -85,6 +85,7 @@ One term per concept, used the same way in every doc, the dashboard and the code
 | **Status line** | One line saying where a finding is: in the pipeline (`Queued · position 4`, `Repro · layer 1 · attempt 2/3 · running on agent-1`), else its status and direct path. [findings.md](../findings.md#the-status-line) |
 | **Queue** | Findings waiting for an agent, in the order agents take them. Reorder with **↑** / **↓** / **Run next**. [findings.md](../findings.md#reorder-the-queue) |
 | **Watch live** | Opens the **Live feed** on the agent running a job, with the finding's stage, layer, hypothesis and attempt above the screenshots. [findings.md](../findings.md#watch-a-repro-live) |
+| **Watch replay** | Opens a session that is over in the session player on **Runs**. **Watch live** becomes **Watch replay** once the job's session ends or its agent is no longer connected. [findings.md](../findings.md#watch-a-repro-live) |
 | **Hypothesis log** | Every candidate path the repro cause analysis tried, with its replay result. |
 | **Finding** | A suspect and its whole history: gate, repro, dedupe, issue (`fnd_…`). Statuses: [findings.md](findings.md#state-machine). |
 | **Duplicate** | A finding with the same trigger screen, the same kind of trigger step and the same symptom as an earlier one ([dedupe rules](findings.md#dedupe-and-known-limits)). |
