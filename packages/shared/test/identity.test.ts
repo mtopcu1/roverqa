@@ -9,6 +9,9 @@ import {
   normaliseTitle,
   overlaysMatch,
   projectKeyContext,
+  sameArea,
+  screenName,
+  screenNameArea,
 } from '../src/index.js';
 import type { ScreenDescription } from '../src/model/map.js';
 
@@ -83,5 +86,33 @@ describe('keyBucket: one string per screen, by the map rule', () => {
   });
   it('keeps a page and its overlay apart', () => {
     expect(keyBucket(key('task', 'list'))).not.toBe(keyBucket(key('task', 'list', 'edit')));
+  });
+});
+
+describe('one area and name rule for the agent and control', () => {
+  const key = (area: string, kind: ScreenDescription['screen_kind'], overlay: string | null = null) => ({ area, kind, overlay });
+  it('names a screen "Area › Kind [› overlay]" from its key', () => {
+    expect(screenName(key('tasks', 'list'))).toBe('Tasks › List');
+    expect(screenName(key('tasks', 'list', 'delete task'))).toBe('Tasks › List › delete task');
+    expect(screenName(key('sign-up', 'form'))).toBe('Sign-Up › Form');
+    expect(screenName(key(' ', 'empty-state'))).toBe('Unknown › Empty State');
+  });
+  it('the area of a name is its first part', () => {
+    expect(screenNameArea('Tasks › List › delete task')).toBe('Tasks');
+    expect(screenNameArea(screenName(key('team members', 'detail')))).toBe('Team Members');
+    expect(screenNameArea('')).toBe('');
+  });
+  it('one area: case, plurals and synonym groups fold, other words do not', () => {
+    expect(sameArea('Tasks', 'task')).toBe(true);
+    expect(sameArea(' Activities ', 'activity')).toBe(true);
+    expect(sameArea('Login', 'Sign In')).toBe(true);
+    expect(sameArea('Search Results', 'search')).toBe(true);
+    expect(sameArea('Tasks', 'Team')).toBe(false);
+    expect(sameArea('Status', 'Statu')).toBe(false);
+  });
+  it('a name built from a key is in the same area as the key', () => {
+    for (const area of ['tasks', 'sign in', 'team members', 'activities']) {
+      expect(sameArea(screenNameArea(screenName(key(area, 'list'))), area)).toBe(true);
+    }
   });
 });
