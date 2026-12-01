@@ -45,6 +45,8 @@ export interface FactInput {
   /** The input moment (hands clock, ms since the epoch). */
   zero: number;
   before: ImageRef;
+  /** An earlier frame of the same screen, `delay_ms` before `before` (the first act on a newly reached screen). */
+  baseline?: { image: ImageRef; delay_ms: number } | null;
   /** The settle's frame, stored (null when the act didn't happen). */
   after: ImageRef | null;
   settle: Settled;
@@ -109,6 +111,7 @@ export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFac
     located: a?.locate_prompt && a.center ? { prompt: a.locate_prompt, center: a.center, rect: a.rect ?? null, refined: f.refined } : null,
     act_status: f.status,
     before: f.before,
+    ...(f.baseline ? { baseline: f.baseline } : {}),
     after: ok ? f.after : null,
     timestamps: {
       acted_at: iso(f.zero),

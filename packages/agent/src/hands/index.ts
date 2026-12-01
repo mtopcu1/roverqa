@@ -10,6 +10,7 @@
 //
 // Callers judge (did the act do what it was meant to? is the symptom there?); the hands only perform and measure.
 
+export { baselineMsFromEnv, DEFAULT_BASELINE_MS } from './baseline.js';
 export { BrowserHands, replayEntry } from './browser.js';
 export { actionFact, type FactInput, type FactSink, factAction } from './fact.js';
 export { type ClickAgain, type ClickTarget, POINTER, SharedHands, type SharedHandsDeps } from './hands.js';

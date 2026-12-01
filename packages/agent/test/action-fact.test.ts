@@ -1,7 +1,7 @@
 // The C2 action fact (hands/fact.ts): one per act, built by the hands and sent by discovery as the durable
 // `action.fact` frame right after the act's `step`. A fake screen on a fake clock and a mocked vision endpoint.
 import { ActionFact, type SubStep } from '@roverqa/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { actionFact, type FactSink, factAction, type Settled } from '../src/hands/index.js';
 import { SessionHost } from '../src/host/session.js';
 import { imageRefFor } from '../src/image/png.js';
@@ -21,6 +21,7 @@ beforeAll(async () => {
   ).start();
 });
 afterAll(() => vision.stop());
+afterEach(() => vi.unstubAllEnvs());
 
 const sub = (over: Partial<SubStep>): SubStep => ({
   index: 0,
@@ -90,13 +91,13 @@ class LoggingLink extends FakeLink {
   }
 }
 
-function session(viewport = { width: 1280, height: 720 }) {
+function session(viewport = { width: 1280, height: 720 }, app?: (clock: { t: number }) => FakeHands) {
   const clock = { t: Date.parse('2026-12-01T10:00:00.000Z') };
   const link = new LoggingLink({ 'screen.identify': memoryMatcher().identify });
   const ctx = sessionContext({ mode: 'discovery', timeouts: { act_ms: 10_000, settle_ms: 600, grace_ms: 3000, slow_response_ms: 1000 } });
   const host = new SessionHost(
     ctx,
-    new TwoPart(clock, viewport),
+    app?.(clock) ?? new TwoPart(clock, viewport),
     new VisionClient(visionEndpoint(vision.url)),
     link,
     async (ms) => {
@@ -144,6 +145,55 @@ describe('discovery sends an action fact per act', () => {
     expect(f!.after!.sha256).toBe(imageRefFor(SCREENS.dialog).sha256);
     expect(link.blobs.has(f!.after!.sha256)).toBe(true);
     expect(f!.before_observation_id).toEqual(expect.stringMatching(/^obs_/));
+  });
+});
+
+/** An app whose screen doesn't change, with a counter in the corner that moves on its own every 200 ms. */
+class Ticking extends FakeHands {
+  constructor(
+    private readonly clock: { t: number },
+    override readonly viewport = { width: 1280, height: 720 },
+  ) {
+    super(SCREENS.list, []);
+  }
+  override async screenshot(): Promise<Buffer> {
+    return Math.floor(this.clock.t / 200) % 2 ? SCREENS.listNoise : SCREENS.list;
+  }
+}
+
+describe('the baseline frame', () => {
+  const facts = (link: FakeLink) => (link.of('action.fact') as { fact: unknown }[]).map((x) => ActionFact.parse(x.fact));
+
+  it('comes with the first act on each newly reached screen, 300 ms before the before frame, stored', async () => {
+    const { host, link } = session();
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click Edit' });
+    await host.call('act', { instruction: 'click Edit' });
+    const f = facts(link);
+    // The list, then the dialog: each act starts on a screen the last act didn't start on.
+    expect(f.map((x) => x.baseline?.delay_ms)).toEqual([300, 300]);
+    for (const x of f) expect(link.blobs.has(x.baseline!.image.sha256)).toBe(true);
+    expect(f[1]!.baseline!.image.sha256).toBe(imageRefFor(SCREENS.dialog).sha256);
+  });
+
+  it('not again on the same screen; frames that differ show what moves on its own', async () => {
+    const { host, link } = session(undefined, (clock) => new Ticking(clock));
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click Edit' });
+    await host.call('act', { instruction: 'click Edit' });
+    const f = facts(link);
+    expect(f).toHaveLength(2);
+    expect(f[0]!.baseline?.delay_ms).toBe(300);
+    expect(f[0]!.baseline!.image.sha256).not.toBe(f[0]!.before.sha256);
+    expect(f[1]!.baseline).toBeUndefined();
+  });
+
+  it('ROVERQA_BASELINE_MS=0 turns it off', async () => {
+    vi.stubEnv('ROVERQA_BASELINE_MS', '0');
+    const { host, link } = session();
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click Edit' });
+    expect(facts(link)[0]!.baseline).toBeUndefined();
   });
 });
 
