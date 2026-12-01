@@ -23,6 +23,7 @@ const repo = (name) => {
 let calls = 0;
 
 const sha = (kind, body) =>
+  // nosemgrep: node_sha1 -- fake git object ids for the GitHub test double, not a security hash
   createHash('sha1')
     .update(`${kind} ${JSON.stringify(body)} ${calls}`)
     .digest('hex');
@@ -163,6 +164,7 @@ createServer(async (req, res) => {
   const text = Buffer.concat(chunks).toString('utf8');
   calls++;
   const testRoute = req.url.startsWith('/__');
+  // nosemgrep: regex_dos -- constant, anchored, single quantifier: linear
   if (!testRoute && !/^Bearer \S+/.test(req.headers.authorization ?? '')) {
     res.writeHead(401, { 'content-type': 'application/json' }).end('{"message":"Bad credentials"}');
     return;

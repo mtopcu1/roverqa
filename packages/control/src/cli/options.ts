@@ -32,6 +32,7 @@ export function parse<O extends Record<string, { type: 'string' | 'boolean'; sho
 /** A port from a flag or a variable: a whole number from 1 to 65535. */
 function port(raw: string, source: string, Err: typeof StartupError): number {
   const n = Number(raw);
+  // nosemgrep: regex_dos -- constant /^\d+$/, linear
   if (!/^\d+$/.test(raw.trim()) || n < 1 || n > 65535) throw new Err(`${source} must be a port number from 1 to 65535, got "${raw}"`);
   return n;
 }

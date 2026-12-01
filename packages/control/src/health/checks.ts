@@ -363,6 +363,7 @@ async function visionChatPart(
   key: string | null,
 ): Promise<{ part: VisionPart; thinking: boolean | null; call: VisionPaidCall | null }> {
   try {
+    // nosemgrep: regex_dos -- constant literal /<think>/, linear
     const a = await chat(d, ep, key, 'Reply with the single word OK.', 32);
     const call = paidCall(a, 0);
     const thinks = a.reasoning.trim().length > 0 || /<think>/i.test(a.text);
