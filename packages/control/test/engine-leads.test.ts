@@ -1,6 +1,7 @@
 // Leads come from the engine page by page from a stored cursor: ruleset and intuition suspects become findings through
 // the agent's suspect path, app_vs_itself warnings are kept and never verified, and reading a lead again changes
 // nothing.
+import type { Finding, Lead } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LEAD_PAGE_SIZE, leadFindingId, leadSuspect } from '../src/engine/leads.js';
 import { seedFixtures } from '../src/seed.js';
@@ -35,6 +36,8 @@ async function setup(o: { enabled?: boolean } = {}) {
   t.ctl.engineFacts.take(sampleFact({ id: 'afc_lead000001' }));
   return { engine, ctl: t.ctl };
 }
+
+type Ctl = Awaited<ReturnType<typeof setup>>['ctl'];
 
 const leadCalls = (engine: FakeEngine) => engine.paths().filter((p) => p.startsWith('GET /leads'));
 
@@ -189,8 +192,17 @@ describe('engine leads: the suspect a lead makes', () => {
 });
 
 describe('engine leads: the cap per run and screen', () => {
+  // Each lead its own rule, so each is its own lead group (one group makes one finding).
   const onScreen = (id: string, screen: string) =>
-    rulesetLead(id, 'afc_lead000001', { before: { ...sampleLead().before, screen_id: screen, state_id: null } });
+    rulesetLead(id, 'afc_lead000001', {
+      before: { ...sampleLead().before, screen_id: screen, state_id: null },
+      oracle: { layer: 'ruleset', rule_id: `r-${id}`, limit: { value: 1, unit: null } },
+      // Worded apart too (digits don't tell symptoms apart), so the findings flow doesn't cluster them either.
+      observed: {
+        effect: `Symptom ${id.replace(/\d/g, (d) => 'abcdefghij'[Number(d)] ?? '')}`,
+        measurement: { metric: 'n', value: null, unit: null },
+      },
+    });
 
   it('past Project.engine_lead_suspects_per_screen a lead is kept as capped, not verified; another screen has its own', async () => {
     const { ctl, engine } = await setup();
@@ -229,5 +241,120 @@ describe('engine leads: the cap per run and screen', () => {
     const filed = await ctl.engineLeads.promote(PROJECT, 'led_warn0001');
     expect(filed.status).toBe('suspect');
     expect(filed.finding_id).not.toBeNull();
+  });
+});
+
+describe('engine leads: one finding per lead group', () => {
+  // The same rule on the same screen about the same measure: the engine raises it again from every fact that shows it.
+  const again = (id: string, over: Partial<Lead> = {}) => rulesetLead(id, 'afc_lead000001', over);
+  const finding = (ctl: Ctl, leadId: string) => ctl.findings.get(leadFindingId(again(leadId)));
+
+  it('a lead whose group has an open finding is a sighting of it: no finding of its own to verify, no cap', async () => {
+    const { ctl, engine } = await setup();
+    ctl.store.putProject({ ...ctl.store.project(PROJECT), engine_lead_suspects_per_screen: 1 });
+    for (const id of ['led_grp0001', 'led_grp0002', 'led_grp0003']) engine.raise(again(id));
+    expect(await ctl.engineLeads.poll()).toMatchObject({ read: 3, suspects: 3, capped: 0 });
+    const head = finding(ctl, 'led_grp0001');
+    expect(head.status).not.toBe('duplicate');
+    expect(head.occurrences).toBe(3);
+    expect(head.sightings?.map((x) => [x.finding_id, x.rule])).toEqual([
+      [head.id, 'first'],
+      [finding(ctl, 'led_grp0002').id, 'same_screen_symptom'],
+      [finding(ctl, 'led_grp0003').id, 'same_screen_symptom'],
+    ]);
+    for (const id of ['led_grp0002', 'led_grp0003']) {
+      expect(finding(ctl, id)).toMatchObject({ status: 'duplicate', duplicate_of: head.id });
+      expect(ctl.engineLeads.get(id)).toMatchObject({ status: 'suspect', finding_id: finding(ctl, id).id });
+    }
+    // Sightings don't count toward the cap: the next lead group on the screen is the second to verify, past the cap of 1.
+    engine.raise(again('led_grp0004', { oracle: { layer: 'ruleset', rule_id: 'r-other', limit: { value: 1, unit: null } } }));
+    expect(await ctl.engineLeads.poll()).toMatchObject({ suspects: 0, capped: 1 });
+  });
+
+  it('another screen, rule, measure or (for a change) element is another group', async () => {
+    const { ctl, engine } = await setup();
+    const base = again('led_base0001');
+    // Worded apart, so only the lead group could join them.
+    const worded = (id: string, over: Partial<Lead>) =>
+      again(id, { ...over, observed: { effect: `Symptom ${id}`, measurement: base.observed.measurement, ...over.observed } });
+    engine.raise(base);
+    engine.raise(worded('led_scr00001', { before: { ...base.before, screen_id: 'scr_board', state_id: null } }));
+    engine.raise(worded('led_rule0009', { oracle: { layer: 'ruleset', rule_id: 'r-dates', limit: { value: 1, unit: null } } }));
+    engine.raise(
+      worded('led_meas0001', { observed: { effect: 'Symptom led_meas0001', measurement: { metric: 'row_count', value: 3, unit: null } } }),
+    );
+    engine.raise(
+      worded('led_elem0001', { action: { ...base.action, element: { element_id: 'el-tasks-row-web7-delete', match_score: 1 } } }),
+    );
+    expect(await ctl.engineLeads.poll()).toMatchObject({ read: 5, suspects: 5 });
+    for (const id of ['led_base0001', 'led_scr00001', 'led_rule0009', 'led_meas0001', 'led_elem0001'])
+      expect(finding(ctl, id).status, id).not.toBe('duplicate');
+  });
+
+  it('a static lead is grouped without the element acted on: the same rule and measure on the screen is one bug', async () => {
+    const { ctl, engine } = await setup();
+    const still = (id: string, element: string) => {
+      const l = again(id);
+      return again(id, {
+        evidence: { ...l.evidence, after: null },
+        action: { ...l.action, element: { element_id: element, match_score: 1 } },
+      });
+    };
+    engine.raise(still('led_stat0001', 'el-a'));
+    engine.raise(still('led_stat0002', 'el-b'));
+    await ctl.engineLeads.poll();
+    expect(finding(ctl, 'led_stat0002')).toMatchObject({ status: 'duplicate', duplicate_of: finding(ctl, 'led_stat0001').id });
+  });
+
+  it('once the group’s finding is closed (rejected), a new lead of the group is a finding of its own', async () => {
+    const { ctl, engine } = await setup();
+    engine.raise(again('led_shut0001'));
+    await ctl.engineLeads.poll();
+    ctl.findings.transition(finding(ctl, 'led_shut0001').id, 'rejected', 'user', 'not a bug');
+    engine.raise(again('led_shut0002'));
+    await ctl.engineLeads.poll();
+    expect(finding(ctl, 'led_shut0002').status).not.toBe('duplicate');
+  });
+
+  describe('an agent’s suspect and an engine lead on the same screen and symptom', () => {
+    const lead = again('led_agnt0001');
+    // The agent saw the same thing on its own step: another trigger, a static symptom, its own wording of the effect.
+    const agentSuspect = (ctl: Ctl, at: string): Promise<Finding> =>
+      ctl.findings.storeSuspect({
+        finding_id: 'fnd_agentsus0001',
+        project_id: PROJECT,
+        job_id: fixtures().steps.find((x) => x.id === 'stp_run1a1x003')?.job_id ?? '',
+        session_id: 'ses_run1a1',
+        step_id: 'stp_run1a1x003',
+        screen_id: lead.before.screen_id,
+        title: 'Counter does not drop after delete',
+        severity: 'S3',
+        expected: lead.expected.effect,
+        actual: `${lead.observed.effect}.`,
+        reported_steps: 'Deleted a task.',
+        symptom_check: 'Does the counter still show 12?',
+        evidence: [{ kind: 'step', step_id: 'stp_run1a1x003', caption: 'c' }],
+        reported_at: at,
+        gate: { act: null, symptom: { question: 'Still 12?', answer: 'yes', explanation: 'yes', image: lead.evidence.before } },
+      });
+
+    it('merge when the lead comes second', async () => {
+      const { ctl, engine } = await setup();
+      // The first poll agrees with the engine (whose map then is the map), as before any lead.
+      await ctl.engineLeads.poll();
+      const agent = await agentSuspect(ctl, '2026-11-24T10:00:00.000Z');
+      engine.raise(lead);
+      await ctl.engineLeads.poll();
+      expect(ctl.findings.get(leadFindingId(lead))).toMatchObject({ status: 'duplicate', duplicate_of: agent.id });
+      expect(ctl.findings.get(agent.id).occurrences).toBe(2);
+    });
+
+    it('merge when the agent comes second', async () => {
+      const { ctl, engine } = await setup();
+      engine.raise(lead);
+      await ctl.engineLeads.poll();
+      const agent = await agentSuspect(ctl, '2026-11-24T10:10:00.000Z');
+      expect(ctl.findings.get(agent.id)).toMatchObject({ status: 'duplicate', duplicate_of: leadFindingId(lead) });
+    });
   });
 });
