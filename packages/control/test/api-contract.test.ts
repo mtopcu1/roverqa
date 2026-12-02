@@ -684,6 +684,16 @@ describe('API contract', () => {
     await op('warningAction', `/api/v1/projects/${P}/warnings/led_nope/actions`, { body: { action: 'file' }, expect: 404 });
   });
 
+  it('leads: the inbox and the sidebar counts per project; acting on an unknown lead is a 404', async () => {
+    const inbox = await op('listLeads', `/api/v1/projects/${P}/leads?layer=ruleset&sort=severity`);
+    expect(inbox).toMatchObject({ groups: [], disable_rule: { available: false } });
+    await op('listLeads', `/api/v1/projects/${P}/leads?status=open`, { expect: 400 });
+    await op('listLeads', '/api/v1/projects/prj_nope/leads', { expect: 404 });
+    await op('leadAction', `/api/v1/projects/${P}/leads/actions`, { body: { action: 'dismiss', lead_ids: ['led_nope'] }, expect: 404 });
+    const counts = await op('getNavCounts', `/api/v1/projects/${P}/nav-counts`);
+    expect(counts).toMatchObject({ leads_new: 0, findings_open: expect.any(Number) });
+  });
+
   it('engine views: empty and not available without an engine; unknown ids are a 404', async () => {
     const off = { available: false, unavailable: 'disabled', items: [] };
     expect(await op('listSessionEffects', '/api/v1/sessions/ses_run1a1/effects')).toEqual(off);

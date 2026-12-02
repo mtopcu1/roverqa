@@ -12,18 +12,40 @@ import { isTyping, LAUNCH_PARAM, parseLaunchParam, useOpenLaunch } from './launc
 import { LoadError, Loading } from './ui.js';
 import { useModal } from './useModal.js';
 
+// Leads sits right above Findings: a lead sent to verification becomes a finding. Both show a count (new leads, open
+// findings) from getNavCounts.
 const NAV = [
   ['/', 'Overview'],
   ['/live', 'Live feed'],
   ['/map', 'Map'],
   ['/queue', 'Queue'],
+  ['/leads', 'Leads'],
   ['/findings', 'Findings'],
-  ['/warnings', 'Unusual behaviour'],
   ['/runs', 'Runs'],
   ['/personas', 'Personas'],
   ['/usage', 'Usage'],
   ['/settings', 'Settings'],
 ] as const;
+
+const NAV_COUNTS: Partial<Record<(typeof NAV)[number][0], { key: 'leads_new' | 'findings_open'; what: string }>> = {
+  '/leads': { key: 'leads_new', what: 'new' },
+  '/findings': { key: 'findings_open', what: 'open' },
+};
+
+/** New leads or open findings next to the nav item; nothing while loading or at zero. Refreshed every minute and on writes. */
+function NavCount({ to }: { to: (typeof NAV)[number][0] }) {
+  const projectId = useApiCtx().projectId;
+  const which = NAV_COUNTS[to];
+  const q = useQ('getNavCounts', which && projectId ? { params: { project_id: projectId } } : null, { refetchInterval: 60_000 });
+  const n = which ? q.data?.[which.key] : undefined;
+  if (!which || !n) return null;
+  return (
+    <span className="nav-count" data-testid={`nav-count-${to.slice(1)}`}>
+      {n > 99 ? '99+' : n}
+      <span className="sr-only"> {which.what}</span>
+    </span>
+  );
+}
 
 export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -61,6 +83,7 @@ export function Layout() {
               <NavLink key={to} to={to} end={to === '/'} className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}>
                 <span className="nav-icon" />
                 {label}
+                <NavCount to={to} />
               </NavLink>
             ))}
           </nav>

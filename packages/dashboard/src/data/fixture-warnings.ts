@@ -7,7 +7,7 @@ import type { FixtureHandlers } from './fixture-serve.js';
 
 const png = (sha256: string) => ({ sha256, mime: 'image/png' as const, width: 1280, height: 720, masked: false });
 
-function sampleWarnings(projectId: string, now: number): Warning[] {
+export function sampleWarnings(projectId: string, now: number): Warning[] {
   // Raised a few minutes before the replay clock starts, so the list reads "6 min ago".
   const ago = (min: number) => new Date(now - min * 60_000).toISOString();
   const first = Lead.parse({ ...sample, project_id: projectId, raised_at: ago(6) });
