@@ -207,6 +207,7 @@ describe('building and passing on', () => {
     expect(ok(Unknown, unknown('not_read', long))).toBe(true);
     expect(ok(Unknown, infraUnknown({ service: 'vision', kind: 'outage' }, long))).toBe(true);
     expect(ok(Unknown, passOn(unknown('not_read'), 'evidence_missing', long))).toBe(true);
+    expect(unknown('not_read', '\u{1F9EA}'.repeat(400)).detail).toMatch(/^(\u{1F9EA})+\.\.\.$/u);
     expect(() => infraUnknown({ service: '', kind: 'outage' })).toThrow();
   });
 

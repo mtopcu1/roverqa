@@ -110,6 +110,11 @@ describe('the kit walks any schema and fails on a nullable field (I1)', () => {
     expect([...new Set(rules(node()).map((r) => r.replace(/kids\[\]\./g, '')))]).toEqual(['name: nullable']);
   });
 
+  it('a schema too large to walk is refused out loud, never passed as "no problem"', () => {
+    const tree = (): z.ZodType => z.object({ v: z.string(), l: z.lazy(tree).optional(), r: z.lazy(tree).optional() });
+    expect(() => fieldProblems(tree())).toThrow(/nodes/);
+  });
+
   it('a schema that refers to itself is walked once', () => {
     const Tree: z.ZodType = z.object({
       name: z.string().nullable(),
@@ -198,6 +203,16 @@ describe('the kit proves that an unknown survives a schema unchanged (I2)', () =
     const Filling = z.object({ located: Known(z.boolean()).default(known(false, 1, 'default')) });
     expect(unknownProblems(Filling, { located: known(true, 1, 'reader') }).map((p) => `${p.path}: ${p.rule}`)).toEqual([
       'located: missing_filled',
+    ]);
+    const InList = z.object({
+      list: z.array(
+        Known(z.boolean())
+          .optional()
+          .transform((k) => k ?? known(false, 0, 'default')),
+      ),
+    });
+    expect(unknownProblems(InList, { list: [known(true, 1, 'reader')] }).map((p) => `${p.path}: ${p.rule}`)).toEqual([
+      'list[0]: missing_filled',
     ]);
     const Dropping = z.object({ located: Known(z.boolean()).optional() });
     expect(unknownProblems(Dropping, { located: known(true, 1, 'reader') })).toEqual([]);

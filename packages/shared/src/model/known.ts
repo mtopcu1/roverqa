@@ -57,7 +57,7 @@ export type UnknownInfra = z.infer<typeof UnknownInfra>;
 
 /** Longest `detail` text. */
 export const UNKNOWN_DETAIL_MAX = 500;
-/** Longest chain of causes behind one unknown. `passOn` keeps the first cause when a chain would grow past it. */
+/** Most causes behind one unknown. `passOn` keeps the first cause when a chain would grow past it. */
 export const MAX_CAUSE_DEPTH = 8;
 /** Longest `source` of a known value. */
 export const KNOWN_SOURCE_MAX = 64;
@@ -118,7 +118,7 @@ const unknownObject = (cause: z.ZodOptional<z.ZodType<Unknown>>) =>
 
 // The chain of causes is a fixed number of levels, not a schema that contains itself: a chain that is too long is
 // refused at its last allowed level, without reading (or recursing into) the rest of it.
-const END_OF_CHAIN = z.never({ error: `a chain of causes holds at most ${MAX_CAUSE_DEPTH} unknowns` }).optional();
+const END_OF_CHAIN = z.never({ error: `an unknown has at most ${MAX_CAUSE_DEPTH} causes behind it` }).optional();
 let causeLevel = unknownObject(END_OF_CHAIN);
 for (let level = 1; level < MAX_CAUSE_DEPTH; level++) causeLevel = unknownObject(causeLevel.optional());
 const UnknownObject = named('Unknown', unknownObject(causeLevel.optional()), 'A value nobody knows, and why');
@@ -156,7 +156,16 @@ export function known<T>(value: T, confidence: number, source: string): KnownVal
 }
 
 /** A detail that fits a record: text for people may be cut, it decides nothing (I4). */
-const fit = (detail: string) => (detail.length > UNKNOWN_DETAIL_MAX ? `${detail.slice(0, UNKNOWN_DETAIL_MAX - 3)}...` : detail);
+const fit = (detail: string) => {
+  if (detail.length <= UNKNOWN_DETAIL_MAX) return detail;
+  // Cut by character, not by code unit, so the text never ends in half a character.
+  let cut = '';
+  for (const ch of detail) {
+    if (cut.length + ch.length > UNKNOWN_DETAIL_MAX - 3) break;
+    cut += ch;
+  }
+  return `${cut}...`;
+};
 
 /** An unknown with a reason. An `infra` unknown is built with `infraUnknown`. A detail that is too long is cut. */
 export function unknown(reason: Exclude<UnknownReason, 'infra'>, detail?: string): Unknown {
@@ -223,6 +232,8 @@ const UNTYPED = 'accepts anything, null included: give it a schema or list the p
 const DEFAULT = 'turns a missing or invalid value into a value: an unknown must stay an unknown';
 /** Deeper than any record: stops a schema that builds a new copy of itself on every visit. */
 const MAX_WALK_DEPTH = 64;
+/** More schema nodes than any record has: a walk that passes it is refused, never cut short in silence. */
+const MAX_WALK_NODES = 20_000;
 
 /**
  * Walks a schema and lists every field that breaks I1 or the schema side of I2:
@@ -232,6 +243,7 @@ const MAX_WALK_DEPTH = 64;
  *   keys of a loose object). Name the paths that are meant to (a raw payload kept as it arrived) in `opaque`; the
  *   extra keys of a loose object are the path `<object>{}`.
  * It reads what a schema accepts, not what a transform function returns: a transform that answers null is not seen.
+ * Throws on a schema too large to walk, so a walk that was cut short never reads as "no problem".
  */
 export function fieldProblems(schema: z.ZodType, opts: { opaque?: readonly string[] } = {}): ContractProblem[] {
   const out: ContractProblem[] = [];
@@ -242,9 +254,12 @@ export function fieldProblems(schema: z.ZodType, opts: { opaque?: readonly strin
     if (!opts.opaque?.includes(path)) add(path, 'untyped', UNTYPED);
   };
   const open = new Set<z.core.$ZodType>();
+  let visited = 0;
   const walk = (s: z.core.$ZodType, path: string, depth: number): void => {
     // A schema that contains itself is walked once per branch; its inner copy would only repeat the same findings.
     if (open.has(s) || depth > MAX_WALK_DEPTH) return;
+    if (++visited > MAX_WALK_NODES)
+      throw new Error(`the schema has more than ${MAX_WALK_NODES} nodes (does a lazy schema build a new copy of itself on every visit?)`);
     open.add(s);
     const next = (inner: z.core.$ZodType, at = path) => walk(inner, at, depth + 1);
     if (s instanceof z.ZodNullable) {
@@ -389,7 +404,9 @@ export function unknownProblems(schema: z.ZodType, sample: unknown): ContractPro
         add(path, 'unknown_changed', `an unknown (${probe.reason}) went in and came out different`);
     }
     const inArray = typeof path.at(-1) === 'number';
-    for (const variant of inArray ? [withAt(sample, path, null)] : [withAt(sample, path, undefined, true), withAt(sample, path, null)]) {
+    for (const variant of inArray
+      ? [withAt(sample, path, null), withAt(sample, path, undefined)]
+      : [withAt(sample, path, undefined, true), withAt(sample, path, null)]) {
       const parsed = schema.safeParse(variant);
       if (parsed.success && at(parsed.data, path) != null) add(path, 'missing_filled', 'a missing value went in and a value came out');
     }
@@ -449,13 +466,15 @@ export async function branchesOnDetail(consumer: (input: unknown) => unknown, in
   });
   if (details === 0) throw new Error('the input holds no detail text, so it cannot show whether the consumer reads one');
   const strip = (v: unknown) => mapDetails(v, () => undefined);
+  // Other text of the same length, so a consumer that checks its input still accepts it.
+  const reword = (d: string) => (/[^x]/.test(d) ? 'x' : 'y').repeat(d.length);
   const run = async (given: unknown) => {
     const answer: unknown = await consumer(given);
     plain(answer);
     return strip(answer);
   };
   const answer = await run(input);
-  const reworded = await run(mapDetails(input, (d) => `${[...d].reverse().join('')} (reworded)`));
+  const reworded = await run(mapDetails(input, reword));
   const bare = await run(strip(input));
   return !same(answer, reworded) || !same(answer, bare);
 }
