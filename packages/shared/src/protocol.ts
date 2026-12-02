@@ -306,7 +306,8 @@ export const AgentMessage = named(
      * - `assignment.result`: what came of an assignment: the inputs that executed it, or a skip with a reason code.
      * - `app.health`: a health check of the app instance the job uses, made by the agent.
      * - `job.outcome`: how the job ended.
-     * - `assignment.request`: asks for the next assignment of a job. Not durable: an unanswered one is asked again.
+     * - `assignment.request`: asks for the next assignment of a job. Not durable: an unanswered one is asked again
+     *   under a new `request_id`.
      */
     message('assignment.request', z.object({ request_id: z.string().min(1), job_id: id('job') })),
     durableMessage('stream.record', z.object({ job_id: id('job'), record: StreamRecord })),
@@ -510,7 +511,11 @@ export const ControlMessage = named(
     ),
     /** Switch vision endpoint (e.g. model change in the dashboard, or failover). Applies from the next call. */
     durableMessage('vision.update', z.object({ insight: VisionEndpoint, locate: VisionEndpoint.nullable() })),
-    /** Answer to `assignment.request`, under its `request_id`. No assignment: none is left for the job. */
+    /**
+     * Answer to `assignment.request`, under its `request_id`. No assignment: none is left for the job. Control offers
+     * a job the same assignment again until it has the `assignment.result` for it, so an offer lost with a connection
+     * is never an assignment without a result.
+     */
     message('assignment.offer', z.object({ request_id: z.string().min(1), job_id: id('job'), assignment: Assignment.optional() })),
   ]),
   'Any frame control sends to an agent.',

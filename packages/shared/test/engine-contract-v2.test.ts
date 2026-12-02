@@ -46,6 +46,7 @@ import {
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
   SUPPORTED_PROTOCOL_VERSIONS,
   speaksRecords,
+  steppedVersions,
   Targets,
   TargetsRequest,
   unknown,
@@ -76,7 +77,21 @@ describe('a peer that speaks only the old version still negotiates, and a peer t
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, BOTH)).toBe(2);
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [2, 3])).toBe(2);
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [2])).toBe(2);
-    expect(negotiateEngineContract([2], SUPPORTED_ENGINE_CONTRACT_VERSIONS)).toBe(2);
+  });
+
+  it('while both are supported, the new version is never listed without the old one, on either side of hello', () => {
+    expect(steppedVersions([1])).toBe(true);
+    expect(steppedVersions([1, 2])).toBe(true);
+    expect(steppedVersions([2])).toBe(false);
+    expect(steppedVersions([2, 3])).toBe(false);
+    expect(steppedVersions([1, 2, 3])).toBe(true);
+    expect(steppedVersions([3, 4])).toBe(true);
+    const answer = { engine_version: '1.0.0', capabilities: [] };
+    expect(ok(EngineHelloResponse, { ...answer, contract_version: 2, supported_versions: [1, 2] })).toBe(true);
+    expect(ok(EngineHelloResponse, { ...answer, contract_version: 1, supported_versions: [1] })).toBe(true);
+    expect(ok(EngineHelloResponse, { ...answer, contract_version: 2, supported_versions: [2] })).toBe(false);
+    expect(ok(EngineHello, { control_version: '1.0.0', contract_version: 2, supported_versions: [1, 2] })).toBe(true);
+    expect(ok(EngineHello, { control_version: '1.0.0', contract_version: 2, supported_versions: [2] })).toBe(false);
   });
 
   it('a peer that shares no version gets none', () => {
@@ -369,7 +384,13 @@ describe('every body of the new version keeps the rules of unknown (I1, I2)', ()
     const option = AgentMessage.options.find((o) => o.shape.type.value === type);
     expect(option).toBeDefined();
     if (option) expect(fieldProblems(option.shape.payload, { opaque: ['record.rejected.raw'] })).toEqual([]);
-    if (option) expect(fieldProblems(option.shape.payload, { opaque: ['record.rejected.raw'] })).toEqual([]);
+  });
+
+  it('the frames that hand out assignments have no nullable, defaulted or untyped field', () => {
+    const ask = AgentMessage.options.find((o) => o.shape.type.value === ASSIGNMENT_REQUEST_FRAME);
+    const offer = ControlMessage.options.find((o) => o.shape.type.value === 'assignment.offer');
+    expect(ask && fieldProblems(ask.shape.payload)).toEqual([]);
+    expect(offer && fieldProblems(offer.shape.payload)).toEqual([]);
   });
 });
 
