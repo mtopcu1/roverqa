@@ -6,6 +6,8 @@
 import { z } from 'zod';
 import { appInstanceKey } from '../app-key.js';
 import { named, Timestamp } from '../common.js';
+import { AppInstanceId } from '../ids.js';
+import { Known } from './known.js';
 
 /** How often a supervisor checks every app it watches (control may ask for another interval in `apps.watch`). */
 export const APP_HEALTH_INTERVAL_MS = 60_000;
@@ -92,3 +94,20 @@ export const HealthCheckSource = named(
   }),
 );
 export type HealthCheckSource = z.infer<typeof HealthCheckSource>;
+
+/**
+ * The health of one app instance as records carry it (docs/reference/engine-contract.md): who checked (`reporter`),
+ * what (`check`: the app answers, or it shows its start screen), and the result. A check that could not run is an
+ * unknown result, never healthy or unhealthy.
+ */
+export const AppHealth = named(
+  'AppHealth',
+  z.object({
+    app_instance: AppInstanceId,
+    check: z.enum(['reachable', 'start_screen']),
+    result: Known(z.enum(['healthy', 'unhealthy'])),
+    at: Timestamp,
+    reporter: z.enum(['host', 'agent']),
+  }),
+);
+export type AppHealth = z.infer<typeof AppHealth>;

@@ -93,11 +93,19 @@ describe('app health contract', () => {
 });
 
 describe('the health of an app instance says who checked what, and may be unknown', () => {
-  const health = { app_instance: 'net:http://app.test:3000', check: 'reachable', result: known('healthy', 1, 'host'), at: '2026-12-01T10:00:00.000Z', reporter: 'host' };
+  const health = {
+    app_instance: 'net:http://app.test:3000',
+    check: 'reachable',
+    result: known('healthy', 1, 'host'),
+    at: '2026-12-01T10:00:00.000Z',
+    reporter: 'host',
+  };
 
   it('carries the reporter and the check', () => {
     expect(AppHealth.safeParse(health).success).toBe(true);
-    expect(AppHealth.safeParse({ ...health, check: 'start_screen', reporter: 'agent', result: known('unhealthy', 0.9, 'vision') }).success).toBe(true);
+    expect(
+      AppHealth.safeParse({ ...health, check: 'start_screen', reporter: 'agent', result: known('unhealthy', 0.9, 'vision') }).success,
+    ).toBe(true);
     for (const key of ['reporter', 'check', 'result', 'at', 'app_instance']) {
       const rest: Record<string, unknown> = { ...health };
       delete rest[key];

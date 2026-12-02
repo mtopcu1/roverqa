@@ -20,8 +20,11 @@ describe('a blocked job always carries a reason from the shared list, and a skip
   });
 
   it('a blocked job takes every reason of the shared list, and the service when one failed', () => {
-    for (const reason of UNKNOWN_REASONS.filter((r) => r !== 'infra')) expect(ok(JobOutcome, { type: 'blocked', reason: unknown(reason) }), reason).toBe(true);
-    expect(ok(JobOutcome, { type: 'blocked', reason: infraUnknown({ service: 'brain', kind: 'budget' }, 'the monthly limit is used up') })).toBe(true);
+    for (const reason of UNKNOWN_REASONS.filter((r) => r !== 'infra'))
+      expect(ok(JobOutcome, { type: 'blocked', reason: unknown(reason) }), reason).toBe(true);
+    expect(
+      ok(JobOutcome, { type: 'blocked', reason: infraUnknown({ service: 'brain', kind: 'budget' }, 'the monthly limit is used up') }),
+    ).toBe(true);
     expect(ok(JobOutcome, { type: 'blocked', reason: { known: false, reason: 'infra' } })).toBe(false);
   });
 
@@ -32,7 +35,15 @@ describe('a blocked job always carries a reason from the shared list, and a skip
     expect(ok(AssignmentResult, skipped({ reason_code: 'did_not_feel_like_it' }))).toBe(false);
     for (const reason_code of ASSIGNMENT_SKIP_REASONS) expect(ok(AssignmentResult, skipped({ reason_code })), reason_code).toBe(true);
     expect(ok(AssignmentResult, skipped({ reason_code: 'other', said: 'the page asked for a file I do not have' }))).toBe(true);
-    expect([...ASSIGNMENT_SKIP_REASONS]).toEqual(['no_route', 'not_visible', 'blocked_by_layer', 'not_a_control', 'needs_data', 'app_blank', 'other']);
+    expect([...ASSIGNMENT_SKIP_REASONS]).toEqual([
+      'no_route',
+      'not_visible',
+      'blocked_by_layer',
+      'not_a_control',
+      'needs_data',
+      'app_blank',
+      'other',
+    ]);
   });
 
   it('an executed assignment names the inputs it took, and at least one', () => {
@@ -79,7 +90,9 @@ describe('an assignment', () => {
 
   it('is a target for a job, and the target names its element by id', () => {
     expect(ok(Assignment, assignment)).toBe(true);
-    expect(ok(Assignment, { ...assignment, target: { ...assignment.target, element: { label: 'Save', type: 'button', region: null } } })).toBe(false);
+    expect(
+      ok(Assignment, { ...assignment, target: { ...assignment.target, element: { label: 'Save', type: 'button', region: null } } }),
+    ).toBe(false);
     expect(ok(Assignment, { ...assignment, target: undefined })).toBe(false);
     expect(ok(Assignment, { ...assignment, id: 'pick_01JABCDEFGHJKMNPQRSTVWXYZ0' })).toBe(false);
   });
