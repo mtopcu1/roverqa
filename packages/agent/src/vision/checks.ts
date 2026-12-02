@@ -1,8 +1,28 @@
-// Single-image vision checks: symptom yes/no (findings flow), grey-zone screen pick.
-import type { Rect } from '@roverqa/shared';
+// Single-image vision checks: symptom yes/no (findings flow), grey-zone screen pick. And what such a check is on a
+// record (docs/reference/engine-contract.md): a measurement, one question asked of one or more frames and its answer.
+// A clear yes or no is the answer; anything else is an unknown with its reason. Nothing here decides what an answer means.
+import {
+  errorMessage,
+  FrameHash,
+  type ImageRef,
+  infraErrorLine,
+  known,
+  type Measurement,
+  newRecordId,
+  type Rect,
+  type Unknown,
+  unknown,
+} from '@roverqa/shared';
 import { cropPng } from '../image/png.js';
 import { extractJson, type VisionCaller } from './client.js';
 import { parseVisualChecks, type VisualChecks } from './describe.js';
+import { infraOf, unknownFromInfra } from './infra.js';
+
+/** What one vision call was asked: the question and the frames it was asked of (a crop counts as its frame). */
+export interface Asked {
+  question: string;
+  frames: { png: Buffer; ref: ImageRef }[];
+}
 
 export interface SymptomAnswer {
   answer: 'yes' | 'no' | 'unclear';
@@ -11,6 +31,52 @@ export interface SymptomAnswer {
   ms: number;
   /** Clipping / contrast answers, when asked (`vision_cost.ask_clipping_contrast`). */
   visual?: VisualChecks;
+  /** Set by the caller that knows the frames (`asked`): the call can then travel as a measurement. */
+  asked?: Asked;
+}
+
+/** Note on an answer what it was asked of. Returns the same answer. */
+export function asked(a: SymptomAnswer, question: string, frames: Asked['frames']): SymptomAnswer {
+  a.asked = { question, frames };
+  return a;
+}
+
+/** The question of the same-view check, as a measurement states it. */
+export const SAME_VIEW_QUESTION = 'Do the two frames show the same view of the screen (the same filters, tab, sort and page)?';
+
+/**
+ * A clear answer of an instrument carries no score of its own: the reading was clear. How far an instrument can be
+ * trusted is for the reader of the record to decide, from the instrument's name.
+ */
+const CLEAR_READING = 1;
+
+/** Why a check that threw has no answer: the service that failed, or a reader that did not get a reading. */
+export function unreadAnswer(e: unknown): Unknown {
+  const infra = infraOf(e);
+  return infra ? unknownFromInfra(infra, infraErrorLine(infra)) : unknown('not_read', errorMessage(e));
+}
+
+/** The answer of a vision call as a measurement states it: yes or no, or unknown when the model could not tell. */
+export function readAnswer(a: Pick<SymptomAnswer, 'answer' | 'explanation'>): Measurement['answer'] {
+  return a.answer === 'unclear' ? unknown('ambiguous', a.explanation) : known(a.answer, CLEAR_READING, 'vision_question');
+}
+
+/** One measurement. `mask`: for the texts in it (a question the brain wrote, what the model read off the screen). */
+export function measurement(
+  instrument: Measurement['instrument'],
+  question: string,
+  frames: readonly ImageRef[],
+  answer: Measurement['answer'],
+  mask: (text: string) => string = (t) => t,
+): Measurement {
+  const masked = answer.known || answer.detail === undefined ? answer : { ...answer, detail: mask(answer.detail) };
+  return {
+    id: newRecordId('measurement'),
+    instrument,
+    question: mask(question),
+    frames: frames.map((f) => FrameHash.parse(f.sha256)),
+    answer: masked,
+  };
 }
 
 /**

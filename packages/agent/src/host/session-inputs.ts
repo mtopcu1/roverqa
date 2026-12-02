@@ -3,11 +3,12 @@
 // device calls the session makes itself (a scroll, the pointer moves of a hover probe) write theirs here.
 //
 // Nothing here reads an instruction or compares screens beyond the hands' own "did the frame change" measurement.
-import { newRecordId } from '@roverqa/shared';
+import { type InputId, newRecordId } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { type DirectCall, directInput, type InputCause, InputRecorder, type Shot } from '../hands/index.js';
 import { type RecordLink, RecordSender } from '../transport/records.js';
 import type { ControlLink } from './link.js';
+import type { ReportStream } from './suspects.js';
 
 export interface SessionInputsDeps {
   jobId: string;
@@ -37,11 +38,14 @@ const changed = (a: Buffer, b: Buffer) => classifyChange(pixelDiff(a, b)) !== 'n
 export class SessionInputs {
   /** The session's stream. Null when the session does not know its app instance: it writes no records then. */
   readonly recorder: InputRecorder | null;
+  /** Where the session's reports go: the same stream, each at the last input written before it. Null like `recorder`. */
+  readonly reports: ReportStream | null;
 
   constructor(private readonly d: SessionInputsDeps) {
     const app = d.appInstance;
     if (!app) {
       this.recorder = null;
+      this.reports = null;
       return;
     }
     // The session's link does not say whether control takes a frame: one that did not throw counts as queued.
@@ -52,13 +56,19 @@ export class SessionInputs {
       },
     };
     const sender = new RecordSender(queue, d.jobId, d.log);
+    const stream = newRecordId('stream');
+    let lastInput: InputId | null = null;
+    this.reports = { stream, lastInputId: () => lastInput, send: (r) => void sender.record(r) };
     this.recorder = new InputRecorder({
-      stream: newRecordId('stream'),
+      stream,
       environment: () => {
         const v = d.viewport();
         return { viewport: { w: v.width, h: v.height }, app_instance: app };
       },
-      send: (r) => void sender.record(r),
+      send: (r) => {
+        if (r.type === 'input') lastInput = r.input.id;
+        sender.record(r);
+      },
       store: d.store,
       changed,
       mask: d.mask,

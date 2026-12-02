@@ -4,7 +4,15 @@
 import type { ActVerification, ImageRef, Rect, SuspectGate, SymptomKind } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { cropPng, imageRefFor, pngSize, sideBySide } from '../image/png.js';
-import { checkChangeSymptom, checkSameView, checkSymptom, type SymptomAnswer, visualNote } from '../vision/checks.js';
+import {
+  asked,
+  checkChangeSymptom,
+  checkSameView,
+  checkSymptom,
+  SAME_VIEW_QUESTION,
+  type SymptomAnswer,
+  visualNote,
+} from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 
 /** Smallest crop around the acted-on element: big enough to keep its label, message or row in view. */
@@ -71,7 +79,7 @@ export async function checkSymptomOn(
   let cropFallbacks = 0;
   if (region && !opts.decisionOnFull) {
     const crop = cropPng(png, region);
-    const a = await checkSymptom(vision, crop.png, question, null, opts);
+    const a = asked(await checkSymptom(vision, crop.png, question, null, opts), question, [{ png, ref: shot }]);
     calls.push(a);
     crops++;
     if (a.answer !== 'yes') cropFallbacks++;
@@ -92,7 +100,7 @@ export async function checkSymptomOn(
     }
   }
   if (!result) {
-    const a = await checkSymptom(vision, png, question, null, opts);
+    const a = asked(await checkSymptom(vision, png, question, null, opts), question, [{ png, ref: shot }]);
     calls.push(a);
     result = {
       check: { question, answer: a.answer, explanation: a.explanation + visualNote(a.visual), image: shot },
@@ -117,7 +125,7 @@ export async function checkChangeOn(
   before: { png: Buffer; ref: ImageRef },
   question: string,
 ): Promise<SymptomCheckResult> {
-  const a = await checkChangeSymptom(vision, sideBySide(before.png, after.png), question);
+  const a = asked(await checkChangeSymptom(vision, sideBySide(before.png, after.png), question), question, [before, after]);
   return {
     check: { question, answer: a.answer, explanation: a.explanation, image: after.ref, before_image: before.ref, kind: 'change' },
     png: after.png,
@@ -139,7 +147,7 @@ async function compareBefore(
   const same = rect && rect.left + rect.width <= size.width && rect.top + rect.height <= size.height;
   const img = same ? cropPng(before.png, rect) : { png: before.png, rect: null };
   const ref = same ? imageRefFor(img.png, { crop_of: { sha256: before.ref.sha256, rect: img.rect! } }) : before.ref;
-  const b = await checkSymptom(vision, img.png, question);
+  const b = asked(await checkSymptom(vision, img.png, question), question, [before]);
   after.calls.push(b);
   const already = b.answer === 'yes';
   return {
@@ -243,7 +251,7 @@ export async function walkBackTrigger(
   for (let k = steps.length - 1; k >= 0; k--) {
     const s = steps[k]!;
     if (screenId && s.screenId && s.screenId !== screenId) break;
-    const a = await checkSymptom(vision, s.after.png, question);
+    const a = asked(await checkSymptom(vision, s.after.png, question), question, [s.after]);
     calls.push(a);
     if (a.answer !== 'yes') {
       onArrival = false;
@@ -390,7 +398,8 @@ async function comparableBefore(
   const calls: SymptomAnswer[] = [];
   let pick = candidates[0]!;
   for (const j of candidates) {
-    const a = await checkSameView(i.vision, sideBySide(h[j]!.after.png, after.png));
+    const candidate = h[j]!.after;
+    const a = asked(await checkSameView(i.vision, sideBySide(candidate.png, after.png)), SAME_VIEW_QUESTION, [candidate, after]);
     calls.push(a);
     if (a.answer === 'yes') {
       pick = j;
