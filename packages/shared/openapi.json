@@ -5216,6 +5216,10 @@
         ],
         "additionalProperties": false
       },
+      "ActId": {
+        "type": "string",
+        "pattern": "^act_[0-9A-Za-z]{4,40}$"
+      },
       "ActionFact": {
         "type": "object",
         "properties": {
@@ -7903,6 +7907,11 @@
         ],
         "additionalProperties": false
       },
+      "AppInstanceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
       "AppInstanceInput": {
         "type": "object",
         "properties": {
@@ -8146,6 +8155,10 @@
         ],
         "additionalProperties": false
       },
+      "AssignmentId": {
+        "type": "string",
+        "pattern": "^asg_[0-9A-Za-z]{4,40}$"
+      },
       "AssignmentView": {
         "type": "object",
         "properties": {
@@ -8204,6 +8217,10 @@
           "reason"
         ],
         "additionalProperties": false
+      },
+      "AttemptId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "BeforeState": {
         "type": "object",
@@ -10618,6 +10635,10 @@
           "raised_at"
         ],
         "additionalProperties": false
+      },
+      "ElementId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "ElementIdentity": {
         "type": "object",
@@ -13721,6 +13742,10 @@
         ],
         "additionalProperties": false
       },
+      "FrameHash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
       "FreshStartMethod": {
         "anyOf": [
           {
@@ -16259,6 +16284,10 @@
           "invalid"
         ]
       },
+      "InputId": {
+        "type": "string",
+        "pattern": "^inp_[0-9A-Za-z]{4,40}$"
+      },
       "InteractivityConfidence": {
         "type": "string",
         "enum": [
@@ -16971,6 +17000,10 @@
         ],
         "additionalProperties": false
       },
+      "JobId": {
+        "type": "string",
+        "pattern": "^job_[0-9A-Za-z]{4,40}$"
+      },
       "JobKind": {
         "type": "string",
         "enum": [
@@ -17286,6 +17319,10 @@
           "items"
         ],
         "additionalProperties": false
+      },
+      "LeadId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "LeadInbox": {
         "type": "object",
@@ -18214,6 +18251,10 @@
           "background"
         ],
         "additionalProperties": false
+      },
+      "MeasurementId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "MissionMode": {
         "type": "object",
@@ -19215,6 +19256,10 @@
           "control"
         ]
       },
+      "PlanId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
       "PlanNextStep": {
         "oneOf": [
           {
@@ -20206,6 +20251,10 @@
           "locate_prompt"
         ],
         "additionalProperties": false
+      },
+      "ReportId": {
+        "type": "string",
+        "pattern": "^rpt_[0-9A-Za-z]{4,40}$"
       },
       "ReproAnalysis": {
         "type": "object",
@@ -23882,6 +23931,10 @@
         ],
         "additionalProperties": false
       },
+      "ScreenId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
       "ScreenKind": {
         "type": "string",
         "enum": [
@@ -25065,6 +25118,10 @@
         ],
         "additionalProperties": false
       },
+      "StateId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
       "SteerAssignment": {
         "type": "object",
         "properties": {
@@ -25464,6 +25521,10 @@
           }
         },
         "additionalProperties": false
+      },
+      "StreamId": {
+        "type": "string",
+        "pattern": "^stm_[0-9A-Za-z]{4,40}$"
       },
       "SubStep": {
         "type": "object",
