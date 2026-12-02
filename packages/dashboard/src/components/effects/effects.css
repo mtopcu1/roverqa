@@ -59,6 +59,12 @@
   line-height: 16px;
 }
 
+.region.label-inside .region-label {
+  top: -2px;
+  bottom: auto;
+  border-radius: 0 0 3px 0;
+}
+
 .region-clicked {
   --region: var(--accent-default);
 }

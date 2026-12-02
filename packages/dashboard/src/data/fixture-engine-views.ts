@@ -2,7 +2,18 @@
 // served the way control answers listSessionEffects, listScreenElements, getElement, listScreenRevisits and
 // getScreenRevisit while an engine offers them. Derived from the sample steps and screens, so they stay in step with
 // the dataset.
-import type { ActEffect, ElementDetail, ElementSummary, ImageRef, Rect, Revisit, RevisitSummary, Screen, Step } from '@roverqa/shared';
+import type {
+  ActEffect,
+  ElementDetail,
+  ElementDeviation,
+  ElementSummary,
+  ImageRef,
+  Rect,
+  Revisit,
+  RevisitSummary,
+  Screen,
+  Step,
+} from '@roverqa/shared';
 import { ApiRequestError } from './api.js';
 import { sampleLeads } from './fixture-leads.js';
 import type { FixtureHandlers } from './fixture-serve.js';
@@ -73,7 +84,16 @@ function elementsOf(screen: Screen): ElementSummary[] {
   }));
 }
 
-function elementDetail(projectId: string, screen: Screen, el: ElementSummary, uses: ActEffect[]): ElementDetail {
+/** What the engine knows about one element: its uses on the screen, the same kind on the other screens, the sample lead. */
+interface ElementContext {
+  projectId: string;
+  uses: { effect: ActEffect; sessionId: string }[];
+  others: Screen[];
+  deviation: ElementDeviation | null;
+}
+
+function elementDetail(screen: Screen, el: ElementSummary, ctx: ElementContext): ElementDetail {
+  const { projectId, uses, others, deviation } = ctx;
   return {
     element_id: el.element_id,
     project_id: projectId,
@@ -87,22 +107,29 @@ function elementDetail(projectId: string, screen: Screen, el: ElementSummary, us
       { source: 'fingerprint', value: `${el.kind ?? 'control'} ${el.rect?.width ?? 0}×${el.rect?.height ?? 0}`, score: 0.88 },
       ...(el.kind === 'icon' ? [{ source: 'nesting', value: 'icon in row', score: null }] : []),
     ],
-    uses: uses.slice(0, 5).map((u) => ({
+    uses: uses.slice(0, 5).map(({ effect: u, sessionId }) => ({
       fact_id: u.fact_id,
-      session_id: null,
+      session_id: sessionId,
       step_id: u.step_id,
       acted_at: u.timings.acted_at,
       effect: u.summary,
       outcome: u.outcome,
       confidence: u.confidence,
     })),
-    similar: [],
+    similar: others.slice(0, 3).map((o, i) => ({
+      element_id: `el_${o.id.slice(4)}_${el.kind}`,
+      label: elementsOf(o).find((x) => x.kind === el.kind)?.label ?? el.label,
+      screen_id: o.id,
+      screen_name: o.name,
+      score: 0.9 - i * 0.12,
+    })),
     patterns: el.kind === 'icon' ? [{ id: `pat_${el.element_id.slice(3)}`, effect: 'removes its row', seen: 12, agreeing: 12 }] : [],
-    deviations: [],
+    deviations: el.kind === 'icon' && deviation ? [deviation] : [],
   };
 }
 
-function revisitOf(screen: Screen): { summary: RevisitSummary; revisit: Revisit } | null {
+/** The screen's revisit; `cause` is a step on it, standing for the act that removed the vanished row. */
+function revisitOf(screen: Screen, cause?: Step): { summary: RevisitSummary; revisit: Revisit } | null {
   const image = screen.thumbnail;
   const at = screen.last_seen_at;
   if (!image || !at || screen.visit_count < 2) return null;
@@ -132,9 +159,9 @@ function revisitOf(screen: Screen): { summary: RevisitSummary; revisit: Revisit 
           this_rect: null,
           detail: null,
           explained_by: {
-            fact_id: `afc_${screen.id.slice(4)}x001`,
-            session_id: null,
-            step_id: null,
+            fact_id: cause ? `afc_${cause.id.slice(4)}` : `afc_${screen.id.slice(4)}x001`,
+            session_id: cause?.session_id ?? null,
+            step_id: cause?.id ?? null,
             acted_at: later(previous, 600_000),
             summary: 'Delete on the first row removed it',
           },
@@ -181,8 +208,16 @@ export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Ste
     d
       .steps()
       .filter((s) => s.screen_at_capture.screen_id === screenId)
-      .map((s) => effectOf(s, d.steps()))
-      .filter((e): e is ActEffect => e !== null);
+      .flatMap((s) => {
+        const effect = effectOf(s, d.steps());
+        return effect ? [{ effect, sessionId: s.session_id }] : [];
+      });
+  const causeOn = (screenId: string | undefined) => d.steps().find((s) => s.tool === 'act' && s.screen_at_capture.screen_id === screenId);
+  // The first sample lead stands for a use of each screen's Delete icon that broke its pattern.
+  const first = sampleLeads(d.projectId(), now())[0];
+  const deviation: ElementDeviation | null = first
+    ? { lead_id: first.lead_id, fact_id: first.lead.fact_id, summary: first.lead.observed.effect, raised_at: first.lead.raised_at }
+    : null;
   return {
     listSessionEffects: (a) => {
       const id = a.params?.session_id ?? '';
@@ -193,16 +228,17 @@ export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Ste
     getElement: (a) => {
       for (const s of d.screens()) {
         const el = elementsOf(s).find((e) => e.element_id === a.params?.element_id);
-        if (el) return elementDetail(d.projectId(), s, el, usesOf(s.id));
+        const others = d.screens().filter((o) => o.id !== s.id && !o.identity_key.overlay);
+        if (el) return elementDetail(s, el, { projectId: d.projectId(), uses: usesOf(s.id), others, deviation });
       }
       return notFound('element');
     },
     listScreenRevisits: (a) => {
-      const r = revisitOf(screen(a.params?.screen_id));
+      const r = revisitOf(screen(a.params?.screen_id), causeOn(a.params?.screen_id));
       return { available: true, unavailable: null, items: r ? [r.summary] : [] };
     },
     getScreenRevisit: (a) => {
-      const r = revisitOf(screen(a.params?.screen_id));
+      const r = revisitOf(screen(a.params?.screen_id), causeOn(a.params?.screen_id));
       return r && r.revisit.id === a.params?.revisit_id ? r.revisit : notFound('revisit');
     },
   };

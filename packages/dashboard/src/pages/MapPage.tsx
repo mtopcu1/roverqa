@@ -3,8 +3,10 @@ import { type KeyboardEvent, useCallback, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { type FlowFilters, FlowsView } from '../components/map/FlowsView.js';
 import { PairReview } from '../components/map/PairReview.js';
+import { ScreenDetail } from '../components/map/ScreenDetail.js';
 import { ScreenShots } from '../components/map/ScreenShots.js';
 import { ScreensView } from '../components/map/ScreensView.js';
+import { SplitGrid } from '../components/map/SplitGrid.js';
 import { BlobImg, Card, Empty, ErrorNote, PageHead, QueryState } from '../components/ui.js';
 import { screenLabel } from '../data/derive.js';
 import { capitalize, relTime } from '../data/format.js';
@@ -63,7 +65,7 @@ export function MapPage() {
       }),
     [setParams],
   );
-  const select = useCallback((id: string | null) => patch({ screen: id }), [patch]);
+  const select = useCallback((id: string | null) => patch({ screen: id, element: null, revisit: null }), [patch]);
   /** Flow filters → URL params (chip selections are prefixed so they don't clash with other pages' params). */
   const onFlowFilter = useCallback(
     (f: Partial<FlowFilters>) => {
@@ -149,7 +151,7 @@ export function MapPage() {
             </button>
           ))}
         </div>
-        <div className="map-grid">
+        <SplitGrid className="map-grid" sideId="map-side">
           <Card className={`map-canvas ${view === 'flows' ? 'flows' : ''}`} testId="map-canvas">
             <div id="map-view-panel" role="tabpanel" aria-labelledby={`map-tab-${view}`} className="map-view-panel">
               {view === 'screens' && screens.length > 0 && (
@@ -200,15 +202,15 @@ export function MapPage() {
               )}
             </div>
           </Card>
-          <div className="map-side">
+          <div className="map-side" id="map-side">
             {selected ? (
-              <ScreenPanel key={selected.id} screen={selected} screens={screens} />
+              <ScreenDetail key={selected.id} screen={selected} overview={<ScreenPanel screen={selected} screens={screens} />} />
             ) : (
               <Card title="Screen">Select a screen on the map to see its details.</Card>
             )}
             <ReviewList pairs={openPairs} screens={screens} onOpen={(start) => setReview({ pairs: openPairs, start })} />
           </div>
-        </div>
+        </SplitGrid>
       </QueryState>
       {review && <PairReview pairs={review.pairs} screens={screens} start={review.start} onClose={() => setReview(null)} />}
     </>
