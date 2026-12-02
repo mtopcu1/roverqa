@@ -1,0 +1,197 @@
+/* Act effects and screen revisits: outlined frames, the "What changed" card, the step rows' effect line. */
+
+.frame-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.frame {
+  margin: 0;
+  min-width: 0;
+}
+
+.frame-caption {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.frame-shot {
+  position: relative;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--bg-raised);
+}
+
+.frame-img {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+}
+
+.region {
+  position: absolute;
+  border: 2px solid var(--region, var(--text-secondary));
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+.region.active {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--region, var(--text-secondary)) 35%, transparent);
+}
+
+.region-label {
+  position: absolute;
+  left: -2px;
+  bottom: 100%;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 3px 3px 0 0;
+  background: var(--region, var(--text-secondary));
+  color: var(--text-on-accent);
+  font-size: var(--size-meta);
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.region-clicked {
+  --region: var(--accent-default);
+}
+.region-removed {
+  --region: var(--status-danger);
+}
+.region-changed {
+  --region: var(--status-warn);
+}
+.region-new {
+  --region: var(--status-info);
+}
+.region-other {
+  --region: var(--status-violet);
+}
+
+.region-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--size-meta);
+  color: var(--text-secondary);
+}
+
+.region-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.region-key::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--region, var(--text-secondary));
+  border-radius: 2px;
+}
+
+/* What changed */
+.changed-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.changed-section h3 {
+  margin: 0 0 6px;
+  font-size: var(--size-meta-lg);
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.changed-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.timing-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.timing-row .v {
+  font-family: var(--font-mono);
+  font-size: var(--size-meta-lg);
+}
+
+.effect-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+
+/* The step rows' effect line */
+.step-effect {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  min-width: 0;
+}
+
+.step-effect .effect-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--size-meta-lg);
+}
+
+.step-leads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.step-leads a.badge {
+  text-decoration: none;
+}
+
+.confidence.compact {
+  flex-wrap: nowrap;
+  gap: 5px;
+  font-size: var(--size-meta);
+  white-space: nowrap;
+}
+
+.confidence.compact .confidence-pip {
+  width: 6px;
+  height: 6px;
+}
+
+@media (max-width: 899.98px) {
+  .changed-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 599.98px) {
+  .frame-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

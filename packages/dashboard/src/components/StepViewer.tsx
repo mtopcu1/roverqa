@@ -1,10 +1,12 @@
 // Step viewer shared by the live feed and run replay: screenshot with the click marker, the brain's thinking, the
-// action, what the vision model saw, and the step list with expandable sub-steps.
-import type { Step } from '@roverqa/shared';
+// action, what the vision model saw, and the step list with expandable sub-steps. Where the engine reads what each act
+// did, the rows carry it too and the selected step shows its before and after frames and what changed.
+import type { ActEffect, Step } from '@roverqa/shared';
 import { useState } from 'react';
 import { seesChips, shotFor } from '../data/derive.js';
 import { fmtClock, showCredRefs, stepLabel, stepTiming, substepText, toolCall, visibleSubsteps } from '../data/format.js';
 import { useApi, useProjectId, useQ } from '../data/hooks.js';
+import { EffectFramesCard, StepEffectLine, StepLeadBadges, WhatChangedCard } from './effects/StepEffect.js';
 import { BlobImg, Card, chipToggle, Empty } from './ui.js';
 
 function ShotCard({ step, subIndex }: { step: Step | null; subIndex: number | null }) {
@@ -128,12 +130,15 @@ export function StepList({
   subIndex,
   onSelect,
   now,
+  effects,
 }: {
   steps: Step[];
   selectedId: string | null;
   subIndex: number | null;
   onSelect: (stepId: string, subIndex: number | null) => void;
   now: number;
+  /** What each act did, by step id (`useStepEffects`); absent or empty without an engine that offers it. */
+  effects?: ReadonlyMap<string, ActEffect>;
 }) {
   const ordered = [...steps].sort((a, b) => b.seq - a.seq);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
@@ -145,6 +150,7 @@ export function StepList({
           const open = selected && !collapsed.has(s.id);
           const inProgress = s.id === ordered[0]?.id && Date.parse(s.ended_at) > now;
           const subs = visibleSubsteps(s);
+          const effect = effects?.get(s.id);
           // The header is the row's one control (select, then fold); the sub-steps are their own buttons beside it.
           return (
             <div key={s.id} className={`step-row ${selected ? 'selected' : ''}`}>
@@ -173,7 +179,9 @@ export function StepList({
                   {s.screen_at_capture.name ?? 'Unknown screen'}
                   {s.screen_at_capture.is_new && <span className="c-accent"> · new</span>}
                 </span>
+                {effect && <StepEffectLine effect={effect} />}
               </button>
+              {effect && <StepLeadBadges effect={effect} />}
               {open && subs.length > 0 && (
                 <div className="substeps">
                   {subs.map((x) => (
@@ -202,11 +210,27 @@ export function StepList({
 }
 
 /** Everything but the step list: the two left-hand cards. */
-export function StepDetail({ step, subIndex }: { step: Step | null; subIndex: number | null }) {
+export function StepDetail({
+  step,
+  subIndex,
+  effects,
+}: {
+  step: Step | null;
+  subIndex: number | null;
+  /** What the session's acts did by step, when the engine read them (useStepEffects). */
+  effects?: ReadonlyMap<string, ActEffect>;
+}) {
+  const effect = step ? effects?.get(step.id) : undefined;
   return (
     <div className="feed-left">
       <ShotCard step={step} subIndex={subIndex} />
       <ThinkingCard step={step} />
+      {step && effect && (
+        <>
+          <EffectFramesCard effect={effect} seq={step.seq} />
+          <WhatChangedCard effect={effect} />
+        </>
+      )}
     </div>
   );
 }
