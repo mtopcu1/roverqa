@@ -8,7 +8,17 @@ import type { QueryClient } from '@tanstack/react-query';
 /** Operation ids of the routes that change something (every method but GET). */
 export type WriteOp = Extract<ApiRoute, { method: 'post' | 'put' | 'patch' | 'delete' }>['operationId'];
 
-const FINDINGS = ['listFindings', 'listFindingPaths', 'getFinding', 'getFindingVerification', 'getProject', 'getPipeline'] as const;
+// A finding's status moves its lead in the Leads inbox, and the sidebar counts open findings and new leads.
+const FINDINGS = [
+  'listFindings',
+  'listFindingPaths',
+  'getFinding',
+  'getFindingVerification',
+  'getProject',
+  'getPipeline',
+  'listLeads',
+  'getNavCounts',
+] as const;
 const HEALTH = ['getHealthSummary', 'getHealthChecks'] as const;
 const HOSTS = ['listHosts', 'getHost', 'listAgents', ...HEALTH] as const;
 // Observations come back with their current screen assignment, which a correction or a recompute changes.
@@ -52,6 +62,8 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   startRun: ['listRuns'],
   splitChangelog: [],
   stopRun: ['listRuns', 'getRun'],
+  resumeRun: ['listRuns', 'getRun', ...HEALTH],
+  preflightRun: [],
   commandAgent: ['listAgents'],
 
   // Resolving or reopening a pair writes a correction, so the corrections list changes too.
@@ -67,6 +79,8 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   syncIssues: FINDINGS,
   // Filing a warning makes it a suspect: a new finding in the list and the queue.
   warningAction: ['listWarnings', ...FINDINGS],
+  // Sending a lead to verification makes a finding; dismissing one changes the counts.
+  leadAction: ['listWarnings', ...FINDINGS],
 
   createHost: HOSTS,
   updateHost: HOSTS,

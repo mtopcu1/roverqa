@@ -3578,7 +3578,7 @@
     "/api/v1/projects/{project_id}/warnings": {
       "get": {
         "operationId": "listWarnings",
-        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
         "tags": [
           "findings"
         ],
@@ -3610,7 +3610,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
             "content": {
               "application/json": {
                 "schema": {
@@ -3688,6 +3688,184 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/WarningActionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/leads": {
+      "get": {
+        "operationId": "listLeads",
+        "summary": "The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "new",
+              "type": "string",
+              "enum": [
+                "new",
+                "at_verification",
+                "confirmed",
+                "not_confirmed",
+                "dismissed"
+              ]
+            }
+          },
+          {
+            "name": "layer",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ruleset",
+                "app_vs_itself",
+                "intuition"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": "newest",
+              "type": "string",
+              "enum": [
+                "newest",
+                "severity"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadInbox"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/leads/actions": {
+      "post": {
+        "operationId": "leadAction",
+        "summary": "Send leads to verification, or dismiss them",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Send leads to verification, or dismiss them",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeadActionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/nav-counts": {
+      "get": {
+        "operationId": "getNavCounts",
+        "summary": "The sidebar's counts: new leads and open findings",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The sidebar's counts: new leads and open findings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NavCounts"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           }
@@ -5203,6 +5381,25 @@
                 "type": "null"
               }
             ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/FactRole"
+          },
+          "retry_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetryReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FactSignal"
+            }
           }
         },
         "required": [
@@ -12168,6 +12365,28 @@
           "credential_refs"
         ],
         "additionalProperties": false
+      },
+      "FactRole": {
+        "type": "string",
+        "enum": [
+          "act",
+          "retry"
+        ]
+      },
+      "FactSignal": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "repeated_input",
+              "first_input_no_reaction"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
       },
       "FactTimings": {
         "type": "object",
@@ -20837,6 +21056,22 @@
           "slow_response_ms"
         ],
         "additionalProperties": false
+      },
+      "RetryReason": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "no_reaction",
+              "undone",
+              "missed_target"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
       },
       "Revisit": {
         "type": "object",

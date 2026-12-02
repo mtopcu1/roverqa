@@ -31,7 +31,7 @@ import { FINDING_VERIFICATION_ROUTE } from './model/finding-verification.js';
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
-import { RunPreflight } from './model/infra.js';
+import { LEAD_ROUTES } from './model/leads.js';
 import {
   Derivation,
   Flow,
@@ -44,7 +44,7 @@ import {
   UncertainPair,
 } from './model/map.js';
 import { ProjectRuleset, TestRuleRequest, TestRuleResponse, UpdateRulesetRequest } from './model/ruleset.js';
-import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
+import { Agent, AgentSession, Job, JobKind, RUN_CONTROL_ROUTES, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
 import {
   BrainCheck,
   ControlMetrics,
@@ -697,34 +697,7 @@ export const API_ROUTES = [
     params: P.run,
     response: RunDetail,
   },
-  {
-    method: 'post',
-    path: v1('/runs/{run_id}/stop'),
-    operationId: 'stopRun',
-    summary: 'Graceful stop of all jobs in the run',
-    tag: 'runs',
-    params: P.run,
-    body: named('StopRunRequest', z.object({ reason: z.string().default('manual stop') })),
-    response: Run,
-  },
-  {
-    method: 'post',
-    path: v1('/runs/{run_id}/resume'),
-    operationId: 'resumeRun',
-    summary: "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
-    tag: 'runs',
-    params: P.run,
-    response: Run,
-  },
-  {
-    method: 'post',
-    path: v1('/projects/{project_id}/runs/preflight'),
-    operationId: 'preflightRun',
-    summary: 'Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)',
-    tag: 'runs',
-    params: P.project,
-    response: RunPreflight,
-  },
+  ...RUN_CONTROL_ROUTES,
   {
     method: 'get',
     path: v1('/runs/{run_id}/metrics'),
@@ -1031,7 +1004,7 @@ export const API_ROUTES = [
     method: 'get',
     path: v1('/projects/{project_id}/warnings'),
     operationId: 'listWarnings',
-    summary: "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); 'Unusual behaviour' in the dashboard",
+    summary: "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
     tag: 'findings',
     params: P.project,
     query: z.object({ status: WarningStatus.default('open') }),
@@ -1047,6 +1020,7 @@ export const API_ROUTES = [
     body: WarningActionRequest,
     response: Warning,
   },
+  ...LEAD_ROUTES,
 
   // --- usage
   {

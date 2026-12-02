@@ -28,6 +28,7 @@ import { SESSION_COOKIE } from '../auth.js';
 import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
+import { leadHandlers } from '../engine/inbox-http.js';
 import { findingVerificationView } from '../engine/verification.js';
 import { listWarnings, warningView } from '../engine/warnings.js';
 import { LiveQueue } from '../events.js';
@@ -529,6 +530,8 @@ export const handlers: Handlers = {
         : await ctl.engineLeads.dismiss(params.project_id, params.lead_id);
     return warningView(s);
   },
+
+  ...leadHandlers,
 
   // --- usage
   listUsageRecords: (ctl, { params, query }) => {
