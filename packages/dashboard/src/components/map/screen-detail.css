@@ -1,0 +1,222 @@
+/* The Map's screen detail: the splitter between the graph and the panel, the panel's tabs, Elements and Revisits. */
+
+/* ------------------------------------------------------------------ splitter */
+
+/* The panel takes --side-width, never less than its minimum and always leaving the graph 360px. */
+.map-grid.split {
+  grid-template-columns: minmax(360px, 1fr) 16px clamp(320px, var(--side-width, 400px), calc(100% - 376px));
+  gap: 0;
+}
+
+.split-handle {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  border-radius: 4px;
+}
+
+.split-handle::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  width: 4px;
+  height: 40px;
+  margin-top: -20px;
+  border-radius: 2px;
+  background: var(--border-strong, var(--border-default));
+}
+
+.split-handle:hover::after,
+.map-grid.dragging .split-handle::after {
+  background: var(--accent-default);
+}
+
+.split-handle:focus-visible {
+  outline: 2px solid var(--accent-default);
+  outline-offset: -2px;
+}
+
+.map-grid.dragging {
+  cursor: col-resize;
+  user-select: none;
+}
+
+/* Narrow screens: the columns stack (app.css), so there is nothing to resize. */
+@media (max-width: 899.98px) {
+  .map-grid.split {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .split-handle {
+    display: none;
+  }
+}
+
+/* ------------------------------------------------------------------ tabs */
+
+.detail-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.detail-panel {
+  min-width: 0;
+}
+
+/* ------------------------------------------------------------------ elements */
+
+.element-list {
+  display: flex;
+  flex-direction: column;
+  max-height: 240px;
+  overflow: auto;
+  border-top: 1px solid var(--border-default);
+}
+
+.element-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 8px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--border-default);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.element-row:hover {
+  background: var(--bg-raised);
+}
+
+.element-row.selected {
+  background: var(--bg-raised);
+  box-shadow: inset 2px 0 0 var(--accent-default);
+}
+
+.element-row .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.detail-section {
+  margin-top: 16px;
+}
+
+.detail-section > h3 {
+  margin: 0 0 6px;
+  font-size: var(--size-meta);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.detail-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.identity-part {
+  display: grid;
+  grid-template-columns: minmax(96px, 40%) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.identity-part .src {
+  color: var(--text-secondary);
+}
+
+.pattern-bar {
+  display: block;
+  flex-basis: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-raised);
+  overflow: hidden;
+}
+
+.pattern-fill {
+  display: block;
+  height: 100%;
+  background: var(--accent-default);
+}
+
+/* ------------------------------------------------------------------ revisits */
+
+.revisit-pick {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.revisit-pick select {
+  flex: 1;
+  min-width: 0;
+}
+
+.change-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.change-item.active {
+  border-color: var(--accent-default);
+}
+
+.change-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.change-label {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.review-only {
+  color: var(--text-secondary);
+  font-style: italic;
+}

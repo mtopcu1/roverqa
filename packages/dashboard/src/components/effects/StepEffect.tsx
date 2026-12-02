@@ -6,6 +6,7 @@ import { Link } from 'react-router';
 import {
   effectsByStep,
   effectTimings,
+  type FrameBox,
   leadHref,
   legendKinds,
   outcomeText,
@@ -16,7 +17,7 @@ import {
 import { useQ } from '../../data/hooks.js';
 import { Confidence } from '../leads/Confidence.js';
 import { Card } from '../ui.js';
-import { type FrameBox, OutlinedFrame, RegionLegend } from './OutlinedFrame.js';
+import { OutlinedFrame, RegionLegend } from './OutlinedFrame.js';
 import './effects.css';
 
 /** The effects of a session's acts by step id (one shared query for the rows and the detail). */

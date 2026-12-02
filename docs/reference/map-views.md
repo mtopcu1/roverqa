@@ -1,6 +1,6 @@
 # Map views
 
-How the dashboard's **Map** page draws the screen map: the two tabs, the label rules, how loops are found and the review of uncertain pairs. For contributors changing the map UI.
+How the dashboard's **Map** page draws the screen map: the two tabs, the label rules, how loops are found, the review of uncertain pairs and the screen panel. For contributors changing the map UI.
 
 The data behind it is the derived layer in [data-model.md](data-model.md). How observations become screens is in [screen-identity.md](screen-identity.md).
 
@@ -129,15 +129,52 @@ Two more ways into the viewer:
 - Click a pair in the side list: the review opens at that pair.
 - Click the thumbnail in the screen panel: every observation of that screen, one image per slide.
 
-## Check it works
+## Screen panel
 
-The fixture run covers both views, finding lanes in every analysis state, merged and capped loops, the chips and picker, the review pass and all four themes:
+The panel beside the map shows the selected screen. With an engine that serves the map's elements or revisits, it has up to three tabs:
 
-```bash
-pnpm --filter @roverqa/dashboard exec playwright test e2e/map-views.spec.ts e2e/flows.spec.ts e2e/map-review.spec.ts
+| Tab | Shows |
+|---|---|
+| **Overview** | Name, screenshots, visits, routes in, findings, and **Merge with…**, **Split** and **Show steps** |
+| **Elements** | The elements the engine knows on the screen. Pick one to see it outlined on the screen and where each part of its identity comes from (text on screen, agent description, visual fingerprint, nesting such as "icon in row"). It also shows what using it usually does ("Removes its row: 12 of 12"), its deviations, every use with its effect and confidence, and similar elements |
+| **Revisits** | A later visit next to the visit before it, picked in **Revisit**. New elements are outlined on this visit, vanished ones on the last, changed ones on both. Each change names the earlier act that explains it |
+
+A deviation is a lead: **Open lead** opens it in **Leads**. A use or an explaining act opens its step in the session player.
+
+A change that no earlier act explains has a low confidence chip and the note **listed for review only**. It never becomes a lead or a finding.
+
+Without an engine that serves elements or revisits, the tab is left out. With neither, the panel shows the overview alone.
+
+The tab, the element and the revisit live in the URL:
+
+```text
+/map?screen=<SCREEN_ID>&tab=elements&element=<ELEMENT_ID>
+/map?screen=<SCREEN_ID>&tab=revisits&revisit=<REVISIT_ID>
 ```
 
-You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, layout, loops), `test/flow-model.test.ts` (finding lanes, merged loops, chips, picker) and `test/pair-review.test.ts` (review decisions and undo).
+Selecting another screen clears `element` and `revisit`. Without `revisit`, the newest revisit shows.
+
+### Panel width
+
+Drag the handle between the map and the panel to give either more room. Or focus the handle (<kbd>Tab</kbd>) and use the keys:
+
+| Key | Does |
+|---|---|
+| <kbd>←</kbd> / <kbd>→</kbd> | Widens / narrows the panel by 16 px (64 px with <kbd>Shift</kbd>) |
+| <kbd>Home</kbd> / <kbd>End</kbd> | Narrowest / widest panel |
+| <kbd>Enter</kbd> or a double click | Back to the default, 400 px |
+
+The panel is at least 320 px wide, and the map keeps at least 360 px. The width is remembered in this browser. Below 900 px the panel sits under the map and the handle is hidden.
+
+## Check it works
+
+The fixture run covers both views, finding lanes in every analysis state, merged and capped loops, the chips and picker, the review pass, the screen panel's tabs, the panel width and all four themes:
+
+```bash
+pnpm --filter @roverqa/dashboard exec playwright test e2e/map-views.spec.ts e2e/flows.spec.ts e2e/map-review.spec.ts e2e/map-screen-detail.spec.ts
+```
+
+You should see every test pass. Unit tests: `test/map-views.test.ts` (labels, layout, loops), `test/flow-model.test.ts` (finding lanes, merged loops, chips, picker) `test/pair-review.test.ts` (review decisions and undo), `test/screen-detail-view.test.ts` (identity sources, revisit outlines, panel width) and `test/map-screen-detail.test.tsx` (which tabs show).
 
 ## Troubleshooting
 

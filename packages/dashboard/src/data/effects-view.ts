@@ -1,7 +1,7 @@
 // What an act did, for people: the step rows' effect line, the outlined regions on the before and after frames, and the
 // "What changed" card's timings. The engine reads it (listSessionEffects); without an engine that offers it, the
 // session's effects are unavailable and the step viewer shows what it showed before.
-import type { ActEffect, EffectRegion, ImageRef, OutcomeClass, SessionEffects, SettleResult } from '@roverqa/shared';
+import type { ActEffect, EffectRegion, ImageRef, OutcomeClass, Rect, SessionEffects, SettleResult } from '@roverqa/shared';
 
 /** The region kinds the frames outline, in legend order; any other kind the engine sends is drawn as `other`. */
 const REGION_KINDS = ['clicked', 'removed', 'changed', 'new'] as const;
@@ -14,6 +14,16 @@ export const REGION_LABEL: Record<RegionKind, string> = {
   new: 'New',
   other: 'Other',
 };
+
+/** One outlined region on a frame. */
+export interface FrameBox {
+  key: string;
+  kind: RegionKind;
+  rect: Rect;
+  label: string | null;
+  /** Highlighted: the box the user picked in a list beside the frame. */
+  active?: boolean;
+}
 
 const isKnownKind = (kind: string): kind is (typeof REGION_KINDS)[number] => REGION_KINDS.some((k) => k === kind);
 
