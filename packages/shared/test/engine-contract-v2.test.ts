@@ -2,10 +2,16 @@
 // the other side by being older or newer; both pick the highest version they share, and the routes and frames of the
 // new version exist beside the old ones.
 import { describe, expect, it } from 'vitest';
-import type { z } from 'zod';
+import { z } from 'zod';
+import * as records from '../src/engine/records.js';
+import * as results from '../src/engine/results.js';
+import * as shared from '../src/index.js';
 import {
   AGENT_MESSAGE_TYPES,
   AgentMessage,
+  AppHealth,
+  Assignment,
+  AssignmentResult,
   controlAccepts,
   DURABLE_AGENT_MESSAGES,
   ENGINE_API_PREFIX,
@@ -35,6 +41,7 @@ import {
   RECORD_AGENT_FRAMES,
   RECORD_RPC_METHODS,
   RPC_METHODS,
+  RunChecker,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
   SUPPORTED_PROTOCOL_VERSIONS,
   speaksRecords,
@@ -44,6 +51,7 @@ import {
   VerdictAnswer,
   VerifyLeadRequest,
 } from '../src/index.js';
+import * as jobOutcome from '../src/model/job-outcome.js';
 import { buildEngineOpenApi } from '../src/openapi.js';
 
 const ok = (schema: z.ZodType, v: unknown) => schema.safeParse(v).success;
@@ -143,7 +151,13 @@ const input = (seq: number) => ({
   environment: { viewport: { w: 1280, h: 720 }, app_instance: 'net:http://app.test:3000' },
   acted_at: '2026-12-01T10:00:00.000Z',
 });
-const health = { app_instance: 'net:http://app.test:3000', check: 'reachable', result: known('healthy', 1, 'host'), at: '2026-12-01T10:00:00.000Z', reporter: 'host' };
+const health = {
+  app_instance: 'net:http://app.test:3000',
+  check: 'reachable',
+  result: known('healthy', 1, 'host'),
+  at: '2026-12-01T10:00:00.000Z',
+  reporter: 'host',
+};
 const item = (seq: number, over: Record<string, unknown> = {}) => ({
   project_id: 'prj_0001',
   run_id: 'run_0001',
@@ -160,7 +174,8 @@ describe('ingest takes an ordered batch of records, each with its project, job a
   });
 
   it('a record without its project, its job or the health of its app is refused; a job without a run is fine', () => {
-    for (const key of ['project_id', 'job_id', 'app_health', 'record']) expect(ok(IngestRecordsRequest, { records: [item(0, { [key]: undefined })] }), key).toBe(false);
+    for (const key of ['project_id', 'job_id', 'app_health', 'record'])
+      expect(ok(IngestRecordsRequest, { records: [item(0, { [key]: undefined })] }), key).toBe(false);
     expect(ok(IngestRecordsRequest, { records: [item(0, { run_id: undefined })] })).toBe(true);
     expect(ok(IngestRecordsRequest, { records: [item(0, { run_id: null })] })).toBe(false);
   });
@@ -177,14 +192,18 @@ describe('ingest takes an ordered batch of records, each with its project, job a
   it('a health that could not be checked travels as unknown', () => {
     const unchecked = { ...health, result: infraUnknown({ service: 'host', kind: 'timeout' }) };
     expect(unknownProblems(IngestRecordsRequest, { records: [item(0)] })).toEqual([]);
-    expect(IngestRecordsRequest.parse({ records: [item(0, { app_health: unchecked })] }).records[0]?.app_health.result).toEqual(unchecked.result);
+    expect(IngestRecordsRequest.parse({ records: [item(0, { app_health: unchecked })] }).records[0]?.app_health.result).toEqual(
+      unchecked.result,
+    );
   });
 
   it('the answer counts what was new and may say, per stream, whether the start screen was recognised', () => {
     const answer = { accepted: 2, duplicates: 0, start_screens: [{ stream, start_screen: known('recognised', 0.9, 'match') }] };
     expect(ok(IngestRecordsResponse, answer)).toBe(true);
     expect(ok(IngestRecordsResponse, { ...answer, start_screens: [{ stream, start_screen: unknown('not_read') }] })).toBe(true);
-    expect(ok(IngestRecordsResponse, { ...answer, start_screens: [{ stream, start_screen: known('unrecognised', 0.9, 'match') }] })).toBe(true);
+    expect(ok(IngestRecordsResponse, { ...answer, start_screens: [{ stream, start_screen: known('unrecognised', 0.9, 'match') }] })).toBe(
+      true,
+    );
     expect(ok(IngestRecordsResponse, { ...answer, start_screens: [{ stream, start_screen: 'recognised' }] })).toBe(false);
     expect(ok(IngestRecordsResponse, { ...answer, start_screens: [{ stream, start_screen: known('maybe', 0.9, 'match') }] })).toBe(false);
     expect(ok(IngestRecordsResponse, { accepted: 2, duplicates: 0, start_screens: [] })).toBe(true);
@@ -222,7 +241,10 @@ describe('the agent protocol gains the records, beside the old frames', () => {
   const envelope = { v: PROTOCOL_VERSION, id: 'msg_0001', ts: '2026-12-01T10:00:00.000Z', seq: 1 };
   const frames = {
     'stream.record': { job_id: 'job_0001', record: { type: 'input', input: input(0) } },
-    'assignment.result': { job_id: 'job_0001', result: { assignment_id: newRecordId('assignment'), result: { type: 'skipped', reason_code: 'no_route' } } },
+    'assignment.result': {
+      job_id: 'job_0001',
+      result: { assignment_id: newRecordId('assignment'), result: { type: 'skipped', reason_code: 'no_route' } },
+    },
     'app.health': { job_id: 'job_0001', health: { ...health, reporter: 'agent', check: 'start_screen' } },
     'job.outcome': { job_id: 'job_0001', outcome: { type: 'blocked', reason: unknown('app_unhealthy') } },
   };
@@ -283,5 +305,57 @@ describe('every body of the new version keeps the rules of unknown (I1, I2)', ()
     const option = AgentMessage.options.find((o) => o.shape.type.value === type);
     expect(option).toBeDefined();
     if (option) expect(fieldProblems(option.shape.payload, { opaque: ['record.rejected.raw'] })).toEqual([]);
+  });
+});
+
+describe('every record of the new version has its contract tests (A15)', () => {
+  const modules = { records, results, jobOutcome };
+  const schemas = Object.entries(modules).flatMap(([file, mod]) =>
+    Object.entries(mod).flatMap(([name, value]) => (value instanceof z.ZodType ? [[`${file}.${name}`, value] as const] : [])),
+  );
+  const more = [
+    ['steering.Assignment', Assignment],
+    ['steering.AssignmentResult', AssignmentResult],
+    ['app-health.AppHealth', AppHealth],
+    ['runs.RunChecker', RunChecker],
+  ] as const;
+
+  it('the list is the records the contract names, and none is missing', () => {
+    const names = schemas.map(([name]) => name.split('.')[1]);
+    for (const name of ['Input', 'Act', 'Gap', 'Rejected', 'Measurement', 'Report', 'AttemptEnd', 'StreamRecord', 'InputReaction'])
+      expect(names, name).toContain(name);
+    for (const name of [
+      'ElementRefV2',
+      'Judgement',
+      'DefectKey',
+      'LeadV2',
+      'Verdict',
+      'Target',
+      'Targets',
+      'VerifyPlanV2',
+      'MapSnapshotV2',
+      'JobOutcome',
+    ])
+      expect(names, name).toContain(name);
+  });
+
+  it.each([...schemas, ...more])('%s has no nullable, defaulted or untyped field (I1, I2)', (_, schema) => {
+    expect(fieldProblems(schema, { opaque: ['raw', 'rejected.raw'] })).toEqual([]);
+  });
+
+  it('every one of them is exported from the package', () => {
+    const exported = new Set<unknown>(Object.values(shared));
+    for (const [name, schema] of [...schemas, ...more]) expect(exported.has(schema), name).toBe(true);
+  });
+
+  it('the rules that need more than a schema have their functions: order of a stream (I5, I6), measured time (I7), one key per defect (I11)', () => {
+    expect(typeof shared.checkStreams).toBe('function');
+    expect(typeof shared.streamProblems).toBe('function');
+    expect(typeof shared.reactionFrom).toBe('function');
+    expect(typeof shared.measuredReaction).toBe('function');
+    expect(typeof shared.keyProblems).toBe('function');
+    expect(typeof shared.unknownProblems).toBe('function');
+    expect(typeof shared.keepsFirstCause).toBe('function');
+    expect(typeof shared.branchesOnDetail).toBe('function');
   });
 });

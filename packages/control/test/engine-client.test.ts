@@ -61,7 +61,7 @@ describe('engine client: hello and versions', () => {
     await c.leads('prj_taskboard', null);
     expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
     const [hello, facts] = engine.requests;
-    expect(hello!.body).toEqual({ contract_version: 1, supported_versions: [1], control_version: '9.9.9-test' });
+    expect(hello!.body).toEqual({ contract_version: 2, supported_versions: [1, 2], control_version: '9.9.9-test' });
     expect(hello!.headers['x-roverqa-engine-contract']).toBeUndefined();
     expect(facts!.headers).toMatchObject({ authorization: 'Bearer engine-token-1', 'x-roverqa-engine-contract': '1' });
     // Capabilities a newer engine lists are dropped; known ones kept.
@@ -104,7 +104,7 @@ describe('engine client: hello and versions', () => {
   });
 
   it('no common version: no_common_version, and nothing else is sent', async () => {
-    engine.versions = [2, 3];
+    engine.versions = [3, 4];
     const e = await err(client().ingestFacts([sampleFact()]));
     expect(e.code).toBe('no_common_version');
     expect(e.transient).toBe(false);

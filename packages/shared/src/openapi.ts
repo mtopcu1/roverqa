@@ -3,10 +3,10 @@
 import { z } from 'zod';
 import { API_ROUTES, type RouteDef } from './api.js';
 import { registry } from './common.js';
-import { ENGINE_MAP_ROUTES } from './engine/map-routes.js';
-import { ENGINE_ROUTES, type EngineRouteDef } from './engine/routes.js';
+import { ENGINE_MAP_ROUTES, ENGINE_MAP_ROUTES_V2 } from './engine/map-routes.js';
+import { ENGINE_ROUTES, ENGINE_ROUTES_V2, type EngineRouteDef } from './engine/routes.js';
 import { ENGINE_RULESET_ROUTES } from './engine/ruleset-routes.js';
-import { ENGINE_CONTRACT_HEADER, ENGINE_CONTRACT_VERSION } from './engine/service.js';
+import { ENGINE_CONTRACT_HEADER, ENGINE_CONTRACT_VERSION, SUPPORTED_ENGINE_CONTRACT_VERSIONS } from './engine/service.js';
 import { ENGINE_VIEW_ROUTES } from './engine/view-routes.js';
 import { PROTOCOL_VERSION } from './protocol.js';
 
@@ -218,7 +218,14 @@ export function buildOpenApi(): Json {
  */
 export function buildEngineOpenApi(): Json {
   const { paths, schemas } = buildDoc({
-    routes: [...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES, ...ENGINE_VIEW_ROUTES, ...ENGINE_RULESET_ROUTES],
+    routes: [
+      ...ENGINE_ROUTES,
+      ...ENGINE_MAP_ROUTES,
+      ...ENGINE_VIEW_ROUTES,
+      ...ENGINE_RULESET_ROUTES,
+      ...ENGINE_ROUTES_V2,
+      ...ENGINE_MAP_ROUTES_V2,
+    ],
     error: 'EngineError',
     prune: true,
   });
@@ -227,7 +234,7 @@ export function buildEngineOpenApi(): Json {
     info: {
       title: 'Rover QA engine API',
       version: `${ENGINE_CONTRACT_VERSION}.0.0`,
-      description: `What an optional engine service serves to Rover QA control. Engine contract version ${ENGINE_CONTRACT_VERSION}; send it in the \`${ENGINE_CONTRACT_HEADER}\` header after hello. Generated from @roverqa/shared zod schemas. Do not edit by hand; run \`pnpm gen\`.`,
+      description: `What an optional engine service serves to Rover QA control. Engine contract version ${ENGINE_CONTRACT_VERSION} (supported: ${SUPPORTED_ENGINE_CONTRACT_VERSIONS.join(', ')}); send the negotiated one in the \`${ENGINE_CONTRACT_HEADER}\` header after hello. Generated from @roverqa/shared zod schemas. Do not edit by hand; run \`pnpm gen\`.`,
       license: { name: 'AGPL-3.0-only', identifier: 'AGPL-3.0-only' },
     },
     servers: [{ url: '/' }],
