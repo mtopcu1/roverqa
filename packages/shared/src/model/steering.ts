@@ -29,6 +29,7 @@ export const ShortlistTarget = named(
      * An action pair's follow-up owed after the element (an untried pair): press it again, undo, reload, cancel what it
      * opened, go back. Doing the follow-up right after the element, or right after one's own act on it, executes it.
      */
+    // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
     then: z.enum(['again', 'undo', 'reload', 'cancel', 'back']).nullable().default(null),
   }),
 );

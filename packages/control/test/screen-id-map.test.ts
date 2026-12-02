@@ -139,6 +139,7 @@ describe('screen-id mapping', () => {
       score: 1,
       reason: 'untested',
       random: false,
+      // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
       then: null,
     };
     await s.merge();

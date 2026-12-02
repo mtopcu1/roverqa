@@ -1032,7 +1032,7 @@ export class SessionHost {
   async skipTarget(reason: string): Promise<McpToolOutput<'skip_target'>> {
     // Judged where the target is: from another screen, Rover routes there first and the brain looks again.
     const there = this.steering.routeBeforeSkip(this.here()) ? await this.routeTo(this.steering.target!.screen_id) : null;
-    const skipped = !there || there.outcome !== 'arrived';
+    const skipped = there?.outcome !== 'arrived';
     if (there && !skipped) {
       const view = this.steering.view();
       if (view) view.status = 'pending';

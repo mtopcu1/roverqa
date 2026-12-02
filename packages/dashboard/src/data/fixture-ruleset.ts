@@ -34,9 +34,9 @@ const statsOf = (id: string): RuleStats => ruleStats(...(STATS[id] ?? [0, 0, 0])
 /** `runs`: the replay's runs; a rule is tried on the latest. */
 export function fixtureRuleset(projectId: () => string, runs: () => readonly Run[], now: () => number): FixtureHandlers {
   const lastRunId = () => [...runs()].sort((a, b) => b.created_at.localeCompare(a.created_at))[0]?.id ?? 'run_none';
-  const shipped = EngineRuleset.parse(shippedSample).rules.sort(
-    (a, b) => RULE_GROUPS.findIndex((g) => g === a.group) - RULE_GROUPS.findIndex((g) => g === b.group),
-  );
+  const order = new Map<string, number>(RULE_GROUPS.map((g, i) => [g, i]));
+  const rank = (g: string) => order.get(g) ?? RULE_GROUPS.length;
+  const shipped = EngineRuleset.parse(shippedSample).rules.sort((a, b) => rank(a.group) - rank(b.group));
   const { project_id: _p, version: v, updated_at: u, ...sample } = RulesetSettings.parse(settingsSample);
   let choices = RulesetChoices.parse(sample);
   let version = v;

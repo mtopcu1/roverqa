@@ -350,6 +350,7 @@ export class Steering {
             score: Math.round(t.score * 1000) / 1000,
             reason: t.reason,
             random: t.random,
+            // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
             then: null,
           }
         : null,
