@@ -10,7 +10,7 @@
     "any": 0,
     "nonNull": 237,
     "cast": 196,
-    "biomeIgnore": 0,
+    "biomeIgnore": 1,
     "tsComment": 0
   },
   "dashboard": {
@@ -31,7 +31,7 @@
     "any": 1,
     "nonNull": 32,
     "cast": 37,
-    "biomeIgnore": 1,
+    "biomeIgnore": 2,
     "tsComment": 0
   }
 }

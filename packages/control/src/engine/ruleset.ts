@@ -235,10 +235,8 @@ export class ProjectRulesets {
     const cached = this.shipped.get(projectId);
     if (cached && now - cached.at < SHIPPED_TTL_MS) return { rules: cached.rules, error: null };
     try {
-      const rank = (g: string) => {
-        const i = RULE_GROUPS.indexOf(g);
-        return i < 0 ? RULE_GROUPS.length : i;
-      };
+      const order = new Map<string, number>(RULE_GROUPS.map((g, i) => [g, i]));
+      const rank = (g: string) => order.get(g) ?? RULE_GROUPS.length;
       // Stable: within a group, the engine's order.
       const rules = [...(await this.engine.shippedRules(projectId)).rules].sort((a, b) => rank(a.group) - rank(b.group));
       this.shipped.set(projectId, { at: now, rules });
