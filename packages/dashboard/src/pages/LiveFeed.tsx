@@ -1,6 +1,7 @@
 import type { Agent } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
+import { useStepEffects } from '../components/effects/StepEffect.js';
 import { WatchHeader } from '../components/pipeline/WatchHeader.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
 import { chipToggle, Empty, PageHead, QueryState } from '../components/ui.js';
@@ -15,6 +16,7 @@ export function LiveFeed() {
   const { live, gone, agentId, agent } = pickAgent(agents, rows, params.get('agent'));
   const ctx = rows.find((r) => r.agentId === agentId);
   const steps = useSessionSteps(ctx?.session?.id).data ?? [];
+  const effects = useStepEffects(ctx?.session?.id);
   const [pick, setPick] = useState<{ stepId: string; sub: number | null } | null>(null);
   const command = useM('commandAgent');
   /** What the last Pause/Resume/Stop did, for the agent it was sent to. */
@@ -106,9 +108,10 @@ export function LiveFeed() {
           </Empty>
         ) : (
           <div className="feed-grid">
-            <StepDetail step={selected} subIndex={selected && pick?.stepId === selected.id ? pick.sub : null} />
+            <StepDetail step={selected} subIndex={selected && pick?.stepId === selected.id ? pick.sub : null} effects={effects} />
             <StepList
               steps={steps}
+              effects={effects}
               selectedId={selected?.id ?? null}
               subIndex={pick?.sub ?? null}
               now={now}

@@ -20,6 +20,7 @@ const PAGES = [
   '/warnings',
   '/runs',
   '/runs/run_tb0002',
+  '/runs?session=ses_run1a1&step=stp_run1a1x021',
   '/personas',
   '/usage',
   '/setup',

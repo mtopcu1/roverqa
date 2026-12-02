@@ -4,8 +4,8 @@
 // the dataset.
 import type { ActEffect, ElementDetail, ElementSummary, ImageRef, Rect, Revisit, RevisitSummary, Screen, Step } from '@roverqa/shared';
 import { ApiRequestError } from './api.js';
+import { sampleLeads } from './fixture-leads.js';
 import type { FixtureHandlers } from './fixture-serve.js';
-import { fixtureWarnings } from './fixture-warnings.js';
 
 /** The part of the fixture dataset the engine views read. */
 export interface EngineViewsData {
@@ -22,7 +22,7 @@ const later = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOStr
 const shift = (r: Rect, dy: number): Rect => ({ ...r, top: Math.max(0, r.top + dy) });
 
 /** One act step as the engine would describe it: the frame it acted on, the frame after, what it clicked. */
-function effectOf(step: Step, all: Step[]): ActEffect | null {
+function effectOf(step: Step, all: Step[], leads: ReadonlyMap<string, string[]> = new Map()): ActEffect | null {
   const action = step.substeps.find((x) => x.kind === 'action');
   const frames: ImageRef[] = step.substeps.flatMap((x) => (x.screenshot ? [x.screenshot] : []));
   const before = frames[0];
@@ -44,12 +44,12 @@ function effectOf(step: Step, all: Step[]): ActEffect | null {
     outcome: exit ? 'exit' : 'local',
     settle: 'settled',
     confidence: unsure ? { score: 0.48, reason_code: 'weak_identity' } : { score: 0.93, reason_code: 'identity_match:0.93' },
-    lead_ids: [],
+    lead_ids: leads.get(`afc_${step.id.slice(4)}`) ?? [],
     before,
     after,
     regions: [
       { kind: 'clicked', frame: 'before', rect: clicked, label: target, element_id: `el_${step.id.slice(4)}` },
-      ...(exit ? [] : [{ kind: 'changed', frame: 'after' as const, rect: shift(clicked, 48), label: 'list', element_id: null }]),
+      ...(exit ? [] : [{ kind: 'changed', frame: 'after' as const, rect: shift(clicked, 48), label: null, element_id: null }]),
     ],
     records: exit
       ? [{ kind: 'navigated', summary: `Went to ${screen}`, element_id: null }]
@@ -156,9 +156,9 @@ function revisitOf(screen: Screen): { summary: RevisitSummary; revisit: Revisit 
 }
 
 /**
- * What control reads from the engine beyond the map, as an engine that offers it answers: the warnings (leads) and the
- * views (listSessionEffects, the screen element and revisit reads). `steps` are the steps visible now on the replay
- * clock, so an act's effect shows once its step does.
+ * The engine's views beyond the map, as an engine that offers them answers: listSessionEffects and the screen element
+ * and revisit reads. `steps` are the steps visible now on the replay clock, so an act's effect shows once its step does;
+ * an act that raised one of the sample leads lists it.
  */
 export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Step[], now: () => number): FixtureHandlers {
   const d = {
@@ -167,11 +167,13 @@ export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Ste
     sessionExists: (id: string) => data().sessions.some((s) => s.id === id),
     screens: () => data().screens,
   };
+  const leads = new Map<string, string[]>();
+  for (const it of sampleLeads(d.projectId(), now())) leads.set(it.lead.fact_id, [...(leads.get(it.lead.fact_id) ?? []), it.lead_id]);
   const screen = (id: string | undefined) => d.screens().find((s) => s.id === id) ?? notFound('screen');
   const effects = (sessionId: string) => {
     const steps = d.steps().filter((s) => s.session_id === sessionId);
     return steps
-      .map((s) => effectOf(s, steps))
+      .map((s) => effectOf(s, steps, leads))
       .filter((e): e is ActEffect => e !== null)
       .sort((a, b) => a.seq - b.seq);
   };
@@ -182,7 +184,6 @@ export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Ste
       .map((s) => effectOf(s, d.steps()))
       .filter((e): e is ActEffect => e !== null);
   return {
-    ...fixtureWarnings(d.projectId, now),
     listSessionEffects: (a) => {
       const id = a.params?.session_id ?? '';
       if (!d.sessionExists(id)) notFound('session');

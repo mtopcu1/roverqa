@@ -30,7 +30,10 @@ export function LeadsPage() {
   const sort: LeadSort = pick(LEAD_SORTS, params.get('sort')) ?? 'newest';
   const q = useQ('listLeads', projectId ? { params: { project_id: projectId }, query: { status, layer, sort } } : null);
   const groups = q.data?.groups ?? [];
-  const selected = groups.find((g) => g.key === params.get('lead')) ?? groups[0] ?? null;
+  // `lead` is a group's key, or one lead's id (from a step's lead badge): the group holding it.
+  const wanted = params.get('lead');
+  const selected =
+    groups.find((g) => g.key === wanted) ?? groups.find((g) => g.items.some((i) => i.lead_id === wanted)) ?? groups[0] ?? null;
   const set = (key: string, value: string | null, keep = false) => {
     const next = new URLSearchParams(params);
     if (value === null) next.delete(key);

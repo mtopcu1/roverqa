@@ -53,7 +53,7 @@ const fromWarning = (w: Warning): LeadItem =>
     dismissal: w.dismissal,
   });
 
-function sampleLeads(projectId: string, now: number): LeadItem[] {
+export function sampleLeads(projectId: string, now: number): LeadItem[] {
   const ago = (min: number) => new Date(now - min * 60_000).toISOString();
   const warnings = sampleWarnings(projectId, now);
   const base = Lead.parse({ ...(warnings[0]?.lead ?? engineLead), project_id: projectId, raised_at: ago(6) });
