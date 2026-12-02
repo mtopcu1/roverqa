@@ -11,9 +11,13 @@
 // against its own view (missing containers → job failed, unknown containers → stopped). Agents in the containers
 // connect to control directly with their own per-job agent token; job data never flows through the supervisor.
 // The Claude token never passes through the supervisor either: agents get it in memory with their job assignment.
+//
+// App health (feature `app_health`): control sends the apps to check (`apps.watch`); the supervisor checks them from
+// its agent network on an interval and at job start and answers with `apps.health` (model/app-health.ts).
 import { z } from 'zod';
 import { id, LogLevel, named, RejectCode, Timestamp } from './common.js';
 import { type FramePayload, frameEnvelope } from './envelope.js';
+import { AppHealthResult, AppHealthTarget } from './model/app-health.js';
 import { HostDocker, HostDoctorReport, HostPlatform, HostResources, HostUpdateStep } from './model/hosts.js';
 
 export const HOST_PROTOCOL_VERSION = 1;
@@ -114,6 +118,11 @@ export const AgentLaunch = named(
     control_url: z.url(),
     /** Extra environment for the container (non-secret). */
     env: z.record(z.string(), z.string()),
+    /**
+     * The app this job tests, for the supervisor's app health check at job start; null for a job without one.
+     * Missing from older controls.
+     */
+    app: AppHealthTarget.nullable().optional(),
   }),
 );
 export type AgentLaunch = z.infer<typeof AgentLaunch>;
@@ -154,6 +163,11 @@ export const HostMessage = named(
         supervisor_version: z.string(),
         platform: HostPlatform.exclude(['manual']),
         hostname: z.string(),
+        /**
+         * What this supervisor understands beyond protocol 1, e.g. HOST_FEATURE_APP_HEALTH. Control sends a frame of a
+         * feature only to a supervisor that lists it. Missing from older supervisors.
+         */
+        features: z.array(z.string()).optional(),
       }),
     ),
     /** Heartbeat with the full current state, every heartbeat_interval_ms (and right after a change). */
@@ -181,6 +195,11 @@ export const HostMessage = named(
       }),
     ),
     message('doctor.result', z.object({ request_id: z.string().min(1), report: HostDoctorReport })),
+    /**
+     * App health checks (model/app-health.ts): after each round, after a job of an app started, and in answer to
+     * `apps.check` (`request_id` set). Only from a supervisor that lists HOST_FEATURE_APP_HEALTH.
+     */
+    message('apps.health', z.object({ request_id: z.string().min(1).nullable(), results: z.array(AppHealthResult).max(256) })),
     message(
       'update.result',
       z.object({
@@ -229,6 +248,19 @@ export const HostControlMessage = named(
       }),
     ),
     message('host.config', z.object({ config: HostRuntimeConfig })),
+    /**
+     * The apps to check, replacing the previous list, and how often. Sent after the welcome and whenever the list
+     * changes, only to a supervisor that lists HOST_FEATURE_APP_HEALTH. The supervisor checks them at once.
+     */
+    message(
+      'apps.watch',
+      z.object({
+        targets: z.array(AppHealthTarget).max(256),
+        interval_ms: z.number().int().positive(),
+      }),
+    ),
+    /** Check these apps now (a **Test** on the Health page) and answer with `apps.health` carrying `request_id`. */
+    message('apps.check', z.object({ request_id: z.string().min(1), keys: z.array(z.string().min(1)).max(256) })),
     /** Create and start one fresh container per entry from `image`. */
     message('agents.start', z.object({ request_id: z.string().min(1), image: z.string().min(1), agents: z.array(AgentLaunch).min(1) })),
     /** Stop (SIGTERM, then SIGKILL after grace_ms) and remove the containers of these jobs. */
