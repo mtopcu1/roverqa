@@ -41,6 +41,7 @@ const attemptOf = (a: RowOf<'repro_attempts'>): Attempt => ({
   ...(a.note != null ? { note: a.note } : {}),
   ...(a.response_json ? { response: j<Attempt['response']>(a.response_json) } : {}),
   ...(a.reason != null ? { reason: a.reason as NonNullable<Attempt['reason']> } : {}),
+  ...(a.infra_error_json ? { infra_error: j<NonNullable<Attempt['infra_error']>>(a.infra_error_json) } : {}),
 });
 
 /**

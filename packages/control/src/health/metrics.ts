@@ -1,10 +1,12 @@
 // GET /api/v1/metrics: one snapshot of control for monitoring without shell access. Counts only: no names, URLs,
 // output or secrets, so it is safe to scrape.
+
 import { type ControlMetrics, type HealthReport, MANUAL_HOST_ID } from '@roverqa/shared';
 import type { BlobRoom } from '../blobs.js';
 import type { Db } from '../db/migrate.js';
 import { all, one } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
+import { TERMINAL_JOB_SQL } from '../util/job-status.js';
 
 /** The parts of Control the snapshot reads (Control satisfies it; kept narrow so this module does not import context). */
 export interface MetricsSources {
@@ -18,7 +20,7 @@ export interface MetricsSources {
 }
 
 const HOUR_MS = 60 * 60_000;
-const ENDED = "('completed', 'failed', 'cancelled')";
+const ENDED = TERMINAL_JOB_SQL;
 
 type Counts = Record<string, number>;
 const tally = (keys: readonly string[]): Counts => {
