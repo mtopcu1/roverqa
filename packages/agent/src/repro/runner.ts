@@ -7,6 +7,8 @@
 
 import {
   errorMessage,
+  type InfraError,
+  infraErrorLine,
   type JobAssignment,
   type LocatedAction,
   type ReproAttempt,
@@ -57,7 +59,8 @@ export const TYPED_VALUE = 'a typed value did not stick';
 
 export interface BrainRepro {
   /** Drive the app with the brain from the reported steps; resolves when the brain is done. Uses `hands`. */
-  run(hands: BrowserPort, plan: Plan): Promise<{ ok: boolean; note: string | null }>;
+  /** `infra`: the brain (or its vision) refused, so the attempt ends `infra_error` with it. */
+  run(hands: BrowserPort, plan: Plan): Promise<{ ok: boolean; note: string | null; infra?: InfraError | null }>;
 }
 
 export interface ReproDeps {
@@ -75,8 +78,15 @@ export interface ReproDeps {
   baselineMs?: number;
   log?: (msg: string) => void;
   isStopped?: () => boolean;
-  /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends `failed` with it. */
+  /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends with it. */
   ending?: () => string | null;
+  /** The refusal that ended the job (vision/outage.ts `infra`): the job ends `blocked` with it instead of `failed`. */
+  blockedBy?: () => InfraError | null;
+  /**
+   * The last model call's refusal, null once the service answered again (vision/outage.ts `last`). An attempt that
+   * ends without a verdict while it is set ended on the refusal: `infra_error`, never inconclusive or a broken path.
+   */
+  refusal?: () => InfraError | null;
   /** Clock and sleep for response measurements (tests pass fake ones). */
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -126,9 +136,21 @@ export function secondClickQuestion(element: string, expected: string): string {
 type Target = ClickTarget;
 
 export interface ReproJobResult {
-  status: 'completed' | 'failed' | 'cancelled';
+  status: 'completed' | 'failed' | 'cancelled' | 'blocked';
   attempts: Attempt[];
   detail: string;
+  /** Status `blocked`: the refusal. */
+  infra?: InfraError | null;
+}
+
+/**
+ * An attempt that ended without a verdict on a refused model call ends `infra_error` with the refusal: the path is
+ * not broken and the app showed nothing, the vision service didn't answer. A verdict (`reproduced`, `not_reproduced`)
+ * stands: its check was answered.
+ */
+export function refusedAttempt(at: Attempt, refusal: InfraError | null): Attempt {
+  if (!refusal || at.outcome === 'reproduced' || at.outcome === 'not_reproduced') return at;
+  return { ...at, outcome: 'infra_error', infra_error: refusal, reason: infraErrorLine(refusal).slice(0, 300) };
 }
 
 /** A path break: the step that couldn't run, or the trigger's screen check (`wrongScreen`). */
@@ -604,6 +626,7 @@ export class ReproRunner {
       if (signedOut) return done({ ...brain, note: signedOut, outcome: 'inconclusive', reason: SIGN_IN_FAILED });
       this.progress('brain');
       const b = await this.brain!.run(h.port, this.plan);
+      if (!b.ok && b.infra) return refusedAttempt(done({ ...brain, note: b.note, outcome: 'inconclusive' }), b.infra);
       if (!b.ok)
         return done({
           ...brain,
@@ -685,16 +708,20 @@ export class ReproRunner {
     const attempts: Attempt[] = [];
     for (let i = 0; i < this.plan.attempts; i++) {
       if (this.d.isStopped?.()) break;
-      const at = await this.attempt(i);
+      const at = refusedAttempt(await this.attempt(i), this.d.refusal?.() ?? null);
       attempts.push(at);
       link.sendDurable('repro.result', { finding_id: this.plan.finding_id, attempt: at });
       this.log(`attempt ${i + 1}/${this.plan.attempts}: ${at.outcome} (${at.mode})${at.note ? ` ${at.note}` : ''}`);
     }
     const n = attempts.filter((x) => x.outcome === 'reproduced').length;
     const down = this.d.ending?.() ?? null;
-    const detail = down ?? `${n}/${attempts.length} attempts reproduced`;
-    const status = down ? 'failed' : this.d.isStopped?.() ? 'cancelled' : 'completed';
-    link.sendDurable('job.status', { job_id: a.job.id, status, detail });
-    return { status, attempts, detail };
+    // Every attempt refused: the job could not do its work, whatever ended it.
+    const allRefused = attempts.length > 0 && attempts.every((x) => x.outcome === 'infra_error');
+    const infra = (down ? this.d.blockedBy?.() : null) ?? (allRefused ? (attempts.at(-1)?.infra_error ?? null) : null);
+    const detail =
+      down ?? (infra ? `every attempt ended on a refusal: ${infraErrorLine(infra)}` : `${n}/${attempts.length} attempts reproduced`);
+    const status = infra ? 'blocked' : down ? 'failed' : this.d.isStopped?.() ? 'cancelled' : 'completed';
+    link.sendDurable('job.status', { job_id: a.job.id, status, detail, ...(infra ? { infra_error: infra } : {}) });
+    return { status, attempts, detail, ...(infra ? { infra } : {}) };
   }
 }

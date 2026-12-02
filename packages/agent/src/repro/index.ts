@@ -82,7 +82,7 @@ export function brainRepro(deps: JobRunnerDeps, isStopped: () => boolean, adopt?
         // Only a brain that says it reached the trigger (done: completed) counts. One that gave up, was blocked, timed
         // out or went idle left the app wherever it stopped: judging that screen would turn "never got there" into
         // "not reproduced".
-        return { ok: r.status === 'completed' && r.done?.outcome === 'completed', note: r.detail };
+        return { ok: r.status === 'completed' && r.done?.outcome === 'completed', note: r.detail, ...(r.infra ? { infra: r.infra } : {}) };
       } finally {
         release?.();
       }
@@ -137,7 +137,9 @@ export async function runReproJob(deps: ReproJobDeps, isStopped: () => boolean, 
     log: deps.log,
     isStopped,
     ending: () => deps.vision.down,
+    blockedBy: () => deps.vision.infra,
+    refusal: () => deps.vision.last,
   });
   const r = await runner.run();
-  return { status: r.status, detail: r.detail, sessions: 0, brain: null, steps: 0 };
+  return { status: r.status, detail: r.detail, sessions: 0, brain: null, steps: 0, ...(r.infra ? { infra: r.infra } : {}) };
 }

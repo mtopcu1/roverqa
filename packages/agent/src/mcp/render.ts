@@ -109,7 +109,9 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
           ? `Action done${a.summary ? `: ${a.summary}` : '.'}`
           : a.status === 'partial'
             ? `Action PARTLY done: ${a.error ?? ''}`
-            : `Action FAILED: ${a.error ?? 'unknown error'}`;
+            : a.status === 'infra_error'
+              ? `Action NOT DONE, the vision service refused: ${a.error ?? 'unknown error'}. Not a finding about the app.`
+              : `Action FAILED: ${a.error ?? 'unknown error'}`;
       const lines = [head];
       if (a.actions.length) lines.push(`Did: ${a.actions.join('; ')}`);
       if (a.passed_through.length) lines.push(`Passed through: ${a.passed_through.map(where).join(' → ')}`);

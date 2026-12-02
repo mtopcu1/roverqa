@@ -93,6 +93,7 @@ export const runFromRow = (r: RowOf<'runs'>): Run => ({
   ended_at: r.ended_at,
   end_reason: r.end_reason as Run['end_reason'],
   report: j(r.report_json),
+  ...(r.queue_hold_json ? { queue_hold: j<NonNullable<Run['queue_hold']>>(r.queue_hold_json) } : {}),
 });
 export const runToRow = (x: Run): RowWrite<'runs'> => ({
   id: x.id,
@@ -107,6 +108,7 @@ export const runToRow = (x: Run): RowWrite<'runs'> => ({
   ended_at: x.ended_at,
   end_reason: x.end_reason,
   report_json: x.report ? json(x.report) : null,
+  queue_hold_json: x.queue_hold ? json(x.queue_hold) : null,
 });
 
 export const jobFromRow = (r: RowOf<'jobs'>): Job => ({
@@ -125,6 +127,7 @@ export const jobFromRow = (r: RowOf<'jobs'>): Job => ({
   outcome_summary: r.outcome_summary,
   ...(r.priority ? { priority: r.priority } : {}),
   ...(r.app_instance_json ? { app_instance: j(r.app_instance_json) } : {}),
+  ...(r.infra_error_json ? { infra_error: j<NonNullable<Job['infra_error']>>(r.infra_error_json) } : {}),
 });
 export const jobToRow = (x: Job): RowWrite<'jobs'> => ({
   id: x.id,
@@ -142,6 +145,7 @@ export const jobToRow = (x: Job): RowWrite<'jobs'> => ({
   outcome_summary: x.outcome_summary,
   priority: x.priority ?? 0,
   app_instance_json: x.app_instance ? json(x.app_instance) : null,
+  infra_error_json: x.infra_error ? json(x.infra_error) : null,
 });
 
 export const sessionFromRow = (r: RowOf<'sessions'>): AgentSession => ({

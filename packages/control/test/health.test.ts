@@ -1016,9 +1016,10 @@ describe('health service and API', () => {
       ['target:prj_taskboard', 'ok'],
       ['github:prj_taskboard', 'fail'],
       ['embedder', 'ok'],
+      ['queue', 'ok'],
     ]);
     for (const c of report.checks) if (c.status !== 'ok') expect(c.fix, c.id).toBeTruthy();
-    expect(report.summary).toMatchObject({ status: 'fail', ok: 6, warn: 1, fail: 1 });
+    expect(report.summary).toMatchObject({ status: 'fail', ok: 7, warn: 1, fail: 1 });
     expect(report.summary.problems.map((p) => p.check_id)).toEqual(['github:prj_taskboard', 'agents']);
     expect(events.filter((e) => e.type === 'health.updated')).toHaveLength(1);
 

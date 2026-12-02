@@ -116,7 +116,7 @@ async function main(argv: string[]): Promise<number> {
       throw e;
     });
     if (result === 'rejected') return 2;
-    return result && result.status === 'failed' ? 1 : 0;
+    return result && (result.status === 'failed' || result.status === 'blocked') ? 1 : 0;
   }
 
   return usageError(`unknown command: ${cmd}`);

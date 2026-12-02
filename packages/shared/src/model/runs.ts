@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, Point, Rect, Timestamp, TokenUsage, Viewport } from '../common.js';
 import { FleetEntry, Mode } from '../config.js';
 import { ActVerification, ReproLayer } from './findings.js';
-import { InfraError, RunQueueHold } from './infra.js';
+import { InfraError, RunPreflight, RunQueueHold } from './infra.js';
 
 export const Agent = named(
   'Agent',
@@ -505,3 +505,39 @@ export const Step = named(
   }),
 );
 export type Step = z.infer<typeof Step>;
+
+// Stopping, resuming and preflighting a run live here, next to Run, and are spread into API_ROUTES (api.ts imports
+// this file, so the prefix is spelled out rather than imported).
+const v1 = (p: string) => `/api/v1${p}`;
+const runParams = z.object({ run_id: id('run') });
+
+export const RUN_CONTROL_ROUTES = [
+  {
+    method: 'post',
+    path: v1('/runs/{run_id}/stop'),
+    operationId: 'stopRun',
+    summary: 'Graceful stop of all jobs in the run',
+    tag: 'runs',
+    params: runParams,
+    body: named('StopRunRequest', z.object({ reason: z.string().default('manual stop') })),
+    response: Run,
+  },
+  {
+    method: 'post',
+    path: v1('/runs/{run_id}/resume'),
+    operationId: 'resumeRun',
+    summary: "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
+    tag: 'runs',
+    params: runParams,
+    response: Run,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/runs/preflight'),
+    operationId: 'preflightRun',
+    summary: 'Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)',
+    tag: 'runs',
+    params: z.object({ project_id: id('project') }),
+    response: RunPreflight,
+  },
+] as const;
