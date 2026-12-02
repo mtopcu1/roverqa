@@ -3,21 +3,22 @@
 // nothing is missing from it without saying so, and when no record claims more than was measured.
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
-import { newRecordId } from '../src/ids.js';
 import {
   Act,
   AttemptEnd,
+  checkStreams,
   Gap,
   Input,
   InputReaction,
   Measurement,
   measuredReaction,
-  reactionFrom,
   Rejected,
   Report,
+  reactionFrom,
   StreamRecord,
   streamProblems,
 } from '../src/engine/records.js';
+import { newRecordId } from '../src/ids.js';
 import { fieldProblems, infraUnknown, known, unknown, unknownProblems } from '../src/model/known.js';
 
 const ok = (schema: z.ZodType, v: unknown) => schema.safeParse(v).success;
@@ -89,16 +90,23 @@ describe('a stream with a hole in its sequence, or an input whose before frame i
   });
 
   it('a check can go on where the last one stopped', () => {
-    const first = streamProblems([rec(0), rec(1)].map((r) => StreamRecord.parse(r)));
-    expect(first.map((p) => p.rule)).toEqual([]);
+    const first = checkStreams([rec(0), rec(1)].map((r) => StreamRecord.parse(r)));
+    expect(first.problems).toEqual([]);
+    expect(first.states).toEqual([{ stream, last_seq: 1, last_after: frame(2), gap: false, ended: false }]);
     const batch = (records: unknown[]) =>
       streamProblems(
         records.map((r) => StreamRecord.parse(r)),
-        [{ stream: Input.shape.stream.parse(stream), last_seq: 1, last_after: Input.shape.frames.shape.after.parse(frame(2)), gap: false, ended: false }],
+        first.states,
       ).map((p) => p.rule);
     expect(batch([rec(2)])).toEqual([]);
     expect(batch([rec(3)])).toEqual(['seq_hole']);
     expect(batch([rec(2, { frames: { before: frame(50), after: frame(3) } })])).toEqual(['frame_break']);
+    expect(batch([gap(1), rec(5)])).toEqual([]);
+  });
+
+  it('a hole or a break is reported once, and the stream goes on from there', () => {
+    expect(rules([rec(0), rec(2), rec(3), rec(4)])).toEqual(['seq_hole']);
+    expect(rules([rec(0), rec(1, { frames: { before: frame(99), after: frame(2) } }), rec(2), rec(3)])).toEqual(['frame_break']);
   });
 
   it('nothing follows the end of an attempt in its stream', () => {
@@ -111,7 +119,10 @@ describe('a stream with a hole in its sequence, or an input whose before frame i
   });
 
   it('an input belongs to the span of its act', () => {
-    const act = (first_seq: number, last_seq: number) => ({ type: 'act', act: { id: actId, stream, first_seq, last_seq, said: { instruction: 'save the form' } } });
+    const act = (first_seq: number, last_seq: number) => ({
+      type: 'act',
+      act: { id: actId, stream, first_seq, last_seq, said: { instruction: 'save the form' } },
+    });
     expect(rules([rec(0), rec(1), act(0, 1)])).toEqual([]);
     expect(rules([act(0, 1), rec(0), rec(1)])).toEqual([]);
     expect(rules([rec(0), rec(1), act(0, 0)])).toEqual(['outside_act']);
@@ -127,7 +138,8 @@ describe('a stream with a hole in its sequence, or an input whose before frame i
 
 describe('one device action, one input (I5)', () => {
   it('the kind comes from the closed list of device calls', () => {
-    for (const kind of ['press', 'type', 'key', 'scroll', 'hover', 'drag', 'navigate', 'reload', 'wait']) expect(ok(Input, input(0, { kind }))).toBe(true);
+    for (const kind of ['press', 'type', 'key', 'scroll', 'hover', 'drag', 'navigate', 'reload', 'wait'])
+      expect(ok(Input, input(0, { kind }))).toBe(true);
     for (const kind of ['click', 'other', '', undefined]) expect(ok(Input, input(0, { kind }))).toBe(false);
   });
 
@@ -137,7 +149,8 @@ describe('one device action, one input (I5)', () => {
 
   it('an input always carries both frames, a cause, where it ran and when', () => {
     for (const key of ['frames', 'cause', 'environment', 'acted_at', 'reaction', 'act_id', 'stream', 'id', 'target']) {
-      const { [key]: _, ...rest } = input(0);
+      const rest: Record<string, unknown> = input(0);
+      delete rest[key];
       expect(ok(Input, rest), key).toBe(false);
     }
     expect(ok(Input, input(0, { frames: { before: frame(0) } }))).toBe(false);
@@ -157,9 +170,16 @@ describe('one device action, one input (I5)', () => {
   });
 
   it('the cause is one of: the brain, a retry of an input, a route edge, a probe, a setup step', () => {
-    for (const cause of [{ type: 'brain' }, { type: 'retry_of', input: newRecordId('input'), reason: 'not located' }, { type: 'route', edge: 'e:1' }, { type: 'probe' }, { type: 'setup' }])
+    for (const cause of [
+      { type: 'brain' },
+      { type: 'retry_of', input: newRecordId('input'), reason: 'not located' },
+      { type: 'route', edge: 'e:1' },
+      { type: 'probe' },
+      { type: 'setup' },
+    ])
       expect(ok(Input, input(0, { cause }))).toBe(true);
-    for (const cause of [{ type: 'retry_of' }, { type: 'route' }, { type: 'user' }, 'brain']) expect(ok(Input, input(0, { cause }))).toBe(false);
+    for (const cause of [{ type: 'retry_of' }, { type: 'route' }, { type: 'user' }, 'brain'])
+      expect(ok(Input, input(0, { cause }))).toBe(false);
   });
 });
 
@@ -178,22 +198,45 @@ describe('a reaction time that includes agent work is an upper bound, never a me
   });
 
   it('a reaction is measured, at most, none within a time, or not watched with a reason', () => {
-    for (const r of [{ type: 'measured', ms: 0 }, { type: 'at_most', ms: 5 }, { type: 'none_within', ms: 2000 }, { type: 'not_watched', reason: 'not_watched' }])
+    for (const r of [
+      { type: 'measured', ms: 0 },
+      { type: 'at_most', ms: 5 },
+      { type: 'none_within', ms: 2000 },
+      { type: 'not_watched', reason: 'not_watched' },
+    ])
       expect(ok(InputReaction, r)).toBe(true);
-    for (const r of [{ type: 'measured' }, { type: 'measured', ms: -1 }, { type: 'measured', ms: null }, { type: 'not_watched' }, { type: 'not_watched', reason: 'busy' }, { type: 'unknown' }, null])
+    for (const r of [
+      { type: 'measured' },
+      { type: 'measured', ms: -1 },
+      { type: 'measured', ms: null },
+      { type: 'not_watched' },
+      { type: 'not_watched', reason: 'busy' },
+      { type: 'unknown' },
+      null,
+    ])
       expect(ok(InputReaction, r)).toBe(false);
   });
 
   it('the screen cannot have settled before it first reacted', () => {
     expect(ok(Input, input(0, { reaction: { first: { type: 'measured', ms: 500 }, settled: { type: 'measured', ms: 100 } } }))).toBe(false);
-    expect(ok(Input, input(0, { reaction: { first: { type: 'none_within', ms: 2000 }, settled: { type: 'measured', ms: 100 } } }))).toBe(false);
+    expect(ok(Input, input(0, { reaction: { first: { type: 'none_within', ms: 2000 }, settled: { type: 'measured', ms: 100 } } }))).toBe(
+      false,
+    );
     expect(ok(Input, input(0, { reaction: { first: { type: 'at_most', ms: 500 }, settled: { type: 'measured', ms: 100 } } }))).toBe(true);
-    expect(ok(Input, input(0, { reaction: { first: { type: 'none_within', ms: 2000 }, settled: { type: 'none_within', ms: 2000 } } }))).toBe(true);
+    expect(
+      ok(Input, input(0, { reaction: { first: { type: 'none_within', ms: 2000 }, settled: { type: 'none_within', ms: 2000 } } })),
+    ).toBe(true);
   });
 });
 
 describe('what the agent says and what it measured', () => {
-  const measurement = (answer: unknown) => ({ id: newRecordId('measurement'), instrument: 'vision_question', question: 'Is the list empty?', frames: [frame(1)], answer });
+  const measurement = (answer: unknown) => ({
+    id: newRecordId('measurement'),
+    instrument: 'vision_question',
+    question: 'Is the list empty?',
+    frames: [frame(1)],
+    answer,
+  });
 
   it('an answer is yes, no or a value, as a Known', () => {
     expect(ok(Measurement, measurement(known('yes', 0.8, 'vision')))).toBe(true);
@@ -204,7 +247,8 @@ describe('what the agent says and what it measured', () => {
   });
 
   it('an unclear vision answer is only expressible as unknown, and a failed call as an infra unknown', () => {
-    for (const answer of ['unclear', 'maybe', 'unknown', '', null]) expect(ok(Measurement, measurement(known(answer, 0.5, 'vision')))).toBe(false);
+    for (const answer of ['unclear', 'maybe', 'unknown', '', null])
+      expect(ok(Measurement, measurement(known(answer, 0.5, 'vision')))).toBe(false);
     expect(ok(Measurement, measurement(unknown('ambiguous')))).toBe(true);
     expect(ok(Measurement, measurement(infraUnknown({ service: 'vision', kind: 'timeout' })))).toBe(true);
   });
@@ -215,14 +259,26 @@ describe('what the agent says and what it measured', () => {
   });
 
   it('a report carries what the agent said and what it measured, and no verdict of its own', () => {
-    const report = { id: newRecordId('report'), stream, at_input: newRecordId('input'), said: { what: 'the list stayed empty', expected: 'the new item' }, measurements: [measurement(unknown('ambiguous'))] };
+    const report = {
+      id: newRecordId('report'),
+      stream,
+      at_input: newRecordId('input'),
+      said: { what: 'the list stayed empty', expected: 'the new item' },
+      measurements: [measurement(unknown('ambiguous'))],
+    };
     expect(ok(Report, report)).toBe(true);
     expect(ok(Report, { ...report, measurements: undefined })).toBe(false);
     expect(Object.keys(Report.shape).sort()).toEqual(['at_input', 'id', 'measurements', 'said', 'stream']);
   });
 
   it('an act is a span of inputs with the words of the brain, and has no frames or outcome', () => {
-    const act = { id: actId, stream, first_seq: 0, last_seq: 2, said: { instruction: 'save the form', thought: 'the form looks complete' } };
+    const act = {
+      id: actId,
+      stream,
+      first_seq: 0,
+      last_seq: 2,
+      said: { instruction: 'save the form', thought: 'the form looks complete' },
+    };
     expect(ok(Act, act)).toBe(true);
     expect(ok(Act, { ...act, assignment_id: newRecordId('assignment') })).toBe(true);
     expect(ok(Act, { ...act, first_seq: 3 })).toBe(false);
@@ -239,7 +295,9 @@ describe('what the agent says and what it measured', () => {
   });
 
   it('a record the agent finds invalid is sent as rejected, with the raw record as it was', () => {
-    expect(Rejected.parse({ stream, kind: 'input', reason: 'seq is missing', raw: { anything: [1, null] } }).raw).toEqual({ anything: [1, null] });
+    expect(Rejected.parse({ stream, kind: 'input', reason: 'seq is missing', raw: { anything: [1, null] } }).raw).toEqual({
+      anything: [1, null],
+    });
     expect(ok(Rejected, { stream, kind: 'input', reason: '', raw: {} })).toBe(false);
     expect(ok(Rejected, { stream, kind: 'input', reason: 'seq is missing' })).toBe(false);
   });
@@ -250,7 +308,10 @@ describe('the end of an attempt carries no outcome', () => {
     attempt_id: newRecordId('attempt'),
     plan_id: 'plan:1',
     stream,
-    steps: [{ step: 0, input_ids: [newRecordId('input')], located: known(true, 0.9, 'locator') }, { step: 1, input_ids: [], located: unknown('not_read') }],
+    steps: [
+      { step: 0, input_ids: [newRecordId('input')], located: known(true, 0.9, 'locator') },
+      { step: 1, input_ids: [], located: unknown('not_read') },
+    ],
     ended: { type: 'completed' },
     measurements: [],
     ...over,
@@ -265,7 +326,8 @@ describe('the end of an attempt carries no outcome', () => {
 
   it('AttemptEnd has no outcome field, and one that is sent anyway is refused', () => {
     expect(Object.keys(AttemptEnd.shape).filter((k) => /outcome|verdict|result|reproduced/.test(k))).toEqual(['outcome']);
-    for (const outcome of ['reproduced', 'not_reproduced', null, { type: 'reproduced' }]) expect(ok(AttemptEnd, end({ outcome }))).toBe(false);
+    for (const outcome of ['reproduced', 'not_reproduced', null, { type: 'reproduced' }])
+      expect(ok(AttemptEnd, end({ outcome }))).toBe(false);
   });
 
   it('whether a step located its target is a Known, never a bare flag', () => {
@@ -275,7 +337,13 @@ describe('the end of an attempt carries no outcome', () => {
 });
 
 describe('no record has a nullable field, and an unknown passes through each of them unchanged (I1, I2)', () => {
-  const measurement = { id: newRecordId('measurement'), instrument: 'timing', question: 'How long until the first change?', frames: [frame(1)], answer: known({ value: 120 }, 1, 'timer') };
+  const measurement = {
+    id: newRecordId('measurement'),
+    instrument: 'timing',
+    question: 'How long until the first change?',
+    frames: [frame(1)],
+    answer: known({ value: 120 }, 1, 'timer'),
+  };
   const attemptEnd = {
     attempt_id: newRecordId('attempt'),
     plan_id: 'plan:1',
@@ -284,7 +352,13 @@ describe('no record has a nullable field, and an unknown passes through each of 
     ended: { type: 'completed' },
     measurements: [measurement],
   };
-  const report = { id: newRecordId('report'), stream, at_input: newRecordId('input'), said: { what: 'w', expected: 'e' }, measurements: [measurement] };
+  const report = {
+    id: newRecordId('report'),
+    stream,
+    at_input: newRecordId('input'),
+    said: { what: 'w', expected: 'e' },
+    measurements: [measurement],
+  };
 
   it.each([
     ['Input', Input, []],
