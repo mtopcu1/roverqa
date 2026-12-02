@@ -92,7 +92,20 @@ describe('a stream with a hole in its sequence, or an input whose before frame i
   it('a check can go on where the last one stopped', () => {
     const first = checkStreams([rec(0), rec(1)].map((r) => StreamRecord.parse(r)));
     expect(first.problems).toEqual([]);
-    expect(first.states).toEqual([{ stream, last_seq: 1, last_after: frame(2), gap: false, ended: false }]);
+    expect(first.states).toEqual([
+      {
+        stream,
+        last_seq: 1,
+        last_after: frame(2),
+        gap: false,
+        ended: false,
+        open: [
+          { seq: 0, act_id: actId },
+          { seq: 1, act_id: actId },
+        ],
+        closed_acts: [],
+      },
+    ]);
     const batch = (records: unknown[]) =>
       streamProblems(
         records.map((r) => StreamRecord.parse(r)),
@@ -118,15 +131,40 @@ describe('a stream with a hole in its sequence, or an input whose before frame i
     expect(rules([rec(0), end, rec(1)])).toEqual(['after_end']);
   });
 
-  it('an input belongs to the span of its act', () => {
-    const act = (first_seq: number, last_seq: number) => ({
-      type: 'act',
-      act: { id: actId, stream, first_seq, last_seq, said: { instruction: 'save the form' } },
-    });
+  const act = (first_seq: number, last_seq: number, id: string = actId) => ({
+    type: 'act',
+    act: { id, stream, first_seq, last_seq, said: { instruction: 'save the form' } },
+  });
+  const end = {
+    type: 'attempt_end',
+    attempt_end: { attempt_id: 'att_1', plan_id: 'plan_1', stream, steps: [], ended: { type: 'completed' }, measurements: [] },
+  };
+
+  it('an input belongs to the span of its act, and an act closes after its inputs', () => {
     expect(rules([rec(0), rec(1), act(0, 1)])).toEqual([]);
-    expect(rules([act(0, 1), rec(0), rec(1)])).toEqual([]);
     expect(rules([rec(0), rec(1), act(0, 0)])).toEqual(['outside_act']);
     expect(rules([rec(0), rec(1, { act_id: newRecordId('act') }), act(0, 1)])).toEqual(['outside_act']);
+    expect(rules([rec(0), act(0, 0), rec(1)])).toEqual(['outside_act']);
+    const second = newRecordId('act');
+    expect(rules([rec(0), act(0, 0), rec(1, { act_id: second }), rec(2, { act_id: second }), act(1, 2, second)])).toEqual([]);
+  });
+
+  it('the answer is the same wherever the stream is cut into batches', () => {
+    const cut = (records: unknown[], at: number) => {
+      const parsed = records.map((r) => StreamRecord.parse(r));
+      const head = checkStreams(parsed.slice(0, at));
+      return [...head.problems, ...streamProblems(parsed.slice(at), head.states)].map((p) => p.rule);
+    };
+    const streams = [
+      [rec(0), rec(1), act(0, 0)],
+      [rec(0), act(0, 0), rec(1)],
+      [rec(0), gap(0), rec(4), rec(5)],
+      [rec(0), rec(1), end, rec(2)],
+      [rec(0), rec(2), rec(3, { frames: { before: frame(9), after: frame(4) } })],
+    ];
+    for (const records of streams)
+      for (let at = 0; at <= records.length; at++) expect(cut(records, at), `cut at ${at}`).toEqual(rules(records));
+    expect(streams.map(rules)).toEqual([['outside_act'], ['outside_act'], [], ['after_end'], ['seq_hole', 'frame_break']]);
   });
 
   it('every problem says where it is', () => {
@@ -197,6 +235,15 @@ describe('a reaction time that includes agent work is an upper bound, never a me
     expect(reactionFrom(fromOutside).type).toBe('at_most');
   });
 
+  it('a time that does not say whether agent work is in it is at most, and a time that is no time is refused', () => {
+    const noFlag: { ms: number; includes_agent_work: boolean } = JSON.parse('{"ms":900}');
+    expect(reactionFrom(noFlag)).toEqual({ type: 'at_most', ms: 900 });
+    const noFlagFalse: { ms: number; includes_agent_work: false } = JSON.parse('{"ms":900}');
+    expect(() => measuredReaction(noFlagFalse)).toThrow(/agent work/);
+    expect(() => reactionFrom({ ms: -5, includes_agent_work: true })).toThrow();
+    expect(() => reactionFrom({ ms: Number.NaN, includes_agent_work: false })).toThrow();
+  });
+
   it('a reaction is measured, at most, none within a time, or not watched with a reason', () => {
     for (const r of [
       { type: 'measured', ms: 0 },
@@ -247,7 +294,7 @@ describe('what the agent says and what it measured', () => {
   });
 
   it('an unclear vision answer is only expressible as unknown, and a failed call as an infra unknown', () => {
-    for (const answer of ['unclear', 'maybe', 'unknown', '', null])
+    for (const answer of ['unclear', 'maybe', 'unknown', '', null, { value: '' }])
       expect(ok(Measurement, measurement(known(answer, 0.5, 'vision')))).toBe(false);
     expect(ok(Measurement, measurement(unknown('ambiguous')))).toBe(true);
     expect(ok(Measurement, measurement(infraUnknown({ service: 'vision', kind: 'timeout' })))).toBe(true);
@@ -322,6 +369,8 @@ describe('the end of an attempt carries no outcome', () => {
     expect(ok(AttemptEnd, end({ ended: { type: 'stopped_at', step: 1, reason: 'diverged', detail: 'another screen' } }))).toBe(true);
     expect(ok(AttemptEnd, end({ ended: { type: 'stopped_at', step: 1 } }))).toBe(false);
     expect(ok(AttemptEnd, end({ ended: { type: 'reproduced' } }))).toBe(false);
+    expect(ok(AttemptEnd, end({ ended: { type: 'stopped_at', step: 7, reason: 'diverged' } }))).toBe(false);
+    expect(ok(AttemptEnd, end({ steps: [0, 0].map((step) => ({ step, input_ids: [], located: unknown('not_read') })) }))).toBe(false);
   });
 
   it('AttemptEnd has no outcome field, and one that is sent anyway is refused', () => {
