@@ -74,7 +74,6 @@ const ID_COLS = [
   'reported_session_id',
   'reported_step_id',
   'duplicate_of',
-  'shortlist_id',
   'claim_id',
   'agent_session_id',
 ];
@@ -90,7 +89,6 @@ const TABLES = [
   'finding_events',
   'repro_attempts',
   'picks',
-  'shortlists',
   'element_outcomes',
   'observation_visuals',
 ];
@@ -186,16 +184,16 @@ const sections: Record<string, Section> = {
     run_metrics_compute: await time(() => b.ctl.runMetrics.compute(RUN, false)),
     run_report: await time(() => b.ctl.runs.report(RUN)),
   }),
-  /** What an agent waits for between steps: its shortlist (first call, then warm), and the brief a new session gets. */
+  /** What an agent waits for between steps: its assignment (first call, then warm), and the brief a new session gets. */
   steering: async (b) => {
     const job = 'job_run3a';
     const s = b.ctl.memory.steering;
     const t0 = performance.now();
-    s.shortlist({ job_id: job, screen_id: null, limit: 5 });
+    s.assign({ job_id: job, screen_id: null, executed: null });
     const first = +(performance.now() - t0).toFixed(2);
     return {
-      shortlist_first_ms: first,
-      shortlist: await time(() => s.shortlist({ job_id: job, screen_id: null, limit: 5 })),
+      assign_first_ms: first,
+      assign: await time(() => s.assign({ job_id: job, screen_id: null, executed: null })),
       brief: await time(() => s.brief(job)),
     };
   },
