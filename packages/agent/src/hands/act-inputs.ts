@@ -7,7 +7,7 @@
 // - Nothing here reads an instruction: what ran is the device action's name, where it went is what the device said.
 import type { InputReaction, SubStep } from '@roverqa/shared';
 import { type InputCause, type InputDraft, noneWithin, reactedAfter } from './inputs.js';
-import type { Observed } from './reaction.js';
+import type { Observed, ObservedInput } from './reaction.js';
 import { NOT_INPUT } from './timed.js';
 import { matchInputs } from './tries.js';
 import type { Shot } from './types.js';
@@ -25,6 +25,8 @@ export interface TryRun {
   from: number;
   to: number;
   observed: Observed | null;
+  /** Inputs that reached the page before the try's own (a recorded flow that broke): no sub-step describes them. */
+  lead?: readonly ObservedInput[];
   /** The screen before the try and the screen it ended on. */
   before: Shot;
   after: Shot;
@@ -58,23 +60,28 @@ interface Device {
   lastChangeAt: number | null;
 }
 
+const watchedDevice = (e: ObservedInput, step: SubStep | null, index: number): Device => ({
+  name: e.name ?? step?.action_type ?? null,
+  step,
+  index,
+  inputAt: e.inputAt,
+  before: e.before,
+  firstReactionAt: e.firstReactionAt,
+  lastChangeAt: e.lastChangeAt ?? null,
+});
+
 /** The device actions of a try, in order. */
 function devices(t: TryRun): Device[] {
+  const lead = (t.lead ?? []).map((e) => watchedDevice(e, null, t.from));
+  return [...lead, ...own(t)];
+}
+
+/** The try's own device actions. */
+function own(t: TryRun): Device[] {
   const each = t.observed?.each ?? [];
   if (each.length) {
     const matched = matchInputs(each, t.substeps.slice(0, t.to), t.from);
-    return each.map((e, k) => {
-      const m = matched?.[k];
-      return {
-        name: e.name ?? m?.step.action_type ?? null,
-        step: m?.step ?? null,
-        index: m?.at ?? t.to,
-        inputAt: e.inputAt,
-        before: e.before,
-        firstReactionAt: e.firstReactionAt,
-        lastChangeAt: e.lastChangeAt ?? null,
-      };
-    });
+    return each.map((e, k) => watchedDevice(e, matched?.[k]?.step ?? null, matched?.[k]?.at ?? t.to));
   }
   // Not reported by the port: the actions the dump says finished. Their moments and the frames between them are unknown.
   return t.substeps.flatMap((s, at) =>

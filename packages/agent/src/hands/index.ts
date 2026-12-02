@@ -31,7 +31,7 @@ export {
 } from './inputs.js';
 export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type LocateOptions } from './port.js';
 export { inputMoment, SETTLE_QUIET_MS, type WatchOptions, type WatchResult, waitForQuiet, watchForChange } from './probe.js';
-export { type Observed, ReactionWatch, type ReactionWatchOptions } from './reaction.js';
+export { type Observed, type ObservedInput, ReactionWatch, type ReactionWatchOptions } from './reaction.js';
 export { asReplayDriver, parseScrollInstruction, type ReplayDriver } from './recorded.js';
 export { SAME_SCREEN_PHASH_DISTANCE, sameScreen } from './screen.js';
 export { type BrowserAction, browserActionOf, mayBeInvisible, secondClickTarget } from './timed.js';

@@ -22,6 +22,7 @@ import {
   baselineMsFromEnv,
   type FactSink,
   type Observed,
+  type ObservedInput,
   type PlannedAction,
   SETTLE_QUIET_MS,
   type Settled,
@@ -154,6 +155,8 @@ interface Running extends Omit<ActRun, 'settle' | 'inputAt' | 'refined' | 'tries
   /** What the reaction watch saw of the final try's inputs, and of the first try's after a retry. */
   observed: Observed | null;
   firstObserved: Observed | null;
+  /** Inputs of a recorded flow that broke before the first try's planner took over. */
+  prior: readonly ObservedInput[];
   /** When the final try's helper returned, and how long the agent then worked before it looked at the screen. */
   returnedAt: number;
   unwatchedMs: number;
@@ -237,6 +240,7 @@ export class ActPipeline {
       firstAttempt: null,
       observed: acted.observed ?? null,
       firstObserved: null,
+      prior: acted.prior ?? [],
       returnedAt: actReturned,
       unwatchedMs: Math.max(0, actEnd - actReturned),
       polled: false,
@@ -468,9 +472,9 @@ export class ActPipeline {
       ...(this.d.quietMs !== undefined ? { quietMs: this.d.quietMs } : {}),
     });
     const tries = this.tries(r, req);
-    const inputIds = this.inputs(r, settle, req, before);
+    const inputIds = this.recorded(r, settle, req, before);
     const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, reactedAt: _r, changedAt: _c, firstLookAt: _l, observed: _o, ...rest } = r;
-    const { firstObserved: _f, returnedAt: _t, unwatchedMs: _u, polled: _p, ...run } = rest;
+    const { firstObserved: _f, prior: _i, returnedAt: _t, unwatchedMs: _u, polled: _p, ...run } = rest;
     return { ...run, settle, inputAt: r.zero, refined: this.h.stats().deepLocates > deepBefore, tries, inputIds };
   }
 
@@ -478,12 +482,24 @@ export class ActPipeline {
    * The act's device actions as input records, one per action, then the act record that spans them. After a
    * deep-locate retry the first try's inputs come first, and the retry's inputs name the input they repeat.
    */
-  private inputs(r: Running, settle: Settled, req: ActRequest, before: Shot): InputId[] {
+  private recorded(r: Running, settle: Settled, req: ActRequest, before: Shot): InputId[] {
     const records = this.d.records;
     if (!records) return [];
-    if (req.browser && req.browser !== 'back') {
-      // A window resize is not an input of the app, yet the next input starts on another screen.
-      records.gap('not_tracked', 'the window was resized');
+    // The records are written beside the act: a record that cannot be written never fails the act itself.
+    try {
+      return this.inputs(records, r, settle, req, before);
+    } catch (e) {
+      this.d.log?.(`the act's input records could not be written: ${String(e)}`);
+      return [];
+    }
+  }
+
+  private inputs(records: InputRecorder, r: Running, settle: Settled, req: ActRequest, before: Shot): InputId[] {
+    // A window resize is not an input of the app, yet the next input starts on another screen. What ran is what the
+    // device said (the sub-step), not what the instruction asked for.
+    if (r.substeps.some((s) => s.kind === 'action' && s.action_type === 'Resize')) {
+      if (r.substeps.some((s) => s.action_type === 'Resize' && s.status === 'finished'))
+        records.gap('not_tracked', 'the window was resized');
       return [];
     }
     const act = records.act({ instruction: req.instruction, thought: req.thought ?? null }, req.assignmentId ?? null);
@@ -501,16 +517,16 @@ export class ActPipeline {
     let cause: InputCause = own;
     if (first) {
       const ms = first.endAt - first.inputAt;
-      const none = noneWithin(ms);
       const t: TryRun = {
         substeps: r.substeps,
         from: 0,
         to: r.finalFrom,
         observed: r.firstObserved,
+        lead: r.prior,
         before,
         after: first.after,
         inputAt: first.inputAt,
-        last: { first: none, settled: none },
+        last: this.cameAndWent(r.firstObserved, ms) ?? { first: noneWithin(ms), settled: noneWithin(ms) },
         watchedMs: ms,
         cause: () => own,
       };
@@ -523,6 +539,7 @@ export class ActPipeline {
       from: r.finalFrom,
       to: r.substeps.length,
       observed: r.observed,
+      ...(first ? {} : { lead: r.prior }),
       before: first ? first.after : before,
       after: settle.frame,
       inputAt: r.zero,
@@ -543,7 +560,7 @@ export class ActPipeline {
   private reaction(r: Running, s: Settled): Reaction {
     if (s.result === 'no_reaction' || s.firstReactionMs === null) {
       const none = noneWithin(s.settledMs);
-      return { first: none, settled: none };
+      return this.cameAndWent(r.observed, s.settledMs) ?? { first: none, settled: none };
     }
     const close = r.unwatchedMs <= GRACE_CHECK_MS;
     const watched = r.observed !== null && (r.reactedAt !== undefined || (r.polled && close));
@@ -551,9 +568,21 @@ export class ActPipeline {
     const seen = r.observed?.firstReactionAt ?? null;
     const first = seen !== null ? reactedAfter(Math.min(seen - r.zero, s.settledMs), false) : reactedAfter(s.firstReactionMs, !watched);
     if (s.result === 'not_settled') return { first, settled: noneWithin(s.settledMs) };
-    // At rest while the watch still ran, or with no work of the agent between the watch and the settle wait.
-    const covered = watched && (close || r.zero + s.settledMs + s.quietMs <= r.returnedAt);
-    return { first, settled: reactedAfter(s.settledMs, !covered) };
+    // Only with no work of the agent between the watch and the settle wait: the screen can change again while the
+    // agent reads its plan screenshots, and nobody looks then.
+    return { first, settled: reactedAfter(s.settledMs, !(watched && close)) };
+  }
+
+  /**
+   * A reaction the watch saw of a try's last input although the try ended on the screen it began on (a notice that
+   * shows and goes): the first reaction is what the watch measured, and the screen was back at most `ms` later.
+   * Null when the watch saw none.
+   */
+  private cameAndWent(o: Observed | null, ms: number): Reaction | null {
+    const seen = o?.firstReactionAt ?? null;
+    if (!o || seen === null) return null;
+    const first = Math.max(0, seen - o.inputAt);
+    return { first: reactedAfter(first, false), settled: reactedAfter(Math.max(first, ms), true) };
   }
 
   private timing(

@@ -161,8 +161,6 @@ export class InputRecorder {
   private seq = 0;
   /** The frame the last input ended on. */
   private last: Shot | null = null;
-  /** A device action is missing from the stream since the last input: the next input follows a gap record. */
-  private broken: { reason: UnknownReason; detail: string } | null = null;
   /** A gap record was sent after the last input: a second one would say nothing new. */
   private gapSent = false;
 
@@ -188,7 +186,6 @@ export class InputRecorder {
     if (this.gapSent) return;
     this.o.send({ type: 'gap', gap: { stream: this.stream, after_seq: this.seq - 1, reason, detail: detail.slice(0, 500) } });
     this.gapSent = true;
-    this.broken = null;
     this.last = null;
   }
 
@@ -262,21 +259,19 @@ export class InputRecorder {
    */
   private startsOn(before: Shot): Shot {
     const last = this.last;
-    if (this.broken) this.gap(this.broken.reason === 'infra' ? 'gap_in_stream' : this.broken.reason, this.broken.detail);
-    else if (last && last.ref.sha256 !== before.ref.sha256) {
+    if (last && last.ref.sha256 !== before.ref.sha256) {
       const changed = this.o.changed ?? ((a: Buffer, b: Buffer) => !a.equals(b));
       if (!changed(last.png, before.png)) return last;
-      this.gap('not_watched', 'the screen changed between two inputs, with no input of the agent');
+      this.gap('not_watched', 'the screen changed between two inputs and no input of this stream accounts for it');
     }
     return before;
   }
 
-  /** Send what could not be an input as it is, and remember that the stream misses a device action. */
+  /** Send what could not be an input as it is, then say that the stream misses a device action here. */
   private reject(raw: object, reason: string): null {
     this.o.log?.(`input rejected: ${reason}`);
     this.o.send({ type: 'rejected', rejected: { stream: this.stream, kind: 'input', reason: fit(reason), raw } });
-    this.broken = { reason: 'gap_in_stream', detail: 'a device action could not be recorded as an input' };
-    this.gapSent = false;
+    this.gap('gap_in_stream', 'a device action could not be recorded as an input');
     return null;
   }
 

@@ -371,3 +371,126 @@ describe('a device call the hands make themselves (a scroll, a hover probe, a re
     expect(input?.reaction.settled).toEqual({ type: 'none_within', ms: 300 });
   });
 });
+
+const outcomeOf = (status: 'ok' | 'failed', substeps: SubStep[]): ActOutcome => ({
+  status,
+  summary: status === 'ok' ? 'done' : null,
+  error: status === 'ok' ? null : 'the entry could not run',
+  ms: 1,
+  mapped: { substeps, planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+});
+
+describe('a recorded flow that breaks half way, then the planner takes over (a route whose second step is gone)', () => {
+  /** The flow's first entry presses and the screen moves on; its second breaks; the planner then presses once. */
+  class Flow extends Wide {
+    override async replay(entries: Record<string, unknown>[], opts?: ActOptions): Promise<ActOutcome> {
+      this.replays.push(entries);
+      await sleep(300);
+      await opts?.onInput?.('Tap');
+      this.current = ticked(1);
+      await sleep(1_000);
+      return outcomeOf('failed', [action(0, 'Tap', 'option 1')]);
+    }
+    override async act(instruction: string, opts?: ActOptions): Promise<ActOutcome> {
+      this.acts.push(instruction);
+      await sleep(500);
+      await opts?.onInput?.('Tap');
+      setTimeout(() => {
+        this.current = ticked(2);
+      }, 200);
+      await sleep(2_000);
+      return outcomeOf('ok', [action(0, 'Tap', 'option 2')]);
+    }
+  }
+
+  it('the press the broken flow made is an input too, before the press of the planner, with no gap between them', async () => {
+    const { act, records } = setup(new Flow(ticked(0), []));
+    await act('select option 2', { replay: [{ aiTap: 'option 1' }, { aiTap: 'an option that is gone' }] });
+    const inputs = inputsOf(records);
+    expect(inputs.map((i) => [i.kind, i.frames.before, i.frames.after])).toEqual([
+      ['press', hashOf(ticked(0)), hashOf(ticked(1))],
+      ['press', hashOf(ticked(1)), hashOf(ticked(2))],
+    ]);
+    expect(inputs[1]?.target.said).toBe('option 2');
+    expect(records.map((r) => r.type)).toEqual(['input', 'input', 'act']);
+    expect(checkStreams(records).problems).toEqual([]);
+  });
+});
+
+describe('a press answered by something that shows and goes again (a notice, a flash) before the agent looks', () => {
+  class Flash extends Wide {
+    override async act(instruction: string, opts?: ActOptions): Promise<ActOutcome> {
+      this.acts.push(instruction);
+      await sleep(500);
+      await opts?.onInput?.('Tap');
+      const was = this.current;
+      setTimeout(() => {
+        this.current = ticked(3);
+      }, 200);
+      setTimeout(() => {
+        this.current = was;
+      }, 900);
+      await sleep(2_500);
+      return outcomeOf('ok', [action(0, 'Tap', 'save')]);
+    }
+  }
+
+  it('the reaction the watch saw is recorded, never "none within", though the screen ended where it began', async () => {
+    const { act, records } = setup(new Flash(ticked(0), []));
+    await act('click save');
+    const inputs = inputsOf(records);
+    expect(inputs.length).toBeGreaterThan(0);
+    for (const i of inputs) {
+      expect(i.frames.before).toBe(i.frames.after);
+      expect(i.reaction.first.type).toBe('measured');
+      expect(i.reaction.first.type === 'measured' && i.reaction.first.ms).toBeLessThan(1_000);
+      // When it was back is known only from a look after work of the agent.
+      expect(i.reaction.settled.type).toBe('at_most');
+    }
+    expect(checkStreams(records).problems).toEqual([]);
+  });
+});
+
+describe('a screen that changes again while the agent reads its plan screenshots (I7)', () => {
+  class Late extends Wide {
+    override async act(instruction: string, opts?: ActOptions): Promise<ActOutcome> {
+      this.acts.push(instruction);
+      await sleep(500);
+      await opts?.onInput?.('Tap');
+      setTimeout(() => {
+        this.current = ticked(1);
+      }, 200);
+      setTimeout(() => {
+        this.current = ticked(2);
+      }, 5_000);
+      await sleep(3_000);
+      return outcomeOf('ok', [action(0, 'Tap', 'save')]);
+    }
+  }
+
+  it('the first reaction the watch saw is measured; when the screen came to rest is at most, nobody looked in between', async () => {
+    const { act, records } = setup(new Late(ticked(0), []), 4_000);
+    await act('click save');
+    const [input] = inputsOf(records);
+    expect(input?.frames.after).toBe(hashOf(ticked(2)));
+    expect(input?.reaction.first.type).toBe('measured');
+    expect(input?.reaction.settled.type).toBe('at_most');
+  });
+});
+
+describe('a window resize', () => {
+  it('is no input of the app: a gap record says the next input starts on another screen', async () => {
+    class Resizable extends Helper {
+      async browserAction(): Promise<{ ok: boolean; detail: string }> {
+        return { ok: true, detail: 'resized' };
+      }
+    }
+    const hands = new Resizable(ticked(0), [{ sub: action(0, 'Tap', 'option 1'), shows: ticked(1), waitMs: 1_000 }]);
+    const { act, records } = setup(hands);
+    await act('select option 1');
+    await act('make the window narrow', { browser: 'resize_narrow' });
+    expect(records.map((r) => r.type)).toEqual(['input', 'act', 'gap']);
+    const gap = records[2];
+    expect(gap?.type === 'gap' && [gap.gap.after_seq, gap.gap.reason]).toEqual([0, 'not_tracked']);
+  });
+});
