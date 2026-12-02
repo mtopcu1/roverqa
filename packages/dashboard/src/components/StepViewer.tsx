@@ -213,13 +213,14 @@ export function StepList({
 export function StepDetail({
   step,
   subIndex,
-  effect,
+  effects,
 }: {
   step: Step | null;
   subIndex: number | null;
-  /** What the step's act did, when the engine read it. */
-  effect?: ActEffect;
+  /** What the session's acts did by step, when the engine read them (useStepEffects). */
+  effects?: ReadonlyMap<string, ActEffect>;
 }) {
+  const effect = step ? effects?.get(step.id) : undefined;
   return (
     <div className="feed-left">
       <ShotCard step={step} subIndex={subIndex} />

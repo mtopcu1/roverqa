@@ -56,7 +56,7 @@ function Viewer({ steps, stepId }: { steps: Step[]; stepId: string }) {
   const step = steps.find((s) => s.id === stepId) ?? null;
   return (
     <>
-      <StepDetail step={step} subIndex={null} effect={effects.get(stepId)} />
+      <StepDetail step={step} subIndex={null} effects={effects} />
       <StepList steps={steps} selectedId={stepId} subIndex={null} now={Date.now()} onSelect={() => {}} effects={effects} />
     </>
   );

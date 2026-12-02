@@ -108,11 +108,7 @@ export function LiveFeed() {
           </Empty>
         ) : (
           <div className="feed-grid">
-            <StepDetail
-              step={selected}
-              subIndex={selected && pick?.stepId === selected.id ? pick.sub : null}
-              effect={selected ? effects.get(selected.id) : undefined}
-            />
+            <StepDetail step={selected} subIndex={selected && pick?.stepId === selected.id ? pick.sub : null} effects={effects} />
             <StepList
               steps={steps}
               effects={effects}

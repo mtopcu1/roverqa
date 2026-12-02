@@ -270,49 +270,22 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
             );
           })}
         </div>
-        <div className="replay-bar" style={{ flex: 1 }}>
-          <button
-            type="button"
-            className="btn sm"
-            disabled={pos === 0}
-            onClick={() => setPos((p) => Math.max(0, p - 1))}
-            aria-label="Previous step"
-          >
-            ‹
-          </button>
-          <button type="button" className="btn sm" disabled={!steps.length} onClick={() => setPlaying((v) => !v)}>
-            {playing ? 'Pause' : 'Play'}
-          </button>
-          <button
-            type="button"
-            className="btn sm"
-            disabled={pos >= steps.length - 1}
-            onClick={() => setPos((p) => Math.min(steps.length - 1, p + 1))}
-            aria-label="Next step"
-          >
-            ›
-          </button>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(0, steps.length - 1)}
-            value={pos}
-            onChange={(e) => {
-              setPos(Number(e.target.value));
-              setSub(null);
-            }}
-            aria-label="Replay position"
-          />
-          <span className="meta" style={{ minWidth: 80, textAlign: 'right' }}>
-            {steps.length ? `${pos + 1} / ${steps.length}` : '—'}
-          </span>
-        </div>
+        <ReplayBar
+          pos={pos}
+          count={steps.length}
+          playing={playing}
+          onPos={(p) => {
+            setPos(p);
+            setSub(null);
+          }}
+          onPlay={() => setPlaying((v) => !v)}
+        />
       </div>
       {!sessionId && !detail.isLoading ? (
         <Empty>This run has no sessions yet.</Empty>
       ) : (
         <div className="feed-grid">
-          <StepDetail step={step} subIndex={sub} effect={step ? effects.get(step.id) : undefined} />
+          <StepDetail step={step} subIndex={sub} effects={effects} />
           <StepList
             steps={steps.slice(0, pos + 1)}
             effects={effects}
@@ -328,5 +301,51 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
         </div>
       )}
     </>
+  );
+}
+
+/** The player's controls: previous, play or pause, next, and the position slider. */
+function ReplayBar({
+  pos,
+  count,
+  playing,
+  onPos,
+  onPlay,
+}: {
+  pos: number;
+  count: number;
+  playing: boolean;
+  onPos: (pos: number) => void;
+  onPlay: () => void;
+}) {
+  return (
+    <div className="replay-bar" style={{ flex: 1 }}>
+      <button type="button" className="btn sm" disabled={pos === 0} onClick={() => onPos(Math.max(0, pos - 1))} aria-label="Previous step">
+        ‹
+      </button>
+      <button type="button" className="btn sm" disabled={!count} onClick={onPlay}>
+        {playing ? 'Pause' : 'Play'}
+      </button>
+      <button
+        type="button"
+        className="btn sm"
+        disabled={pos >= count - 1}
+        onClick={() => onPos(Math.min(count - 1, pos + 1))}
+        aria-label="Next step"
+      >
+        ›
+      </button>
+      <input
+        type="range"
+        min={0}
+        max={Math.max(0, count - 1)}
+        value={pos}
+        onChange={(e) => onPos(Number(e.target.value))}
+        aria-label="Replay position"
+      />
+      <span className="meta" style={{ minWidth: 80, textAlign: 'right' }}>
+        {count ? `${pos + 1} / ${count}` : '—'}
+      </span>
+    </div>
   );
 }
