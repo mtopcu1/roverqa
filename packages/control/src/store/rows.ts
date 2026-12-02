@@ -16,6 +16,7 @@ import type {
   UncertainPair,
   UsageRecord,
 } from '@roverqa/shared';
+import { RunChecker } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { RowOf, TableRows } from './row-types.gen.js';
 
@@ -25,6 +26,8 @@ export type { RowOf, TableRows } from './row-types.gen.js';
 export type RowWrite<T extends keyof TableRows> = Partial<Omit<RowOf<T>, 'rowid'>>;
 
 const j = <T>(s: string | null | undefined): T => (s == null ? (null as T) : (JSON.parse(s) as T));
+/** A JSON column as the type it was written as. The column is written by this package only, from a value of that type. */
+export const fromJson = <T>(s: string): T => j<T>(s);
 const b = (x: number | null | undefined): boolean => x === 1;
 export const json = (x: unknown): string => JSON.stringify(x);
 
@@ -94,6 +97,8 @@ export const runFromRow = (r: RowOf<'runs'>): Run => ({
   end_reason: r.end_reason as Run['end_reason'],
   report: j(r.report_json),
   ...(r.queue_hold_json ? { queue_hold: j<NonNullable<Run['queue_hold']>>(r.queue_hold_json) } : {}),
+  // Missing on a row from before the column: the checker of such a run is not known, and nothing is put in its place.
+  ...(r.checker ? { checker: RunChecker.parse(r.checker) } : {}),
 });
 export const runToRow = (x: Run): RowWrite<'runs'> => ({
   id: x.id,
@@ -109,6 +114,7 @@ export const runToRow = (x: Run): RowWrite<'runs'> => ({
   end_reason: x.end_reason,
   report_json: x.report ? json(x.report) : null,
   queue_hold_json: x.queue_hold ? json(x.queue_hold) : null,
+  checker: x.checker ?? null,
 });
 
 export const jobFromRow = (r: RowOf<'jobs'>): Job => ({
@@ -128,6 +134,7 @@ export const jobFromRow = (r: RowOf<'jobs'>): Job => ({
   ...(r.priority ? { priority: r.priority } : {}),
   ...(r.app_instance_json ? { app_instance: j(r.app_instance_json) } : {}),
   ...(r.infra_error_json ? { infra_error: j<NonNullable<Job['infra_error']>>(r.infra_error_json) } : {}),
+  ...(r.outcome_json ? { outcome: j<NonNullable<Job['outcome']>>(r.outcome_json) } : {}),
 });
 export const jobToRow = (x: Job): RowWrite<'jobs'> => ({
   id: x.id,
@@ -146,6 +153,7 @@ export const jobToRow = (x: Job): RowWrite<'jobs'> => ({
   priority: x.priority ?? 0,
   app_instance_json: x.app_instance ? json(x.app_instance) : null,
   infra_error_json: x.infra_error ? json(x.infra_error) : null,
+  outcome_json: x.outcome ? json(x.outcome) : null,
 });
 
 export const sessionFromRow = (r: RowOf<'sessions'>): AgentSession => ({

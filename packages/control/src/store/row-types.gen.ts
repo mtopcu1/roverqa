@@ -54,6 +54,29 @@ export interface TableRows {
     last_used_at: string | null;
     revoked_at: string | null;
   };
+  app_instance_health: {
+    app_instance: string;
+    check_kind: string;
+    result: string;
+    reporter: string;
+    health_json: string;
+    checked_at: string;
+    received_at: string;
+  };
+  assignments: {
+    id: string;
+    project_id: string;
+    run_id: string | null;
+    job_id: string;
+    target_id: string;
+    screen_id: string;
+    target_json: string;
+    opened_at: string;
+    result: string | null;
+    reason_code: string | null;
+    result_json: string | null;
+    result_at: string | null;
+  };
   blobs: {
     sha256: string;
     mime: string;
@@ -347,6 +370,59 @@ export interface TableRows {
     stop_requested_at: string | null;
     output_tail: string | null;
     infra_error_json: string | null;
+    home_area: string | null;
+    outcome_json: string | null;
+  };
+  lead_checks: {
+    id: string;
+    project_id: string;
+    lead_id: string;
+    state: string;
+    waiting_json: string | null;
+    verdict: string | null;
+    verdict_json: string | null;
+    requested_at: string;
+    updated_at: string;
+  };
+  lead_cursors: {
+    project_id: string;
+    checker: string;
+    cursor: string | null;
+    polled_at: string;
+  };
+  lead_plans: {
+    project_id: string;
+    plan_id: string;
+    check_id: string;
+    strategy: string;
+    plan_json: string;
+    job_id: string | null;
+    job_end: string | null;
+    created_at: string;
+  };
+  leads: {
+    project_id: string;
+    lead_id: string;
+    checker: string;
+    run_id: string | null;
+    job_id: string | null;
+    oracle: string;
+    key: string;
+    defect_class: string;
+    screen_id: string;
+    gate: string;
+    gate_reason: string | null;
+    lead_json: string;
+    status: string;
+    status_reason: string | null;
+    finding_id: string | null;
+    received_at: string;
+    updated_at: string;
+  };
+  map_snapshots: {
+    project_id: string;
+    snapshot_json: string;
+    fetched_at: string;
   };
   observation_hints: {
     observation_id: string;
@@ -427,6 +503,22 @@ export interface TableRows {
     config_json: string;
     created_at: string;
   };
+  record_streams: {
+    stream: string;
+    project_id: string;
+    run_id: string | null;
+    job_id: string;
+    checker: string;
+    next_record_no: number;
+    state_json: string | null;
+    first_acted_at: string | null;
+    forwarded_no: number;
+    forward_failures: number;
+    forward_error: string | null;
+    forward_tried_at: string | null;
+    start_screen_json: string | null;
+    created_at: string;
+  };
   repro_attempts: {
     id: string;
     finding_id: string;
@@ -478,6 +570,7 @@ export interface TableRows {
     file_issues: number | null;
     stop_reason: string | null;
     queue_hold_json: string | null;
+    checker: string | null;
   };
   schema_migrations: {
     name: string;
@@ -591,6 +684,26 @@ export interface TableRows {
     result_status: string;
     result_json: string;
     vision_tokens_json: string;
+  };
+  stream_records: {
+    stream: string;
+    record_no: number;
+    type: string;
+    record_id: string | null;
+    seq: number | null;
+    acted_at: string | null;
+    record_json: string;
+    problems_json: string | null;
+    received_at: string;
+  };
+  target_answers: {
+    job_id: string;
+    project_id: string;
+    run_id: string | null;
+    answer: string;
+    count: number;
+    unknown_json: string | null;
+    asked_at: string;
   };
   text_embeddings: {
     model: string;

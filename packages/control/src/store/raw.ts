@@ -1,9 +1,14 @@
 // Raw-layer reads and writes shared by the API, the agent hub and the seed. Writes are idempotent upserts by id
 // (decision D7: agent-generated ids make re-delivery after a reconnect harmless).
-import type { Agent, AgentSession, Job, ProjectConfig, Run, Step, UsageRecord } from '@roverqa/shared';
+import type { Agent, AgentSession, Job, ProjectConfig, Run, RunChecker, Step, UsageRecord } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { notFound } from '../util/errors.js';
+import { ControlError, notFound } from '../util/errors.js';
+import { AppHealthStore } from './app-health.js';
+import { AssignmentStore } from './assignments.js';
+import { LeadStore } from './leads.js';
+import { MapSnapshotStore } from './map-snapshot.js';
 import { readProject, readProjects, writeProject } from './projects.js';
+import { RecordStore } from './records.js';
 import {
   agentFromRow,
   all,
@@ -22,8 +27,41 @@ import {
   usageFromRow,
 } from './rows.js';
 
+/** Chooses the checker of a run that is about to get its row and names none. */
+export type CheckerOfNewRun = (run: Run) => RunChecker;
+
+export interface RawStoreOptions {
+  /**
+   * Who chooses the checker of a new run that names none. Null: nobody, and such a run is refused. Left out: control's
+   * own checks, which is what checks a run until a checker is chosen where runs start.
+   */
+  checkerOfNewRun?: CheckerOfNewRun | null;
+}
+
 export class RawStore {
-  constructor(readonly db: Db) {}
+  /** The agents' records as sent, in the order of their streams. */
+  readonly records: RecordStore;
+  /** Leads, their checks and verdicts, as their checker sent them. */
+  readonly leads: LeadStore;
+  /** Assignments, their results, and what the checker last said was left for a job. */
+  readonly assignments: AssignmentStore;
+  /** The last health checks of each app instance. */
+  readonly appHealth: AppHealthStore;
+  /** The last map a checker sent for a project. */
+  readonly mapSnapshots: MapSnapshotStore;
+  private readonly checkerOfNewRun: CheckerOfNewRun | null;
+
+  constructor(
+    readonly db: Db,
+    opts: RawStoreOptions = {},
+  ) {
+    this.records = new RecordStore(db);
+    this.leads = new LeadStore(db);
+    this.assignments = new AssignmentStore(db);
+    this.appHealth = new AppHealthStore(db);
+    this.mapSnapshots = new MapSnapshotStore(db);
+    this.checkerOfNewRun = opts.checkerOfNewRun === undefined ? () => 'builtin' : opts.checkerOfNewRun;
+  }
 
   // -------------------------------------------------------------- projects
 
@@ -59,8 +97,22 @@ export class RawStore {
 
   // -------------------------------------------------------------- runs, jobs, sessions
 
+  /**
+   * Writes a run. A run gets its checker with its row and keeps it: a new run that names none gets the one chosen
+   * for it (and is refused when nobody chooses), a run that exists keeps the one it has, whatever the caller holds,
+   * and a caller that names another one is refused. A run from before runs had a checker stays without one.
+   */
   putRun(r: Run): void {
-    upsert(this.db, 'runs', runToRow(r));
+    const stored = one<{ checker: RunChecker | null }>(this.db, 'SELECT checker FROM runs WHERE id = ?', r.id);
+    if (!stored) {
+      const checker = r.checker ?? this.checkerOfNewRun?.(r);
+      if (!checker) throw new ControlError('internal', `run ${r.id} has no checker: a run is created with one`);
+      upsert(this.db, 'runs', runToRow({ ...r, checker }));
+      return;
+    }
+    if (r.checker !== undefined && r.checker !== stored.checker)
+      throw new ControlError('conflict', `the checker of run ${r.id} never changes (it is ${stored.checker ?? 'not known'})`);
+    upsert(this.db, 'runs', { ...runToRow(r), checker: stored.checker });
   }
   run(id: string): Run {
     const r = one<RowOf<'runs'>>(this.db, 'SELECT * FROM runs WHERE id = ?', id);
@@ -87,6 +139,13 @@ export class RawStore {
   }
   setJobOutputTail(id: string, tail: string): void {
     this.db.prepare('UPDATE jobs SET output_tail = ? WHERE id = ?').run(tail, id);
+  }
+  /** The area the job was first sent to; null when it has none (yet). Not part of the job as the API shows it. */
+  jobHomeArea(id: string): string | null {
+    return one<{ home_area: string | null }>(this.db, 'SELECT home_area FROM jobs WHERE id = ?', id)?.home_area ?? null;
+  }
+  setJobHomeArea(id: string, area: string): void {
+    this.db.prepare('UPDATE jobs SET home_area = ? WHERE id = ?').run(area, id);
   }
   jobsOfRun(runId: string): Job[] {
     return all<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id', runId).map(jobFromRow);
