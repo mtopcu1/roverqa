@@ -7032,6 +7032,210 @@
               },
               "type": {
                 "type": "string",
+                "const": "stream.record"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                  },
+                  "record": {
+                    "$ref": "#/components/schemas/StreamRecord"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "record"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
+                "const": "assignment.result"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                  },
+                  "result": {
+                    "$ref": "#/components/schemas/AssignmentResult"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "result"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
+                "const": "app.health"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                  },
+                  "health": {
+                    "$ref": "#/components/schemas/AppHealth"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "health"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
+                "const": "job.outcome"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                  },
+                  "outcome": {
+                    "$ref": "#/components/schemas/JobOutcome"
+                  }
+                },
+                "required": [
+                  "job_id",
+                  "outcome"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "seq": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              "type": {
+                "type": "string",
                 "const": "usage"
               },
               "payload": {
@@ -16925,6 +17129,141 @@
         ],
         "additionalProperties": false
       },
+      "IngestRecord": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "run_id": {
+            "type": "string",
+            "pattern": "^run_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "app_health": {
+            "$ref": "#/components/schemas/AppHealth"
+          },
+          "record": {
+            "$ref": "#/components/schemas/StreamRecord"
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id",
+          "app_health",
+          "record"
+        ],
+        "additionalProperties": false
+      },
+      "IngestRecordsRequest": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "minItems": 1,
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IngestRecord"
+            }
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "additionalProperties": false
+      },
+      "IngestRecordsResponse": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "duplicates": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "start_screens": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stream": {
+                  "$ref": "#/components/schemas/StreamId"
+                },
+                "start_screen": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "known": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "value": {
+                          "type": "string",
+                          "enum": [
+                            "recognised",
+                            "unrecognised"
+                          ]
+                        },
+                        "confidence": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "reason": {
+                          "not": {}
+                        },
+                        "detail": {
+                          "not": {}
+                        },
+                        "infra": {
+                          "not": {}
+                        },
+                        "cause": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "known",
+                        "value",
+                        "confidence",
+                        "source"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Unknown"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "stream",
+                "start_screen"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "accepted",
+          "duplicates",
+          "start_screens"
+        ],
+        "additionalProperties": false
+      },
       "Input": {
         "type": "object",
         "properties": {
@@ -18056,6 +18395,9 @@
                 "type": "null"
               }
             ]
+          },
+          "plan": {
+            "$ref": "#/components/schemas/VerifyPlanV2"
           }
         },
         "required": [
@@ -19160,6 +19502,25 @@
         "required": [
           "items",
           "page"
+        ],
+        "additionalProperties": false
+      },
+      "LeadPageV2": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeadV2"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "items"
         ],
         "additionalProperties": false
       },
@@ -28415,6 +28776,34 @@
           }
         ]
       },
+      "TargetsRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "home_area": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
       "TestRuleRequest": {
         "type": "object",
         "properties": {
@@ -31018,6 +31407,54 @@
         ],
         "additionalProperties": false
       },
+      "VerdictAnswer": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "known": {
+                "type": "boolean",
+                "const": true
+              },
+              "value": {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "reason": {
+                "not": {}
+              },
+              "detail": {
+                "not": {}
+              },
+              "infra": {
+                "not": {}
+              },
+              "cause": {
+                "not": {}
+              }
+            },
+            "required": [
+              "known",
+              "value",
+              "confidence",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "$ref": "#/components/schemas/Unknown"
+          }
+        ]
+      },
       "VerifyAssignment": {
         "type": "object",
         "properties": {
@@ -31472,6 +31909,19 @@
         "required": [
           "show_path",
           "images"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyLeadRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          }
+        },
+        "required": [
+          "project_id"
         ],
         "additionalProperties": false
       },

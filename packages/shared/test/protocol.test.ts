@@ -7,6 +7,7 @@ import {
   DURABLE_CONTROL_MESSAGES,
   OPTIONAL_AGENT_FRAMES,
   PROTOCOL_VERSION,
+  RECORD_AGENT_FRAMES,
   RPC_METHODS,
 } from '../src/index.js';
 
@@ -75,8 +76,8 @@ describe('agent ↔ control protocol', () => {
       payload: { ...payload, accepted_frames: ['step', 'from.the.future'] },
     });
     expect(listed.type === 'welcome' && listed.payload.accepted_frames).toEqual(['step', 'from.the.future']);
-    expect(OPTIONAL_AGENT_FRAMES).toEqual(['action.fact', 'verify.attempt']);
-    for (const t of OPTIONAL_AGENT_FRAMES) expect(DURABLE_AGENT_MESSAGES).toContain(t);
+    expect(OPTIONAL_AGENT_FRAMES).toEqual(['action.fact', 'verify.attempt', ...RECORD_AGENT_FRAMES]);
+    for (const t of OPTIONAL_AGENT_FRAMES) expect([...DURABLE_AGENT_MESSAGES, ...RECORD_AGENT_FRAMES]).toContain(t);
     // An older control sends no list: none of the optional frames, every other frame as before.
     expect(controlAccepts('action.fact', undefined)).toBe(false);
     expect(controlAccepts('step', undefined)).toBe(true);
@@ -99,7 +100,7 @@ describe('agent ↔ control protocol', () => {
         .filter((o) => 'seq' in o.shape)
         .map((o) => o.shape.type.value as string)
         .sort();
-    expect(types(AgentMessage)).toEqual([...DURABLE_AGENT_MESSAGES].sort());
+    expect(types(AgentMessage)).toEqual([...DURABLE_AGENT_MESSAGES, ...RECORD_AGENT_FRAMES].sort());
     expect(types(ControlMessage)).toEqual([...DURABLE_CONTROL_MESSAGES].sort());
   });
 
