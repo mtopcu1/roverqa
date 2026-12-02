@@ -110,6 +110,16 @@ describe('engine client: hello and versions', () => {
     expect(e.transient).toBe(false);
     expect(engine.paths()).toEqual(['POST /hello']);
   });
+
+  it('an engine that speaks both versions agrees on the new one, and the routes of the old one still serve', async () => {
+    engine.versions = [1, 2];
+    const c = client();
+    await c.ingestFacts([sampleFact()]);
+    await c.leads('prj_taskboard', null);
+    expect(c.agreed?.contract_version).toBe(2);
+    expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
+    expect(engine.requests[1]!.headers).toMatchObject({ 'x-roverqa-engine-contract': '2' });
+  });
 });
 
 describe('engine client: token and settings', () => {

@@ -10,8 +10,10 @@ import {
   AGENT_MESSAGE_TYPES,
   AgentMessage,
   AppHealth,
+  ASSIGNMENT_REQUEST_FRAME,
   Assignment,
   AssignmentResult,
+  ControlMessage,
   controlAccepts,
   DURABLE_AGENT_MESSAGES,
   ENGINE_API_PREFIX,
@@ -39,12 +41,12 @@ import {
   OPTIONAL_AGENT_FRAMES,
   PROTOCOL_VERSION,
   RECORD_AGENT_FRAMES,
-  RECORD_RPC_METHODS,
   RPC_METHODS,
   RunChecker,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
   SUPPORTED_PROTOCOL_VERSIONS,
   speaksRecords,
+  Targets,
   TargetsRequest,
   unknown,
   unknownProblems,
@@ -73,6 +75,8 @@ describe('a peer that speaks only the old version still negotiates, and a peer t
   it('with a peer that speaks both, both sides land on the new one', () => {
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, BOTH)).toBe(2);
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [2, 3])).toBe(2);
+    expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [2])).toBe(2);
+    expect(negotiateEngineContract([2], SUPPORTED_ENGINE_CONTRACT_VERSIONS)).toBe(2);
   });
 
   it('a peer that shares no version gets none', () => {
@@ -158,11 +162,25 @@ const health = {
   at: '2026-12-01T10:00:00.000Z',
   reporter: 'host',
 };
+const attemptEnd = { attempt_id: 'att_1', plan_id: 'plan_1', stream, steps: [], ended: { type: 'completed' }, measurements: [] };
+const assignment = {
+  id: newRecordId('assignment'),
+  job_id: 'job_0001',
+  target: {
+    id: 't:1',
+    screen_id: 'scr:settings',
+    state_id: 'st:settings:plain',
+    element: { element_id: known('el:save', 0.9, 'match') },
+    label: 'Save',
+    why: { type: 'untried' },
+  },
+};
 const item = (seq: number, over: Record<string, unknown> = {}) => ({
   project_id: 'prj_0001',
   run_id: 'run_0001',
   job_id: 'job_0001',
   app_health: health,
+  record_no: seq,
   record: { type: 'input', input: input(seq) },
   ...over,
 });
@@ -174,7 +192,7 @@ describe('ingest takes an ordered batch of records, each with its project, job a
   });
 
   it('a record without its project, its job or the health of its app is refused; a job without a run is fine', () => {
-    for (const key of ['project_id', 'job_id', 'app_health', 'record'])
+    for (const key of ['project_id', 'job_id', 'app_health', 'record_no', 'record'])
       expect(ok(IngestRecordsRequest, { records: [item(0, { [key]: undefined })] }), key).toBe(false);
     expect(ok(IngestRecordsRequest, { records: [item(0, { run_id: undefined })] })).toBe(true);
     expect(ok(IngestRecordsRequest, { records: [item(0, { run_id: null })] })).toBe(false);
@@ -183,10 +201,35 @@ describe('ingest takes an ordered batch of records, each with its project, job a
   it('a batch whose own order is broken is refused before it is sent', () => {
     expect(ok(IngestRecordsRequest, { records: [item(1), item(0)] })).toBe(false);
     expect(ok(IngestRecordsRequest, { records: [item(4), item(6)] })).toBe(false);
-    const gap = item(4, { record: { type: 'gap', gap: { stream, after_seq: 4, reason: 'gap_in_stream' } } });
+    const gap = item(5, { record: { type: 'gap', gap: { stream, after_seq: 4, reason: 'gap_in_stream' } } });
     expect(ok(IngestRecordsRequest, { records: [item(4), gap, item(6)] })).toBe(true);
     // a batch may start anywhere: what came before it is the receiver's to know
     expect(ok(IngestRecordsRequest, { records: [item(7), item(8)] })).toBe(true);
+  });
+
+  it('a record is the same record by its stream and its number, so no record can be skipped by mistake', () => {
+    // the number counts up by one inside a batch
+    expect(ok(IngestRecordsRequest, { records: [item(0), item(1, { record_no: 3 })] })).toBe(false);
+    expect(ok(IngestRecordsRequest, { records: [item(0), item(1, { record_no: 0 })] })).toBe(false);
+    // two inputs with one id would be thinned to one by a receiver that looks at ids
+    const first = input(0);
+    const one = item(0, { record: { type: 'input', input: first } });
+    const twin = item(1, { record: { type: 'input', input: { ...input(1), id: first.id } } });
+    expect(ok(IngestRecordsRequest, { records: [one, twin] })).toBe(false);
+    // records without an id of their own are told apart by their number
+    const rejected = (no: number) =>
+      item(no, { record: { type: 'rejected', rejected: { stream, kind: 'input', reason: 'seq is missing', raw: { a: 1 } } } });
+    expect(IngestRecordsRequest.safeParse({ records: [item(0), rejected(1), rejected(2)] }).error?.issues).toBeUndefined();
+    expect(ok(IngestRecordsRequest, { records: [item(0), rejected(1), rejected(1)] })).toBe(false);
+  });
+
+  it('a stream has one owner and one end', () => {
+    expect(ok(IngestRecordsRequest, { records: [item(0), item(1, { job_id: 'job_0002' })] })).toBe(false);
+    expect(ok(IngestRecordsRequest, { records: [item(0), item(1, { project_id: 'prj_0002' })] })).toBe(false);
+    expect(ok(IngestRecordsRequest, { records: [item(0), item(1, { run_id: undefined })] })).toBe(false);
+    const end = (no: number) => item(no, { record: { type: 'attempt_end', attempt_end: attemptEnd } });
+    expect(IngestRecordsRequest.safeParse({ records: [item(0), end(1)] }).error?.issues).toBeUndefined();
+    expect(ok(IngestRecordsRequest, { records: [item(0), end(1), end(2)] })).toBe(false);
   });
 
   it('a health that could not be checked travels as unknown', () => {
@@ -212,6 +255,11 @@ describe('ingest takes an ordered batch of records, each with its project, job a
 
 describe('leads, verifying a lead, targets and the map', () => {
   it('leads come in pages by cursor; the last page has no cursor', () => {
+    const query = ENGINE_ROUTES_V2.find((r) => r.operationId === 'engineListLeadsV2')?.query;
+    for (const limit of ['1', '99', '500']) expect(query?.safeParse({ project_id: 'prj_0001', limit }).success, limit).toBe(true);
+    for (const limit of ['0', '501', '1000', '', 'ten', '1.5'])
+      expect(query?.safeParse({ project_id: 'prj_0001', limit }).success, limit).toBe(false);
+    expect(query?.parse({ project_id: 'prj_0001' })).toEqual({ project_id: 'prj_0001' });
     expect(ok(LeadPageV2, { items: [] })).toBe(true);
     expect(ok(LeadPageV2, { items: [], next_cursor: 'c:2' })).toBe(true);
     expect(ok(LeadPageV2, { items: [], next_cursor: null })).toBe(false);
@@ -232,8 +280,9 @@ describe('leads, verifying a lead, targets and the map', () => {
     expect(ok(TargetsRequest, { project_id: 'prj_0001', job_id: 'job_0001', home_area: 'Settings', limit: 5 })).toBe(true);
     expect(ok(TargetsRequest, { project_id: 'prj_0001', job_id: 'job_0001' })).toBe(false);
     expect(ok(TargetsRequest, { project_id: 'prj_0001', job_id: 'job_0001', limit: 0 })).toBe(false);
-    expect(ok(route('engineTargets').response ?? TargetsRequest, known([], 1, 'coverage'))).toBe(true);
-    expect(ok(route('engineTargets').response ?? TargetsRequest, [])).toBe(false);
+    expect(route('engineTargets').response).toBe(Targets);
+    expect(ok(Targets, known([], 1, 'coverage'))).toBe(true);
+    expect(ok(Targets, [])).toBe(false);
   });
 });
 
@@ -279,12 +328,23 @@ describe('the agent protocol gains the records, beside the old frames', () => {
     for (const type of RECORD_AGENT_FRAMES) expect(controlAccepts(type, [...DURABLE_AGENT_MESSAGES])).toBe(false);
   });
 
-  it('the next assignment is asked for by job; none left is an answer without one', () => {
-    const rpc = RECORD_RPC_METHODS['assignment.next'];
-    expect(ok(rpc.params, { job_id: 'job_0001' })).toBe(true);
-    expect(ok(rpc.result, {})).toBe(true);
-    expect(ok(rpc.result, { assignment: null })).toBe(false);
-    for (const method of Object.keys(RECORD_RPC_METHODS)) expect(method in RPC_METHODS, method).toBe(false);
+  it('the next assignment is asked for in a frame of its own and answered under the same request id', () => {
+    const ask = { v: PROTOCOL_VERSION, id: 'msg_0002', ts: envelope.ts, type: ASSIGNMENT_REQUEST_FRAME };
+    expect(AgentMessage.safeParse({ ...ask, payload: { request_id: 'r1', job_id: 'job_0001' } }).error?.issues).toBeUndefined();
+    expect(ok(AgentMessage, { ...ask, payload: { job_id: 'job_0001' } })).toBe(false);
+    const offer = { v: PROTOCOL_VERSION, id: 'msg_0003', ts: envelope.ts, type: 'assignment.offer' };
+    const none = { request_id: 'r1', job_id: 'job_0001' };
+    expect(ControlMessage.safeParse({ ...offer, payload: none }).error?.issues).toBeUndefined();
+    expect(ControlMessage.safeParse({ ...offer, payload: { ...none, assignment } }).error?.issues).toBeUndefined();
+    expect(ok(ControlMessage, { ...offer, payload: { ...none, assignment: null } })).toBe(false);
+    expect(ok(ControlMessage, { ...offer, payload: { job_id: 'job_0001' } })).toBe(false);
+  });
+
+  it('an agent asks only a control that says it answers, and the old way of asking stays', () => {
+    expect(controlAccepts(ASSIGNMENT_REQUEST_FRAME, undefined)).toBe(false);
+    expect(controlAccepts(ASSIGNMENT_REQUEST_FRAME, [...DURABLE_AGENT_MESSAGES])).toBe(false);
+    expect(controlAccepts(ASSIGNMENT_REQUEST_FRAME, [ASSIGNMENT_REQUEST_FRAME])).toBe(true);
+    expect(Object.keys(RPC_METHODS)).toEqual(expect.arrayContaining(['steer.assign', 'steer.skip']));
   });
 
   it('a replay job may carry the plan of the new version, beside the old one', () => {
@@ -295,7 +355,11 @@ describe('the agent protocol gains the records, beside the old frames', () => {
 });
 
 describe('every body of the new version keeps the rules of unknown (I1, I2)', () => {
-  const bodies = v2Routes.flatMap((r) => [r.body, r.response].flatMap((s) => (s ? [[`${r.operationId}`, s] as const] : [])));
+  const bodies = v2Routes.flatMap((r) =>
+    [r.body, r.response, 'query' in r ? r.query : undefined, 'params' in r ? r.params : undefined].flatMap((s) =>
+      s ? [[`${r.operationId}`, s] as const] : [],
+    ),
+  );
 
   it.each(bodies)('%s has no nullable, defaulted or untyped field', (_, schema) => {
     expect(fieldProblems(schema, { opaque: ['records[].record.rejected.raw'] })).toEqual([]);
@@ -304,6 +368,7 @@ describe('every body of the new version keeps the rules of unknown (I1, I2)', ()
   it.each([...RECORD_AGENT_FRAMES])('the payload of %s has no nullable, defaulted or untyped field', (type) => {
     const option = AgentMessage.options.find((o) => o.shape.type.value === type);
     expect(option).toBeDefined();
+    if (option) expect(fieldProblems(option.shape.payload, { opaque: ['record.rejected.raw'] })).toEqual([]);
     if (option) expect(fieldProblems(option.shape.payload, { opaque: ['record.rejected.raw'] })).toEqual([]);
   });
 });
@@ -348,7 +413,7 @@ describe('every record of the new version has its contract tests (A15)', () => {
     for (const [name, schema] of [...schemas, ...more]) expect(exported.has(schema), name).toBe(true);
   });
 
-  it('the rules that need more than a schema have their functions: order of a stream (I5, I6), measured time (I7), one key per defect (I11)', () => {
+  it('the functions for the rules a schema cannot hold are exported; their own tests are in the files of the records (I3 to I7, I11)', () => {
     expect(typeof shared.checkStreams).toBe('function');
     expect(typeof shared.streamProblems).toBe('function');
     expect(typeof shared.reactionFrom).toBe('function');

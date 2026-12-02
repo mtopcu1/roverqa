@@ -7025,6 +7025,52 @@
               "ts": {
                 "$ref": "#/components/schemas/Timestamp"
               },
+              "type": {
+                "type": "string",
+                "const": "assignment.request"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
               "seq": {
                 "type": "integer",
                 "exclusiveMinimum": 0,
@@ -10168,6 +10214,55 @@
               "id",
               "ts",
               "seq",
+              "type",
+              "payload"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "v": {
+                "type": "number",
+                "const": 1
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "ts": {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              "type": {
+                "type": "string",
+                "const": "assignment.offer"
+              },
+              "payload": {
+                "type": "object",
+                "properties": {
+                  "request_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "job_id": {
+                    "type": "string",
+                    "pattern": "^job_[0-9A-Za-z]{4,40}$"
+                  },
+                  "assignment": {
+                    "$ref": "#/components/schemas/Assignment"
+                  }
+                },
+                "required": [
+                  "request_id",
+                  "job_id"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "v",
+              "id",
+              "ts",
               "type",
               "payload"
             ],
@@ -17146,6 +17241,11 @@
           "app_health": {
             "$ref": "#/components/schemas/AppHealth"
           },
+          "record_no": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
           "record": {
             "$ref": "#/components/schemas/StreamRecord"
           }
@@ -17154,6 +17254,7 @@
           "project_id",
           "job_id",
           "app_health",
+          "record_no",
           "record"
         ],
         "additionalProperties": false

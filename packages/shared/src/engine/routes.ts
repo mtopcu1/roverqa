@@ -230,6 +230,12 @@ export const IngestRecord = named(
     job_id: JobId,
     /** The last health check of the app instance the record was made on. An engine reads an unhealthy app as that. */
     app_health: AppHealth,
+    /**
+     * The place of the record in its stream as control received it, counting records of every type from 0. A re-sent
+     * record carries the same number, and that pair (stream, number) is what makes it the same record: a gap or a
+     * rejected record has no id of its own.
+     */
+    record_no: z.number().int().nonnegative(),
     record: StreamRecord,
   }),
 );
@@ -259,9 +265,45 @@ function batchStarts(records: readonly StreamRecord[]): StreamState[] {
   return [...starts.values()];
 }
 
+/** The id of a record that has one, with its type in front so two kinds never meet. */
+function idOf(record: StreamRecord): string | undefined {
+  if (record.type === 'input') return `input ${record.input.id}`;
+  if (record.type === 'act') return `act ${record.act.id}`;
+  if (record.type === 'report') return `report ${record.report.id}`;
+  return undefined;
+}
+
+/** What a batch must hold beyond the order of each stream: one owner per stream, no record twice, one end. */
+function batchProblems(batch: readonly IngestRecord[]): string[] {
+  const problems: string[] = [];
+  const owners = new Map<StreamId, string>();
+  const last = new Map<StreamId, number>();
+  const ended = new Set<StreamId>();
+  const ids = new Set<string>();
+  for (const item of batch) {
+    const stream = streamOf(item.record);
+    const owner = `${item.project_id} ${item.run_id ?? ''} ${item.job_id}`;
+    if ((owners.get(stream) ?? owner) !== owner) problems.push(`stream ${stream} belongs to two jobs, runs or projects`);
+    owners.set(stream, owner);
+    const before = last.get(stream);
+    if (before !== undefined && item.record_no !== before + 1)
+      problems.push(`stream ${stream}: record_no ${item.record_no} follows ${before}`);
+    last.set(stream, item.record_no);
+    const recordId = idOf(item.record);
+    if (recordId !== undefined && ids.has(recordId)) problems.push(`stream ${stream}: ${recordId} is in the batch twice`);
+    if (recordId !== undefined) ids.add(recordId);
+    if (item.record.type !== 'attempt_end') continue;
+    if (ended.has(stream)) problems.push(`stream ${stream} ends twice`);
+    ended.add(stream);
+  }
+  return problems;
+}
+
 /**
- * An ordered batch of records. The order inside the batch is checked here (no hole and no frame break without a gap
- * record); the order against what the engine already has is checked by the engine, which refuses with `conflict`.
+ * An ordered batch of records. Checked here: the order inside the batch (no hole and no frame break without a gap
+ * record), that a stream has one owner and one end, that `record_no` counts up by one per stream, and that no id is
+ * in the batch twice. The order against what the engine already has is checked by the engine, which refuses with
+ * `conflict`.
  */
 export const IngestRecordsRequest = named(
   'IngestRecordsRequest',
@@ -269,13 +311,16 @@ export const IngestRecordsRequest = named(
     const records = batch.records.map((r) => r.record);
     for (const p of checkStreams(records, batchStarts(records)).problems)
       ctx.addIssue({ code: 'custom', path: ['records'], message: `${p.rule} in stream ${p.stream} at seq ${p.seq}: ${p.problem}` });
+    for (const message of batchProblems(batch.records)) ctx.addIssue({ code: 'custom', path: ['records'], message });
   }),
 );
 export type IngestRecordsRequest = z.infer<typeof IngestRecordsRequest>;
 
 /**
- * How many records were new (re-sent ones, by id, are skipped, so a retried batch is safe), and for a stream whose
- * first record was in the batch, whether the screen it starts on is one the engine knows.
+ * How many records were new, and how many the engine already had. A record is the same record when its stream and
+ * its `record_no` are the same, and only then: a re-sent one is skipped, so a retried batch is safe, and no record is
+ * ever skipped for another reason (an id that repeats under a new `record_no` is refused with `conflict`). For a
+ * stream whose first record was in the batch: whether the screen it starts on is one the engine knows.
  */
 export const IngestRecordsResponse = named(
   'IngestRecordsResponse',
@@ -319,8 +364,12 @@ export const ENGINE_ROUTES_V2 = [
     tag: 'engine',
     query: z.object({
       project_id: id('project'),
-      cursor: z.string().optional(),
-      limit: z.coerce.number().int().min(1).max(500).default(100),
+      cursor: z.string().min(1).optional(),
+      /** Missing: the engine's own page size, at most 500. Digits only: a query value is text, and nothing else is read as a number. */
+      limit: z
+        .string()
+        .regex(/^(?:[1-9]\d?|[1-4]\d\d|500)$/)
+        .optional(),
     }),
     response: LeadPageV2,
   },

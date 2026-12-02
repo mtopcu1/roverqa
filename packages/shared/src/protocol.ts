@@ -306,7 +306,9 @@ export const AgentMessage = named(
      * - `assignment.result`: what came of an assignment: the inputs that executed it, or a skip with a reason code.
      * - `app.health`: a health check of the app instance the job uses, made by the agent.
      * - `job.outcome`: how the job ended.
+     * - `assignment.request`: asks for the next assignment of a job. Not durable: an unanswered one is asked again.
      */
+    message('assignment.request', z.object({ request_id: z.string().min(1), job_id: id('job') })),
     durableMessage('stream.record', z.object({ job_id: id('job'), record: StreamRecord })),
     durableMessage('assignment.result', z.object({ job_id: id('job'), result: AssignmentResult })),
     durableMessage('app.health', z.object({ job_id: id('job'), health: AppHealth })),
@@ -508,6 +510,8 @@ export const ControlMessage = named(
     ),
     /** Switch vision endpoint (e.g. model change in the dashboard, or failover). Applies from the next call. */
     durableMessage('vision.update', z.object({ insight: VisionEndpoint, locate: VisionEndpoint.nullable() })),
+    /** Answer to `assignment.request`, under its `request_id`. No assignment: none is left for the job. */
+    message('assignment.offer', z.object({ request_id: z.string().min(1), job_id: id('job'), assignment: Assignment.optional() })),
   ]),
   'Any frame control sends to an agent.',
 );
@@ -560,13 +564,12 @@ export const RECORD_AGENT_FRAMES = [
 export type RecordAgentFrame = (typeof RECORD_AGENT_FRAMES)[number];
 
 /**
- * The RPC that comes with the records: the next assignment of a job, by element id. No assignment in the answer: none
- * is left. Kept apart from RPC_METHODS until control has its handler; it replaces `steer.assign` and `steer.skip`
- * (a skip is an `assignment.result` frame).
+ * The frames that hand out assignments, beside the records. The agent asks with `assignment.request` and control
+ * answers with `assignment.offer` under the same `request_id`; they replace `steer.assign` and `steer.skip` (a skip
+ * is an `assignment.result` frame). The agent sends the request only to a control whose `welcome.accepted_frames`
+ * lists it (controlAccepts), and keeps to `steer.assign` otherwise.
  */
-export const RECORD_RPC_METHODS = {
-  'assignment.next': { params: z.object({ job_id: id('job') }), result: z.object({ assignment: Assignment.optional() }) },
-} as const;
+export const ASSIGNMENT_REQUEST_FRAME = 'assignment.request' satisfies AgentMessageType;
 
 /**
  * Durable agent frames added after protocol 1 shipped. An older control can't parse them and would close the
@@ -581,9 +584,9 @@ export const OPTIONAL_AGENT_FRAMES = [
 ] as const satisfies readonly AgentMessageType[];
 export type OptionalAgentFrame = (typeof OPTIONAL_AGENT_FRAMES)[number];
 
-/** Whether the agent may send durable frame `type` to a control whose welcome listed `accepted` (missing = none). */
+/** Whether the agent may send frame `type` (a durable one, or the assignment request) to a control whose welcome listed `accepted` (missing = none). */
 export function controlAccepts(type: string, accepted: readonly string[] | null | undefined): boolean {
-  if (!(OPTIONAL_AGENT_FRAMES as readonly string[]).includes(type)) return true;
+  if (type !== ASSIGNMENT_REQUEST_FRAME && !(OPTIONAL_AGENT_FRAMES as readonly string[]).includes(type)) return true;
   return accepted?.includes(type) ?? false;
 }
 
