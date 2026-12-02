@@ -4,12 +4,15 @@
 // Each case names the general class of behaviour it covers. The vision caller is scripted; no model is called.
 import { InfraError, type InputId, type Measurement, newRecordId, type Report, StreamRecord } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
+import { SessionHost } from '../src/host/session.js';
 import { type Shot, StepRecorder } from '../src/host/steps.js';
 import { SuspectFlow, SuspectReporter } from '../src/host/suspects.js';
 import { imageRefFor } from '../src/image/png.js';
-import type { VisionCaller } from '../src/vision/client.js';
+import { type VisionCaller, VisionClient } from '../src/vision/client.js';
 import { InfraFailure } from '../src/vision/infra.js';
-import { FakeLink, SCREENS, sessionContext } from './helpers/fixtures.js';
+import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
+import { memoryMatcher } from './helpers/mock-control.js';
+import { MockVision } from './helpers/mock-vision.js';
 
 type Reply = { answer: string; explanation: string } | Error;
 
@@ -187,5 +190,35 @@ describe('a slow first reaction the agent measured itself', () => {
     const m = only(report!.measurements);
     expect(m).toMatchObject({ instrument: 'timing', frames: [quiet.ref.sha256, shot.ref.sha256] });
     expect(m.answer).toMatchObject({ known: true, value: { value: 4200 } });
+  });
+});
+
+describe('a report of a session', () => {
+  it("goes on the session's stream, at the last input the session made", async () => {
+    const vision = await new MockVision().start();
+    try {
+      const link = new FakeLink({
+        'screen.identify': memoryMatcher().identify,
+        'finding.dedupe_hint': () => ({ possible_duplicate: null }),
+      });
+      const host = new SessionHost(
+        sessionContext({ mode: 'mission', appInstance: 'inst_sample_1' }),
+        new FakeHands(SCREENS.list, []),
+        new VisionClient(visionEndpoint(vision.url)),
+        link,
+        async () => {},
+      );
+      await host.call('look', {});
+      await host.call('scroll', { direction: 'down' });
+      await host.call('report_suspect', REPORT);
+      const rs = (link.of('stream.record') as { record: unknown }[]).map((p) => StreamRecord.parse(p.record));
+      const inputs = rs.flatMap((r) => (r.type === 'input' ? [r.input] : []));
+      const [report] = reportsOf(rs);
+      expect(inputs).toHaveLength(1);
+      expect(report).toMatchObject({ stream: inputs[0]!.stream, at_input: inputs[0]!.id, said: { what: REPORT.actual } });
+      expect(report!.measurements.length).toBeGreaterThan(0);
+    } finally {
+      await vision.stop();
+    }
   });
 });

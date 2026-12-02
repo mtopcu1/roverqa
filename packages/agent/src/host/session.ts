@@ -167,6 +167,17 @@ export class SessionHost {
       steps: this.steps,
       controlFailed: (method, e) => this.controlFailed(method, e),
     });
+    this.inputs = new SessionInputs({
+      jobId: ctx.jobId,
+      appInstance: ctx.appInstance ?? null,
+      link,
+      viewport: () => this.hands.viewport,
+      look: () => this.peek(),
+      store: (shot) => this.store(shot),
+      mask: (text) => this.maskText(text),
+      now: () => this.now(),
+      ...(ctx.log ? { log: ctx.log } : {}),
+    });
     this.suspects = new SuspectFlow({
       vision,
       cost: ctx.cost,
@@ -184,6 +195,7 @@ export class SessionHost {
             possible_duplicate: null,
           })
         ).possible_duplicate,
+      ...(this.inputs.reports ? { reports: this.inputs.reports } : {}),
     });
     this.steering = new AssignmentLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e));
     this.hands = credentialHands(hands, ctx.credentials);
@@ -193,17 +205,6 @@ export class SessionHost {
       now: () => this.now(),
       sleep: (ms) => this.sleep(ms),
       putBlob: (sha256, png, mime) => this.link.putBlob(sha256, png, mime),
-    });
-    this.inputs = new SessionInputs({
-      jobId: ctx.jobId,
-      appInstance: ctx.appInstance ?? null,
-      link,
-      viewport: () => this.hands.viewport,
-      look: () => this.peek(),
-      store: (shot) => this.store(shot),
-      mask: (text) => this.maskText(text),
-      now: () => this.now(),
-      ...(ctx.log ? { log: ctx.log } : {}),
     });
     this.actPipeline = new ActPipeline({
       hands: this.hands,
@@ -230,7 +231,6 @@ export class SessionHost {
 
   /** The brain's suspect reports through the gate, and the slow responses Rover raises itself. */
   private readonly suspects: SuspectFlow;
-
   /** Describes and identifies screenshots, and knows the current screen. */
   private readonly observer: Observer;
 
