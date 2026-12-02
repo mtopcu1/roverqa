@@ -41,7 +41,6 @@ export const ID_PREFIX = {
   reproAttempt: 'rep',
   hypothesis: 'hyp',
   elementOutcome: 'elo',
-  shortlist: 'shl',
   pick: 'pck',
   host: 'hst',
   actionFact: 'afc',

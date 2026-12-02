@@ -32,8 +32,7 @@ const ARGS: Record<McpToolName, unknown> = {
   claim: { area: 'Tasks' },
   release_claim: { claim_id: 'clm_test0001' },
   done: { outcome: 'completed', summary: 'ok' },
-  shortlist: {},
-  pick_target: { free: true, why: 'explore freely' },
+  skip_target: { reason: 'nothing assigned' },
   checklist: {},
 };
 

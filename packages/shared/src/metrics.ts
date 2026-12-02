@@ -22,7 +22,7 @@ export interface RunMetricsInput {
   screens_visited: number;
   /** Steps per area. */
   area_steps: ReadonlyMap<string, number>;
-  picks: readonly { kind: PickKind }[];
+  picks: readonly { kind: PickKind; outcome: 'executed' | 'skipped' | null }[];
   /** Findings reported in the run, with their current status. */
   findings: readonly {
     /** Needed for the per-finding repro-layer rows; findings without an id are left out of them. */
@@ -37,7 +37,7 @@ export interface RunMetricsInput {
   >[];
 }
 
-const PICK_KINDS: readonly PickKind[] = ['shortlist', 'random', 'override', 'free'];
+const PICK_KINDS: readonly PickKind[] = ['assigned', 'random', 'free'];
 
 function usageOf(records: RunMetricsInput['usage']): RunMetrics['brain'] {
   const costs = records.map((r) => r.cost_usd).filter((c): c is number => c !== null);
@@ -141,7 +141,13 @@ export function computeRunMetrics(i: RunMetricsInput): RunMetrics {
       unknown: acts.length - verified - failed,
       success_ratio: acts.length > 0 ? verified / acts.length : 0,
     },
-    picks: { ...picks, override_ratio: i.picks.length > 0 ? picks.override / i.picks.length : 0 },
+    picks: {
+      ...picks,
+      executed: i.picks.filter((p) => p.outcome === 'executed').length,
+      skipped: i.picks.filter((p) => p.outcome === 'skipped').length,
+      follow_rate:
+        picks.assigned + picks.random > 0 ? i.picks.filter((p) => p.outcome === 'executed').length / (picks.assigned + picks.random) : 0,
+    },
     findings: {
       reported: f.length,
       suspects: f.length - has('rejected_at_gate'),

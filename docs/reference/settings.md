@@ -234,11 +234,12 @@ From the `RunMetrics` schema in `packages/shared/src/model/runs.ts`.
 | `findings.rejected_at_gate` | `integer` |
 | `findings.reported` | `integer` |
 | `findings.suspects` | `integer` |
+| `picks.assigned` | `integer` |
+| `picks.executed` | `integer` |
+| `picks.follow_rate` | `number` |
 | `picks.free` | `integer` |
-| `picks.override` | `integer` |
-| `picks.override_ratio` | `number` |
 | `picks.random` | `integer` |
-| `picks.shortlist` | `integer` |
+| `picks.skipped` | `integer` |
 | `project_id` | `string` |
 | `repro_layers.analysed` | `integer` |
 | `repro_layers.avg_steps_after` | `number` |
@@ -276,7 +277,7 @@ Agents attach counters to the next step they finish (`Step.result.counters`). Ru
 | Counter | Counted when | Switch |
 |---|---|---|
 | `brain_resets` | The brain's Claude session restarted with a compact brief | `brain.context_reset` |
-| `autopilot_steps` | A step ran without waiting for a brain decision | `brain.autopilot_obvious_steps` |
+| `assignment_refusals` | An act that neither executed the assigned target nor was its one follow-up was refused | always (discovery) |
 | `describe_calls`, `describe_reused` | A screenshot was described / an identical one reused its description | `vision_cost.skip_identical`, `identical_match` |
 | `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate symptom checks (vision calls, their input tokens, calls on a crop, crops that fell back to full) | `vision_cost.symptom_decision_on_full` |
 | `action_kind.<kind>`, `action_hints` | A kind of action was tried on a screen / the brain got a "not tried here yet" hint | `brain.action_coverage_hints` |
@@ -292,7 +293,6 @@ All switches are fields of the global settings (`brain`, `vision_cost`). Default
 | `brain.context_reset.enabled` | `false` | Restart the brain's session with a compact brief |
 | `brain.context_reset.after_steps` | `20` | Steps in a session before a restart is due |
 | `brain.context_reset.at_area_change` | `true` | Wait for the next step in another area (a natural boundary) |
-| `brain.autopilot_obvious_steps` | `false` | Route to an obvious next target without a brain decision |
 | `brain.action_coverage_hints` | `true` | Per-screen "not tried here yet" hint on kinds of actions |
 | `brain.setup_chain_hints` | `true` | On preference screens: toggle, visit 2–3 screens, toggle back |
 | `vision_cost.identical_match` | `pixels` | `pixels`: reuse a description only for a (near-)exact match; `phash`: the older 64-bit hash |
@@ -319,7 +319,6 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | Setting | Type | Default |
 |---|---|---|
 | `brain.action_coverage_hints` | `boolean` | `true` |
-| `brain.autopilot_obvious_steps` | `boolean` | `false` |
 | `brain.context_reset.after_steps` | `integer` | `20` |
 | `brain.context_reset.at_area_change` | `boolean` | `true` |
 | `brain.context_reset.enabled` | `boolean` | `false` |

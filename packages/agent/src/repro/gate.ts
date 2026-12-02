@@ -4,7 +4,7 @@
 import type { ActVerification, ImageRef, Rect, SuspectGate, SymptomKind } from '@roverqa/shared';
 import { classifyChange, pixelDiff } from '../explore/diff.js';
 import { cropPng, imageRefFor, pngSize, sideBySide } from '../image/png.js';
-import { checkChangeSymptom, checkSymptom, type SymptomAnswer, visualNote } from '../vision/checks.js';
+import { checkChangeSymptom, checkSameView, checkSymptom, type SymptomAnswer, visualNote } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 
 /** Smallest crop around the acted-on element: big enough to keep its label, message or row in view. */
@@ -267,12 +267,20 @@ export async function runSuspectGate(i: GateInput): Promise<GateOutcome> {
   // Like the static path, the frame after the first try is judged first: after a second click or no reaction the
   // current screen may already show the change the first click should have made. The reported image is the judged frame.
   if (i.kind === 'change' && i.lastAct?.before) {
-    const before = i.lastAct.before;
     const first = i.lastAct.firstTry;
-    let symptom = first ? await checkChangeOn(i.vision, first, before, i.question) : null;
+    const base = await comparableBefore(i, i.lastAct.before, first ?? { png: i.png, ref: i.shot });
+    let symptom = first ? await checkChangeOn(i.vision, first, base.frame, i.question) : null;
     if (symptom?.check.answer !== 'yes') {
-      const now = await checkChangeOn(i.vision, { png: i.png, ref: i.shot }, before, i.question);
+      const now = await checkChangeOn(i.vision, { png: i.png, ref: i.shot }, base.frame, i.question);
       symptom = symptom ? { ...now, calls: [...symptom.calls, ...now.calls] } : now;
+    }
+    symptom = { ...symptom, calls: [...base.calls, ...symptom.calls] };
+    const prev = symptom.check.answer === 'no' ? stepBefore(i) : null;
+    if (prev) {
+      const then = await checkChangeOn(i.vision, prev.after, prev.before, i.question);
+      const calls = [...symptom.calls, ...then.calls];
+      if (then.check.answer === 'yes') return movedTo(prev, { ...then, calls }, confirmedLate(prev));
+      symptom = { ...symptom, calls };
     }
     return {
       gate: { act: { step_id: i.lastAct.stepId, verification: i.lastAct.verification }, symptom: symptom.check },
@@ -303,6 +311,15 @@ export async function runSuspectGate(i: GateInput): Promise<GateOutcome> {
         }
       : now;
   }
+  // Static, absent now: the report came one step late, after a step that confirmed it (a reload, a second look) and
+  // took it away. The step before the last act is judged instead and becomes the trigger when it shows the symptom.
+  const prev = symptom.check.answer === 'no' ? stepBefore(i) : null;
+  if (prev) {
+    const then = await checkSymptomOn(i.vision, prev.after.png, prev.after.ref, i.question, null, null, opts);
+    const calls = [...symptom.calls, ...then.calls];
+    if (then.check.answer === 'yes') return movedTo(prev, withBefore({ ...then, calls }, prev.before), confirmedLate(prev));
+    symptom = { ...symptom, calls };
+  }
   // Static: "already visible before the trigger" is never a rejection; it moves the trigger to an earlier step.
   if (symptom.alreadyVisible) {
     const w = i.history?.length ? await walkBackTrigger(i.vision, i.question, i.history, i.screenId ?? null) : null;
@@ -318,31 +335,88 @@ export async function runSuspectGate(i: GateInput): Promise<GateOutcome> {
       };
     } else {
       const at = t.instruction ? ` "${t.instruction.slice(0, 80)}"` : '';
-      symptom = {
-        ...symptom,
-        calls,
-        png: t.after.png,
-        beforePng: t.before.png,
-        alreadyVisible: false,
-        check: {
-          question: i.question,
-          answer: 'yes',
-          explanation: w.onArrival
-            ? `Visible as soon as the screen was reached: the trigger is the step that arrived here${at}.`
-            : `First visible after an earlier step${at}: the trigger moved there (not visible before it).`,
-          image: t.after.ref,
-          before_image: t.before.ref,
-        },
-      };
-      return {
-        gate: { act: t.verification ? { step_id: t.stepId, verification: t.verification } : null, symptom: symptom.check },
-        symptom,
-        triggerStepId: t.stepId,
-      };
+      const moved = { ...symptom, calls, png: t.after.png, beforePng: t.before.png, alreadyVisible: false };
+      return movedTo(
+        t,
+        { ...moved, check: { question: i.question, answer: 'yes', explanation: '', image: t.after.ref, before_image: t.before.ref } },
+        w.onArrival
+          ? `Visible as soon as the screen was reached: the trigger is the step that arrived here${at}.`
+          : `First visible after an earlier step${at}: the trigger moved there (not visible before it).`,
+      );
     }
   }
   return {
     gate: { act: i.lastAct ? { step_id: i.lastAct.stepId, verification: i.lastAct.verification } : null, symptom: symptom.check },
     symptom,
+  };
+}
+
+/** At most this many earlier frames of the report's screen are asked whether they show its view state. */
+export const BASELINE_CANDIDATES = 4;
+
+/** The frame a change symptom is compared with, and the calls that picked it. */
+interface Baseline {
+  frame: { png: Buffer; ref: ImageRef };
+  calls: SymptomAnswer[];
+}
+
+/**
+ * A change symptom is about the report's screen, so it is compared with that screen in the same view state (filters,
+ * search, tab, sort, page) before the trigger. The last act's own before frame is that frame when the act started on
+ * the report's screen. When the act came back to it from another screen (open a task, delete it, back on the list),
+ * the earlier frames of the report's screen are asked newest first whether they show the after frame's view state;
+ * the first that does is the baseline (else the newest). A frame equal to the report's frame is never a baseline (the
+ * act opened a view the session saw before: its own before frame is the one). No earlier frame: the act's own.
+ */
+async function comparableBefore(
+  i: GateInput,
+  before: { png: Buffer; ref: ImageRef },
+  after: { png: Buffer; ref: ImageRef },
+): Promise<Baseline> {
+  const own: Baseline = { frame: before, calls: [] };
+  const h = i.history ?? [];
+  const k = h.findIndex((s) => s.stepId === i.lastAct?.stepId);
+  const prev = k > 0 ? h[k - 1] : undefined;
+  if (!i.screenId || !prev?.screenId || prev.screenId === i.screenId) return own;
+  const seen = new Set([after.ref.sha256]);
+  const candidates: number[] = [];
+  for (let j = k - 1; j >= 0 && candidates.length < BASELINE_CANDIDATES; j--) {
+    const s = h[j]!;
+    if (s.screenId !== i.screenId || seen.has(s.after.ref.sha256)) continue;
+    seen.add(s.after.ref.sha256);
+    candidates.push(j);
+  }
+  if (candidates.length === 0) return own;
+  const calls: SymptomAnswer[] = [];
+  let pick = candidates[0]!;
+  for (const j of candidates) {
+    const a = await checkSameView(i.vision, sideBySide(h[j]!.after.png, after.png));
+    calls.push(a);
+    if (a.answer === 'yes') {
+      pick = j;
+      break;
+    }
+  }
+  return { frame: h[pick]!.after, calls };
+}
+
+/** The step right before the last act, on the report's screen: where a symptom the last act took away was shown. */
+function stepBefore(i: GateInput): RecordedStep | null {
+  const h = i.history ?? [];
+  const k = h.findIndex((s) => s.stepId === i.lastAct?.stepId);
+  const prev = k > 0 ? (h[k - 1] as RecordedStep) : null;
+  return prev && (!i.screenId || !prev.screenId || prev.screenId === i.screenId) ? prev : null;
+}
+
+const confirmedLate = (t: RecordedStep) =>
+  `Shown after the step before the last one${t.instruction ? ` "${t.instruction.slice(0, 80)}"` : ''}, gone by the report: the trigger moved there.`;
+
+/** The gate's outcome with the trigger moved to an earlier recorded step that shows the symptom. */
+function movedTo(t: RecordedStep, symptom: SymptomCheckResult, explanation: string): GateOutcome {
+  const check = { ...symptom.check, answer: 'yes' as const, explanation: `${explanation} ${symptom.check.explanation}`.trim() };
+  return {
+    gate: { act: t.verification ? { step_id: t.stepId, verification: t.verification } : null, symptom: check },
+    symptom: { ...symptom, check },
+    triggerStepId: t.stepId,
   };
 }

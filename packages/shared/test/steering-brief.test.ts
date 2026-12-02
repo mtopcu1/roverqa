@@ -11,7 +11,7 @@ describe('steering contract (W2)', () => {
       coverage: { screens_known: 20, screens_visited: 13, ratio: 0.65 },
       area_shares: [{ area: 'tasks', steps: 9, share: 0.225 }],
       largest_area_share: 0.225,
-      picks: [{ kind: 'override', picks: 2, findings: 1, findings_per_pick: 0.5 }],
+      picks: [{ kind: 'assigned', picks: 2, findings: 1, findings_per_pick: 0.5 }],
       brake_activations: 1,
       per_agent: [{ job_id: 'job_abc123', steps: 40, screens_visited: 13, largest_area: { area: 'tasks', share: 0.225 } }],
     });
@@ -54,14 +54,16 @@ describe('steering contract (W2)', () => {
 });
 
 describe('steering RPCs', () => {
-  it('lists memory.vocabulary, steer.shortlist, steer.pick and claim.renew', async () => {
+  it('lists memory.vocabulary, steer.assign, steer.skip and claim.renew', async () => {
     const { RPC_METHODS: m, DiscoveryMode } = await import('../src/index.js');
-    expect(Object.keys(m)).toEqual(expect.arrayContaining(['memory.vocabulary', 'steer.shortlist', 'steer.pick', 'claim.renew']));
-    expect(m['steer.shortlist'].params.parse({ job_id: 'job_abc123', screen_id: null })).toEqual({
+    expect(Object.keys(m)).toEqual(expect.arrayContaining(['memory.vocabulary', 'steer.assign', 'steer.skip', 'claim.renew']));
+    expect(Object.keys(m)).not.toEqual(expect.arrayContaining(['steer.shortlist']));
+    expect(m['steer.assign'].params.parse({ job_id: 'job_abc123', screen_id: null })).toEqual({
       job_id: 'job_abc123',
       screen_id: null,
-      limit: 5,
+      executed: null,
     });
+    expect(() => m['steer.skip'].params.parse({ job_id: 'job_abc123', pick_id: 'pck_abc123', screen_id: null, reason: '' })).toThrow();
     expect(m['claim.renew'].params.parse({ claim_id: 'clm_abc123' })).toEqual({ claim_id: 'clm_abc123' });
     // Spec §21.9: about 20 % of targets are random draws by default.
     expect(DiscoveryMode.parse({ kind: 'discovery', end: { kind: 'manual' } }).randomness).toBe(0.2);

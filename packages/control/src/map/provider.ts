@@ -112,8 +112,8 @@ export interface MapRoutes {
 
 /** What the brain is told to explore next, and what it learned about elements. */
 export interface MapSteeringFeed {
-  shortlist(p: RpcParams<'steer.shortlist'>): RpcResult<'steer.shortlist'>;
-  pick(p: RpcParams<'steer.pick'>): RpcResult<'steer.pick'>;
+  assign(p: RpcParams<'steer.assign'>): RpcResult<'steer.assign'>;
+  skip(p: RpcParams<'steer.skip'>): RpcResult<'steer.skip'>;
   vocabulary(jobId: string): RpcResult<'memory.vocabulary'>;
   brief(jobId: string): Brief;
   recordOutcome(o: ElementOutcome): void;
@@ -289,11 +289,11 @@ export class DefaultMapProvider implements MapProvider {
   }
 
   // steering feed
-  shortlist(p: RpcParams<'steer.shortlist'>) {
-    return this.steering.shortlist(p);
+  assign(p: RpcParams<'steer.assign'>) {
+    return this.steering.assign(p);
   }
-  pick(p: RpcParams<'steer.pick'>) {
-    return this.steering.pick(p);
+  skip(p: RpcParams<'steer.skip'>) {
+    return this.steering.skip(p);
   }
   vocabulary(jobId: string) {
     return this.steering.vocabularyForJob(jobId);

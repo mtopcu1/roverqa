@@ -179,8 +179,8 @@ export class AgentScope {
     // A union of { method, params } pairs, so each case below narrows params to its method's type.
     const call = { method, params } as RpcCall;
     switch (call.method) {
-      case 'steer.shortlist':
-      case 'steer.pick':
+      case 'steer.assign':
+      case 'steer.skip':
       case 'memory.vocabulary':
       case 'memory.recall':
       case 'claim.acquire':

@@ -10,8 +10,7 @@ import {
   MCP_TOOLS,
   PROTOCOL_VERSION,
   ScreenDescription,
-  SteerPickParams,
-  SteerShortlistResult,
+  SteerAssignment,
   Step,
 } from '../src/index.js';
 
@@ -99,36 +98,30 @@ describe('element outcomes and broken edges', () => {
 });
 
 describe('steering shapes', () => {
-  it('shortlist and pick parse', () => {
-    const r = SteerShortlistResult.parse({
-      shortlist_id: 'shl_test0001',
-      targets: [
-        {
-          target_id: 't1',
-          screen_id: 'scr_test0001',
-          screen_name: 'Tasks › List',
-          area: 'Tasks',
-          kind: 'element',
-          element: { label: 'Filter', type: 'button', region: 'toolbar' },
-          region_band: null,
-          score: 0.8,
-          reason: 'untried, high confidence',
-          random: false,
-        },
-      ],
-      brake: null,
-      random_share: 0.2,
-      free_exploration: { offered: false, reason: 'cold start' },
-    });
-    expect(r.targets).toHaveLength(1);
-    expect(SteerPickParams.parse({ job_id: 'job_test0001', shortlist_id: null, target_id: 't1', override: null, why: 'x' }).free).toBe(
-      false,
-    );
+  it('an assignment parses: one target, or none with the reason', () => {
+    const target = {
+      target_id: 't1',
+      screen_id: 'scr_test0001',
+      screen_name: 'Tasks › List',
+      area: 'Tasks',
+      kind: 'element',
+      element: { label: 'Filter', type: 'button', region: 'toolbar' },
+      region_band: null,
+      score: 0.8,
+      reason: 'untried, high confidence',
+      random: false,
+    };
+    const base = { pick_id: 'pck_test0001', claim_id: null, expires_at: null, route_needed: true };
+    expect(SteerAssignment.parse({ ...base, kind: 'assigned', target, free_reason: null }).target?.target_id).toBe('t1');
+    expect(SteerAssignment.parse({ ...base, kind: 'free', target: null, free_reason: 'nothing open' }).kind).toBe('free');
+    expect(SteerAssignment.safeParse({ ...base, kind: 'override', target, free_reason: null }).success).toBe(false);
   });
 
-  it('MCP tools expose shortlist, pick_target and checklist', () => {
-    expect(MCP_TOOLS.pick_target.input.parse({ target_id: 't1', why: 'untried' }).target_id).toBe('t1');
-    expect(() => MCP_TOOLS.pick_target.input.parse({ target_id: 't1' })).toThrow();
+  it('MCP tools expose skip_target (a reason is required) and checklist; no shortlist tools', () => {
+    expect(MCP_TOOLS.skip_target.input.parse({ reason: 'not on the screen' }).reason).toBe('not on the screen');
+    expect(() => MCP_TOOLS.skip_target.input.parse({})).toThrow();
+    expect(Object.keys(MCP_TOOLS)).not.toContain('shortlist');
+    expect(Object.keys(MCP_TOOLS)).not.toContain('pick_target');
     expect(
       ArrivalChecklist.parse({
         screen_id: null,

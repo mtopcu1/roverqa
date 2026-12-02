@@ -126,7 +126,7 @@ describe('repro cause analysis: run metrics', () => {
       coverage: { screens_known: 0, screens_visited: 0, ratio: 0 },
       area_shares: [],
       acts: { total: 0, verified: 0, failed: 0, unknown: 0, success_ratio: 0 },
-      picks: { shortlist: 0, random: 0, override: 0, free: 0, override_ratio: 0 },
+      picks: { assigned: 0, random: 0, free: 0, executed: 0, skipped: 0, follow_rate: 0 },
       findings: {
         reported: 0,
         suspects: 0,

@@ -1,16 +1,17 @@
 # Steering (control side)
 
-Reference for people tuning exploration, contributors and coding agents. How control decides where agents explore next. Code grounds the data, Claude judges: control returns a short list of scored targets, and Claude picks one or overrides it with its own reason. The agent side of the loop is in [exploration.md](exploration.md).
+Reference for people tuning exploration, contributors and coding agents. How control decides where agents explore next. Code grounds the data, Claude judges inside a target: control assigns each discovery agent one target per step, and Claude executes it (how is its own call: values to type, the follow-up the reason names) or skips it with a concrete reason. The agent side of the loop is in [exploration.md](exploration.md).
 
 ```mermaid
 flowchart LR
   D["describe v2<br/>elements + confidence"] --> C["element candidates<br/>per screen"]
   O["element.outcome<br/>exit / local / inert / dead"] --> C
   C --> F[frontier scoring]
-  F --> S["steer.shortlist<br/>~5 targets + reasons"]
-  S --> P["steer.pick<br/>shortlist / random / override / free"]
-  P --> L["target claim<br/>lease, renewed"]
-  P --> R["memory.route<br/>replayable path"]
+  F --> S["steer.assign<br/>one target + reason"]
+  S --> P["executed, or steer.skip<br/>with a reason"]
+  P --> S
+  S --> L["target claim<br/>lease, renewed"]
+  S --> R["memory.route<br/>replayable path"]
 ```
 
 Code: `packages/control/src/steering/`. Decisions S1–S7 in [decisions.md](decisions.md#steering-m1-w2).
@@ -33,38 +34,25 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 
 | Rule | Default | Where |
 |---|---|---|
-| Shortlist size | 5 targets, at most 2 per screen | `DEFAULT_FRONTIER.limit`, `per_screen` |
-| Diversity brake: an area above this share of the agent's steps is left out of the shortlist | 25 % after 20 steps | `DEFAULT_FRONTIER.brake_share`, `brake_min_steps` |
-| Diversity brake in the agent: inside the braked area, while the last shortlist has targets elsewhere that the brain hasn't answered, an act that doesn't name one of them is refused with a hint; Escape and Back always pass | at most 2 refusals in a row | `MAX_BRAKE_REFUSALS` (agent) |
+| One target per step: the open assignment is answered again until it is executed or skipped; a job is never assigned a target it already had | always | `Steering.assign` |
+| Diversity brake: an area above this share of the agent's steps is not assigned | 25 % after 20 steps | `DEFAULT_FRONTIER.brake_share`, `brake_min_steps` |
 | Area names: "Task" and "Tasks" (case, plural "s") count as one area for the brake and the run metrics | always | `areaKey`, `mergeAreas` |
-| Missions: the map areas the mission goal names (whole words, plural or not) are never braked; their steps still count toward the total | mission jobs | `missionAreas`, `FrontierInput.brake_exempt` |
-| Random share: slots drawn score-weighted at random | the run's discovery `randomness` (default 20 %) | `DiscoveryMode.randomness` |
-| Free exploration offered | every 10th shortlist, or when nothing is open | `SteeringOptions.free_every` |
+| Missions are never assigned targets: the mission decides where the agent goes | mission jobs | `Steering.assign` |
+| Randomness: the chance that a target is drawn at random instead of ranked (one random target in the assignment stream) | the run's discovery `randomness` (default 20 %) | `DiscoveryMode.randomness` |
+| In the agent: an act that neither executes the assignment nor is the one follow-up an executed target leaves is refused (Rover routes to the target first); Escape, Back, sign-in, and the acts that lead to a target Rover has no route to always pass | always | `AssignmentLoop` (agent) |
 | Target lease | `timeouts.claim_lease_ms`, renewed by `claim.renew` | settings |
 
-## Picks
+With the engine's map on, the engine's steering feed ranks the next target (`engine/map-steering.ts`): each agent gets a home area (the hottest area no other running agent works in, kept while it has heat), then the current screen, then the rest.
 
-| Pick | Meaning |
+## Assignments
+
+| Kind | Meaning |
 |---|---|
-| `shortlist` | Claude chose a shortlist target |
-| `random` | Claude chose a slot that was drawn at random |
-| `override` | Claude chose its own target, with a reason (also recorded as an implicit pick when it acts without calling `pick_target`) |
-| `free` | Free exploration, no target |
+| `assigned` | The ranked target |
+| `random` | Drawn at random (the randomness share) |
+| `free` | Nothing to assign (memory has no open target, or a mission) |
 
-Findings are attributed to the job's latest pick before they were reported, so run metrics can compare findings per pick type ([settings.md](settings.md#run-metrics)).
-
-## Autopilot (opt-in)
-
-With `brain.autopilot_obvious_steps` on (default **off**), Rover takes the obvious next step itself instead of waiting for the brain to pick.
-
-| Condition (all must hold) | Then |
-|---|---|
-| The act succeeded, the screen is not new, its arrival checklist is done, and the pushed shortlist has exactly one target | Rover calls `pick_target` on it (why: `(autopilot) …`), routes there, and returns the new screen, its checklist and a `Hint: Autopilot: …` line in the act result |
-
-The pick is recorded like any other shortlist pick. Suspects still come only from the brain through `report_suspect` and the gate. Counter: `autopilot_steps` (route steps taken, at least 1 per autopilot pick).
-
-> [!NOTE]
-> Quality effect: unknown. Measure `autopilot_steps`, screens visited and findings per hour against runs with it off. A route that fails during autopilot is reported to the brain as suspicious, like any broken known path.
+Each assignment ends `executed` (an act named the target and landed) or `skipped` (with the brain's reason), or stays open when the job ends. Run metrics report `follow_rate` = executed / (assigned + random). Findings are attributed to the job's latest assignment before they were reported ([settings.md](settings.md#run-metrics)).
 
 ## Run steering metrics
 
@@ -83,9 +71,6 @@ curl -s -H "authorization: Bearer <API_TOKEN>" "<CONTROL_URL>/api/v1/runs/<RUN_I
 
 | Symptom | Fix |
 |---|---|
-| Shortlist is empty and `free_exploration.offered` is true | Memory has no open exits: every element was tried, or the describe calls don't list `elements`. |
-| `brake` is set on every shortlist | One area holds more than 25 % of this agent's steps; the shortlist sends it elsewhere until the share drops. |
-| A mission keeps getting pushed out of its own area | The goal doesn't name the area as the map does. Use the map's area name in the goal, for example "Settings" rather than "config page". |
-| Acts come back "Refused by the diversity brake" | Expected while the agent is in an area above 25 %: it should `pick_target` a listed target elsewhere. After 2 refusals in a row the next act passes, so a dialog can be closed. |
-| Many `override` picks | Claude prefers its own targets. Compare findings per pick type in **Runs → Run metrics** before changing weights. |
-| With autopilot on, the brain seems to skip screens | The autopilot only fires when the checklist is done and there is one target; compare `autopilot_steps` with screens visited, or turn it off. |
+| Assignments are `free` | Memory has no open target: every element was tried, or the describe calls don't list `elements`. |
+| Acts come back "Not done: your assigned target is …" | Expected: the act ignored the assignment. The brain executes the target or calls `skip_target(reason)`. Counter: `assignment_refusals`. |
+| Many skips | Read the skip reasons in `picks.outcome_reason`: targets that are gone, need data, or sit behind a dialog point at a stale map or a ranking problem. |

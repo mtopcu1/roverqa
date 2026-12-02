@@ -7430,6 +7430,24 @@
           },
           "random": {
             "type": "boolean"
+          },
+          "then": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "again",
+                  "undo",
+                  "reload",
+                  "cancel",
+                  "back"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7442,7 +7460,8 @@
           "region_band",
           "score",
           "reason",
-          "random"
+          "random",
+          "then"
         ],
         "additionalProperties": false
       },

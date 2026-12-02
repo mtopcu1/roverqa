@@ -2,9 +2,7 @@
 // the agent sends the description as described (control re-derives from the stored text). Decision M2, identity v3.
 import type { IdentityKey, ScreenDescription } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import type { ControlLink } from '../src/host/link.js';
 import { Observer } from '../src/host/observer.js';
-import { SteeringLoop } from '../src/host/steering.js';
 import { StepRecorder } from '../src/host/steps.js';
 import { imageRefFor } from '../src/image/png.js';
 import type { VisionCaller } from '../src/vision/client.js';
@@ -96,24 +94,5 @@ describe('screen names: agent and control agree', () => {
     const seen = await observer.observe(steps.begin(null), { png, ref: imageRefFor(png, { masked: false }) }, 'look', null);
     expect(seen.location.screen_id).toBeNull();
     expect(seen.location.name).toBe(control.screenName(control.deriveIdentityKey(d, { appNames: [ctx.projectName] })));
-  });
-});
-
-describe('areas: agent steering and the map agree', () => {
-  it('the diversity brake holds in every area the map counts as the braked one', async () => {
-    const link = {
-      rpc: async () => ({
-        shortlist_id: 's1',
-        targets: [],
-        brake: { area: 'sign in', share: 0.5 },
-        free_exploration: { offered: false, reason: null },
-      }),
-    } as unknown as Pick<ControlLink, 'rpc'>;
-    const loop = new SteeringLoop('job_1', link, () => {});
-    await loop.shortlist(null);
-    const here = (area: string) => ({ screenId: 'x', screenName: control.screenName({ area, kind: 'form', overlay: null }) });
-    expect(loop.inBrakedArea(here('login'))).toBe(true);
-    expect(loop.inBrakedArea(here('Sign-in'))).toBe(true);
-    expect(loop.inBrakedArea(here('sign up'))).toBe(false);
   });
 });

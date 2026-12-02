@@ -74,8 +74,29 @@ First describe what each image shows for this question, then answer. The answer 
 Return ONLY JSON: {"explanation": "<one short sentence: image 1 shows …, image 2 shows …>", "answer": "yes" | "no" | "unclear"}`;
 }
 
+/**
+ * Same view, same state: whether two screenshots show the same screen with the same view settings (filters, search,
+ * tab, sort, page), whatever the data in it. Picks the frame a change symptom is compared with.
+ */
+export function sameViewPrompt(): string {
+  return `This image holds two screenshots of the same app side by side, split by a dark bar.
+Do both show the same screen in the same view state: the same page, with the same filters, search text, selected tab, sort order and page of any list? Ignore the data itself (rows, counts, values, messages) and any dialog or notification on top.
+Return ONLY JSON: {"explanation": "<one short sentence naming the view state of each image>", "answer": "yes" | "no" | "unclear"}`;
+}
+
+/** The same-view question on a candidate|after composite (`sideBySide(candidate, after)`). */
+export async function checkSameView(vision: VisionCaller, composite: Buffer): Promise<SymptomAnswer> {
+  const r = answered(await vision.call(composite, sameViewPrompt(), { json: true, maxTokens: 160 }));
+  const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
+  return { answer: normalizeAnswer(j.answer), explanation: String(j.explanation ?? r.text).slice(0, 300), usage: r.usage, ms: r.ms };
+}
+
 /** A change symptom's question on the before|after composite (`sideBySide(before, after)`). */
-export async function checkChangeSymptom(vision: VisionCaller, composite: Buffer, question: string): Promise<SymptomAnswer> {
+export async function checkChangeSymptom(
+  vision: VisionCaller,
+  composite: Buffer,
+  question: string,
+): Promise<SymptomAnswer> {
   const r = answered(await vision.call(composite, changePrompt(question), { json: true, maxTokens: 220 }));
   const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
   return {

@@ -126,55 +126,34 @@ describe('screen-id mapping', () => {
     expect(t.ctl.memory.steering.brokenEdges(project())).toEqual(new Set([after.id]));
   });
 
-  it('picks: a shortlist target or an override on a retired screen is picked and claimed on the current screen', async () => {
+  it('assignments: a target ranked on a retired screen (a feed read before the merge) is assigned and claimed on the current screen', async () => {
     const s = await retireEditDialog();
     const target = {
       target_id: `${s.edit}#button|save`,
       screen_id: s.edit,
       screen_name: 'Tasks › Edit task dialog',
       area: 'tasks',
-      kind: 'element',
-      element: { type: 'button', label: 'Save' },
-      element_key: 'button|save',
+      kind: 'element' as const,
+      element: { type: 'button' as const, label: 'Save', region: null },
       region_band: null,
       score: 1,
       reason: 'untested',
       random: false,
+      then: null,
     };
-    t.ctl.db
-      .prepare(
-        `INSERT INTO shortlists (id, project_id, job_id, screen_id, created_at, targets_json, brake_area, brake_share, random_share)
-         VALUES ('shl_stale0001', ?, 'job_run3a', ?, '2026-11-24T12:00:00.000Z', ?, NULL, NULL, 0)`,
-      )
-      .run(project(), s.detail, JSON.stringify([target]));
     await s.merge();
 
-    const pick = t.ctl.mapProvider.pick({
-      job_id: 'job_run3a',
-      shortlist_id: 'shl_stale0001',
-      target_id: target.target_id,
-      override: null,
-      free: false,
-      why: 'test',
-    });
-    expect(pick).toMatchObject({ kind: 'shortlist', granted: true });
-    const picked = (id: string) =>
-      t.ctl.db.prepare('SELECT screen_id, target_id FROM picks WHERE id = ?').get(id) as { screen_id: string; target_id: string | null };
-    expect(picked(pick.pick_id)).toEqual({ screen_id: s.newTask, target_id: `${s.newTask}#button|save` });
-    const claim = t.ctl.db.prepare('SELECT screen_id FROM claims WHERE id = ?').get(pick.claim_id) as { screen_id: string };
+    const a = t.ctl.memory.steering.assign({ job_id: 'job_run3a', screen_id: null, executed: null }, () => ({
+      target,
+      brake_area: null,
+      free_reason: null,
+    }));
+    expect(a).toMatchObject({ kind: 'assigned' });
+    expect(a.target?.screen_id).toBe(s.newTask);
+    const picked = t.ctl.db.prepare('SELECT screen_id, target_id FROM picks WHERE id = ?').get(a.pick_id);
+    expect(picked).toEqual({ screen_id: s.newTask, target_id: `${s.newTask}#button|save` });
+    const claim = t.ctl.db.prepare('SELECT screen_id FROM claims WHERE id = ?').get(a.claim_id) as { screen_id: string };
     expect(claim.screen_id).toBe(s.newTask);
-
-    // Another agent's override names the retired screen too: picked on today's screen, not "screen not found".
-    const other = t.ctl.mapProvider.pick({
-      job_id: 'job_run3c',
-      shortlist_id: null,
-      target_id: null,
-      override: { screen_id: s.edit, element_label: 'Title', description: 'edit the title' },
-      free: false,
-      why: 'test',
-    });
-    expect(other).toMatchObject({ kind: 'override', granted: true });
-    expect(picked(other.pick_id).screen_id).toBe(s.newTask);
   });
 
   it('raw records stay readable: observations, element outcomes, step frames, replayable edges', async () => {

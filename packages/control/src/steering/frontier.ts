@@ -84,8 +84,6 @@ export interface FrontierInput {
   build_id: string | null;
   /** This agent's steps per area (spec §21.8). */
   area_steps: Map<string, number>;
-  /** `areaBucket`s the brake never brakes: a mission's target areas (see missionAreas). */
-  brake_exempt?: Set<string>;
   cfg: FrontierConfig;
   /** Uniform [0, 1); seeded by the caller so a shortlist is reproducible. */
   rng: () => number;
@@ -299,42 +297,14 @@ export function mergeAreas(areaSteps: Map<string, number>): Map<string, number> 
   return out;
 }
 
-const words = (s: string): string[] =>
-  s
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter(Boolean)
-    .map(areaBucket)
-    .filter(Boolean);
-
-/**
- * The map areas a mission's goal names, as `areaBucket`s (whole words, plural or not): the mission was sent to test
- * them, so the diversity brake never pushes it out of them. "Try to break filtering on the task list" → `task`.
- */
-export function missionAreas(goal: string, areas: Iterable<string>): Set<string> {
-  const text = ` ${words(goal).join(' ')} `;
-  const out = new Set<string>();
-  for (const a of areas) {
-    const k = words(a).join(' ');
-    if (k && text.includes(` ${k} `)) out.add(areaBucket(a));
-  }
-  return out;
-}
-
 /**
  * The braked area (largest share above the limit), if the agent has enough steps to judge. `over` holds `areaBucket`s.
- * Exempt areas (a mission's target) count toward the total but are never braked.
  */
-export function brakeOf(
-  areaSteps: Map<string, number>,
-  cfg: FrontierConfig,
-  exempt: ReadonlySet<string> = new Set(),
-): { area: string; share: number; over: Set<string> } | null {
+export function brakeOf(areaSteps: Map<string, number>, cfg: FrontierConfig): { area: string; share: number; over: Set<string> } | null {
   const merged = mergeAreas(areaSteps);
   const total = [...merged.values()].reduce((a, b) => a + b, 0);
   if (total < cfg.brake_min_steps) return null;
   const over = [...merged.entries()]
-    .filter(([area]) => !exempt.has(areaBucket(area)))
     .map(([area, n]) => ({ area, share: n / total }))
     .filter((x) => x.share > cfg.brake_share)
     .sort((a, b) => b.share - a.share || a.area.localeCompare(b.area));
@@ -347,7 +317,7 @@ const byScore = (a: FrontierTarget, b: FrontierTarget) => b.score - a.score || (
 export function shortlist(input: FrontierInput): FrontierResult {
   const all = scoreOpenExits(input);
   let pool = all.filter((t) => !input.claimed_targets.has(t.target_id));
-  const brake = brakeOf(input.area_steps, input.cfg, input.brake_exempt);
+  const brake = brakeOf(input.area_steps, input.cfg);
   if (brake) {
     const other = pool.filter((t) => !brake.over.has(areaBucket(t.area)));
     // When every open exit is in a braked area there is nothing else to send the agent to: keep them.

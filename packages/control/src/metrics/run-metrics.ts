@@ -56,7 +56,11 @@ export class RunMetricsStore {
       };
     });
     const screens_known = screens.filter((s) => !s.seed_only).length;
-    const picks = all<{ kind: PickKind }>(this.db, 'SELECT kind FROM picks WHERE run_id = ?', runId);
+    const picks = all<{ kind: PickKind; outcome: 'executed' | 'skipped' | null }>(
+      this.db,
+      'SELECT kind, outcome FROM picks WHERE run_id = ?',
+      runId,
+    );
     const findings = all<{ id: string; status: FindingStatus; duplicate_of: string | null; repro_analysis_json: string | null }>(
       this.db,
       `SELECT f.id, f.status, f.duplicate_of, f.repro_analysis_json FROM findings f

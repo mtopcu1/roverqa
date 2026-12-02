@@ -160,7 +160,7 @@ export const BrainConfig = named(
      */
     claude_memory: z.literal(false).optional().meta({ deprecated: true }),
     /**
-     * Restart the brain's Claude session with a compact brief (persona, shortlist, areas and screens visited, last
+     * Restart the brain's Claude session with a compact brief (persona, assignment, areas and screens visited, last
      * steps, open leads) once `after_steps` steps ran in it. With `at_area_change` the restart waits for the next
      * step that lands in another area (a natural boundary). Off by default: measure it first.
      */
@@ -172,10 +172,10 @@ export const BrainConfig = named(
       })
       .default({ enabled: false, after_steps: 20, at_area_change: true }),
     /**
-     * When the shortlist has one obvious next target (a single candidate, or a pending route), the agent routes there
-     * without waiting for the brain to pick it. Findings are judged exactly as before. Off by default.
+     * Retired: the agent routes to every assigned target itself (steering assigns one target per step). Still accepted
+     * (and ignored) so settings saved with it keep loading; left out of the settings reference.
      */
-    autopilot_obvious_steps: z.boolean().default(false),
+    autopilot_obvious_steps: z.boolean().optional().meta({ deprecated: true }),
     /** Per-screen "not tried here yet" hint on kinds of actions (Back, Escape, odd characters, resize, ...). */
     action_coverage_hints: z.boolean().default(true),
     /** On screens with preference toggles (theme, language, density): "toggle, then visit 2–3 other screens". */

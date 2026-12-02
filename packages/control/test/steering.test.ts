@@ -1,4 +1,4 @@
-// Steering on control's memory (spec §21): element candidates and outcomes, shortlist + pick, target claims with
+// Steering on control's memory (spec §21): element candidates and outcomes, assignments (follow, skip), target claims with
 // three agents, routes around broken edges, the session brief, vocabulary and run metrics.
 import type { ElementOutcome, Job, RouteEdgeBroken } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -113,130 +113,100 @@ describe('element candidates', () => {
   });
 });
 
-describe('shortlist and pick', () => {
-  it('returns ~5 reasoned targets and records shortlist, random and override picks', () => {
-    const list = steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
-    expect(list.targets).toHaveLength(5);
-    expect(list.targets.every((x) => x.reason.length > 0)).toBe(true);
-    expect(list.random_share).toBe(0.15); // the fixture run's discovery mode randomness
-    const target = list.targets[0]!;
-    const pick = steering().pick({
-      job_id: 'job_run3a',
-      shortlist_id: list.shortlist_id,
-      target_id: target.target_id,
-      override: null,
-      free: false,
-      why: 'top score',
-    });
-    expect(pick).toMatchObject({ kind: target.random ? 'random' : 'shortlist', granted: true, held_by_other: false, route_needed: true });
-    const over = steering().pick({
-      job_id: 'job_run3a',
-      shortlist_id: list.shortlist_id,
-      target_id: null,
-      override: { screen_id: target.screen_id, element_label: 'Footer counter', description: 'check the footer counter' },
-      free: false,
-      why: 'the counter looked off',
-    });
-    expect(over.kind).toBe('override');
-    // The new pick released the previous target lease.
+describe('assignments', () => {
+  const assign = (job: string, executed: string | null = null) => steering().assign({ job_id: job, screen_id: null, executed });
+
+  it('follow: one reasoned target per step, answered again until executed, then the next one', () => {
+    const first = assign('job_run3a');
+    expect(['assigned', 'random']).toContain(first.kind);
+    expect(first.target!.reason.length).toBeGreaterThan(0);
+    expect(first).toMatchObject({ route_needed: true, free_reason: null });
+    // Not executed yet: the same assignment, no new row.
+    expect(assign('job_run3a').pick_id).toBe(first.pick_id);
+    const second = assign('job_run3a', first.pick_id);
+    expect(second.pick_id).not.toBe(first.pick_id);
+    expect(second.target!.target_id).not.toBe(first.target!.target_id);
+    const rows = t.ctl.db.prepare("SELECT kind, outcome FROM picks WHERE job_id = 'job_run3a' ORDER BY rowid").all();
+    expect(rows).toEqual([
+      { kind: first.kind, outcome: 'executed' },
+      { kind: second.kind, outcome: null },
+    ]);
+    // The new assignment released the previous target lease.
     const active = t.ctl.db
       .prepare("SELECT id FROM claims WHERE job_id = 'job_run3a' AND screen_id IS NOT NULL AND released_at IS NULL")
       .all() as { id: string }[];
-    expect(active.map((c) => c.id)).toEqual([over.claim_id]);
-    expect(() =>
-      steering().pick({ job_id: 'job_run3a', shortlist_id: list.shortlist_id, target_id: 'nope', override: null, free: false, why: 'x' }),
-    ).toThrow(/not on shortlist/);
-    const free = steering().pick({ job_id: 'job_run3a', shortlist_id: null, target_id: null, override: null, free: true, why: 'wander' });
-    expect(free).toMatchObject({ kind: 'free', claim_id: null, granted: true });
+    expect(active.map((c) => c.id)).toEqual([second.claim_id]);
   });
 
-  it('claims: three agents contend; each gets a different target and a lease that renews and expires', () => {
-    const jobs = ['job_run3a', 'job_run3b', 'job_run3c'];
-    const lists = jobs.map((j) => steering().shortlist({ job_id: j, screen_id: null, limit: 5 }));
-    // All three see the same top target; the first pick wins it.
-    const top = lists[0]!.targets.find((x) => !x.random)!;
-    const first = steering().pick({
-      job_id: jobs[0]!,
-      shortlist_id: lists[0]!.shortlist_id,
-      target_id: top.target_id,
-      override: null,
-      free: false,
-      why: 'a',
+  it('skip with a reason: logged with the reason, the next target assigned, never the skipped one again', () => {
+    const first = assign('job_run3a');
+    const next = steering().skip({
+      job_id: 'job_run3a',
+      pick_id: first.pick_id,
+      screen_id: null,
+      reason: 'the element is not on the screen',
     });
-    expect(first.granted).toBe(true);
-    const sameForB = lists[1]!.targets.find((x) => x.target_id === top.target_id);
-    if (sameForB) {
-      const lost = steering().pick({
-        job_id: jobs[1]!,
-        shortlist_id: lists[1]!.shortlist_id,
-        target_id: top.target_id,
-        override: null,
-        free: false,
-        why: 'b',
-      });
-      expect(lost).toMatchObject({ granted: false, held_by_other: true, claim_id: null });
-    }
-    // Fresh shortlists never offer a target another agent holds, so B and C spread out.
-    const b2 = steering().shortlist({ job_id: jobs[1]!, screen_id: null, limit: 5 });
-    expect(b2.targets.map((x) => x.target_id)).not.toContain(top.target_id);
-    const bPick = steering().pick({
-      job_id: jobs[1]!,
-      shortlist_id: b2.shortlist_id,
-      target_id: b2.targets[0]!.target_id,
-      override: null,
-      free: false,
-      why: 'b',
+    expect(next.pick_id).not.toBe(first.pick_id);
+    expect(next.target!.target_id).not.toBe(first.target!.target_id);
+    expect(t.ctl.db.prepare('SELECT outcome, outcome_reason FROM picks WHERE id = ?').get(first.pick_id)).toEqual({
+      outcome: 'skipped',
+      outcome_reason: 'the element is not on the screen',
     });
-    const c2 = steering().shortlist({ job_id: jobs[2]!, screen_id: null, limit: 5 });
-    expect(c2.targets.map((x) => x.target_id)).not.toContain(top.target_id);
-    expect(c2.targets.map((x) => x.target_id)).not.toContain(b2.targets[0]!.target_id);
-    const cPick = steering().pick({
-      job_id: jobs[2]!,
-      shortlist_id: c2.shortlist_id,
-      target_id: c2.targets[0]!.target_id,
-      override: null,
-      free: false,
-      why: 'c',
-    });
-    expect([first, bPick, cPick].every((p) => p.granted)).toBe(true);
-    expect(new Set([top.target_id, b2.targets[0]!.target_id, c2.targets[0]!.target_id]).size).toBe(3);
+    for (let i = 0; i < 6; i++)
+      expect(assign('job_run3a', assign('job_run3a').pick_id).target?.target_id).not.toBe(first.target!.target_id);
+    expect(() => steering().skip({ job_id: 'job_run3a', pick_id: 'pck_nope', screen_id: null, reason: 'x' })).toThrow(/not found/);
+  });
 
-    // Lease: renewed while working, expires otherwise; an expired lease frees the target.
+  it('a target another agent of the run skipped (with its reason) is not assigned again in the run', () => {
+    const a = assign('job_run3a');
+    steering().skip({ job_id: 'job_run3a', pick_id: a.pick_id, screen_id: null, reason: 'only shown after a failed sign-in' });
+    const claimed = t.ctl.db.prepare('UPDATE claims SET released_at = ? WHERE job_id = ?');
+    claimed.run('2026-11-24T12:00:00.000Z', 'job_run3a');
+    for (const job of ['job_run3b', 'job_run3c']) {
+      let last: string | null = null;
+      for (let i = 0; i < 8; i++) {
+        const b = assign(job, last);
+        expect(b.target?.target_id).not.toBe(a.target!.target_id);
+        last = b.pick_id;
+      }
+    }
+  });
+
+  it('claims: three agents get three different targets; a lease renews and expires', () => {
+    const jobs = ['job_run3a', 'job_run3b', 'job_run3c'];
+    const got = jobs.map((j) => assign(j));
+    expect(new Set(got.map((g) => g.target!.target_id)).size).toBe(3);
+    expect(got.every((g) => g.claim_id)).toBe(true);
     const lease = t.ctl.settings.get().timeouts.claim_lease_ms;
     clock.advance(lease - 1000);
-    expect(steering().renewClaim({ claim_id: first.claim_id! })).toMatchObject({ renewed: true });
+    expect(steering().renewClaim({ claim_id: got[0]!.claim_id! })).toMatchObject({ renewed: true });
     clock.advance(lease - 1000);
-    expect(steering().renewClaim({ claim_id: bPick.claim_id! })).toEqual({ renewed: false, expires_at: null });
-    const again = steering().shortlist({ job_id: jobs[2]!, screen_id: null, limit: 10 });
-    expect(again.targets.map((x) => x.target_id)).not.toContain(top.target_id);
+    expect(steering().renewClaim({ claim_id: got[1]!.claim_id! })).toEqual({ renewed: false, expires_at: null });
   });
 
-  it('diversity brake: an agent with >25% of its steps in one area only gets other areas', () => {
+  it('diversity brake: an agent with >25% of its steps in one area is assigned another area', () => {
     const steps = steering().areaSteps(['job_run1a']);
     const total = [...steps.values()].reduce((a, b) => a + b, 0);
     const [area, n] = [...steps.entries()].sort((a, b) => b[1] - a[1])[0]!;
     expect(n / total).toBeGreaterThan(0.25);
     // Give job_run1a's steps to the running job_run3a, which is then over the brake share in that area.
     t.ctl.db.prepare("UPDATE steps SET job_id = 'job_run3a' WHERE job_id = 'job_run1a'").run();
-    const list = steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
-    expect(list.brake?.area).toBe(area);
-    expect(list.targets.length).toBeGreaterThan(0);
-    expect(list.targets.some((x) => x.area === area)).toBe(false);
+    const a = assign('job_run3a');
+    expect(a.target!.area).not.toBe(area);
+    expect(t.ctl.db.prepare('SELECT brake_area FROM picks WHERE id = ?').get(a.pick_id)).toEqual({ brake_area: area });
   });
 
-  it('diversity brake: a mission is never braked out of the area its goal names', () => {
-    const steps = steering().areaSteps(['job_run1a']);
-    const [area] = [...steps.entries()].sort((a, b) => b[1] - a[1])[0]!;
-    t.ctl.db.prepare("UPDATE steps SET job_id = 'job_run3a' WHERE job_id = 'job_run1a'").run();
+  it('a mission is never assigned targets: the mission decides where the agent goes', () => {
     const job = t.ctl.store.job('job_run3a');
     t.ctl.store.putJob({
       ...job,
       kind: 'mission',
-      mode: { kind: 'mission', goal: `Try to break the ${area} page`, timeout_minutes: 30, no_timeout_acknowledged: false },
+      mode: { kind: 'mission', goal: 'Try to break the task list', timeout_minutes: 30, no_timeout_acknowledged: false },
     } as Job);
-    const list = steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
-    expect(list.brake?.area ?? null).not.toBe(area);
-    expect(list.targets.some((x) => x.area === area)).toBe(true);
+    const a = assign('job_run3a');
+    expect(a).toMatchObject({ kind: 'free', target: null, claim_id: null, route_needed: false });
+    expect(a.free_reason).toMatch(/mission/);
+    expect(assign('job_run3a').pick_id).toBe(a.pick_id);
   });
 });
 
@@ -305,23 +275,15 @@ describe('routes', () => {
 
 describe('session brief, vocabulary and metrics', () => {
   it('brief lists areas, gaps, open suspects and what the other agents are on, within ~2k tokens', () => {
-    const list = steering().shortlist({ job_id: 'job_run3b', screen_id: null, limit: 5 });
-    steering().pick({
-      job_id: 'job_run3b',
-      shortlist_id: list.shortlist_id,
-      target_id: list.targets[0]!.target_id,
-      override: null,
-      free: false,
-      why: 'x',
-    });
+    const b = steering().assign({ job_id: 'job_run3b', screen_id: null, executed: null }).target!;
     const brief = steering().brief('job_run3a');
     expect(brief.known_areas!.length).toBeGreaterThan(3);
     expect(brief.gaps!.length).toBeGreaterThan(0);
     expect(brief.open_suspects!.length).toBeGreaterThan(0);
     expect(brief.other_agents).toContainEqual({
       agent: expect.any(String),
-      area: list.targets[0]!.area,
-      target: expect.stringContaining(list.targets[0]!.screen_name),
+      area: b.area,
+      target: expect.stringContaining(b.screen_name),
     });
     expect(brief.overlay_vocabulary).toContain('new task');
     expect(JSON.stringify(brief).length / 4).toBeLessThan(2000);
@@ -338,16 +300,9 @@ describe('session brief, vocabulary and metrics', () => {
   });
 
   it('run metrics: coverage, area shares, picks and findings per pick type, via GET /runs/{id}', async () => {
-    const list = steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
-    const own = steering().pick({
-      job_id: 'job_run3a',
-      shortlist_id: list.shortlist_id,
-      target_id: null,
-      override: { screen_id: null, element_label: null, description: 'own idea' },
-      free: false,
-      why: 'x',
-    });
-    expect(own).toMatchObject({ kind: 'override', claim_id: null, granted: true, route_needed: false });
+    const first = steering().assign({ job_id: 'job_run3a', screen_id: null, executed: null });
+    const second = steering().assign({ job_id: 'job_run3a', screen_id: null, executed: first.pick_id });
+    steering().skip({ job_id: 'job_run3a', pick_id: second.pick_id, screen_id: null, reason: 'a dialog blocks it' });
     const res = await t.call('GET', '/api/v1/runs/run_tb0003');
     expect(res.status).toBe(200);
     const m = res.body.run.steering;
@@ -356,7 +311,7 @@ describe('session brief, vocabulary and metrics', () => {
     expect(m.coverage.ratio).toBeCloseTo(m.coverage.screens_visited / m.coverage.screens_known);
     expect(m.area_shares.reduce((a: number, x: { steps: number }) => a + x.steps, 0)).toBeLessThanOrEqual(m.steps);
     expect(m.largest_area_share).toBe(m.area_shares[0].share);
-    expect(m.picks.find((p: { kind: string }) => p.kind === 'override').picks).toBe(1);
+    expect(m.picks.reduce((n: number, p: { picks: number }) => n + p.picks, 0)).toBe(3);
     expect(m.per_agent.map((a: { job_id: string }) => a.job_id).sort()).toEqual(['job_run3a', 'job_run3b', 'job_run3c']);
   });
 });

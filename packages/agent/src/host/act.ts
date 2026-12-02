@@ -217,8 +217,12 @@ export class ActPipeline {
       afterAt: firstLook,
       windowStart: actEnd,
     };
-    // Acts whose effect must show (hands.isTimed): only these are timed and retried.
-    if (!this.h.isTimed(req.instruction, req.browser)) return this.settled(r, deepBefore, req);
+    // Acts whose effect must show (hands.isTimed): only these are timed and retried. Any other act's reaction is only
+    // seen on the first look (an upper bound, never a slow response).
+    if (!this.h.isTimed(req.instruction, req.browser)) {
+      if (r.change !== 'none') r.firstLookAt = firstLook;
+      return this.settled(r, deepBefore, req);
+    }
     if (r.change !== 'none') {
       const watched = this.watched(acted.observed);
       if (watched) {

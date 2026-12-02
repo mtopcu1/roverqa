@@ -45,8 +45,8 @@ export const RunReport = named(
 );
 export type RunReport = z.infer<typeof RunReport>;
 
-/** Pick types of the steering shortlist (spec §21.2): a shortlist target, a random draw, Claude's own override, free exploration. */
-export const PickKind = named('PickKind', z.enum(['shortlist', 'random', 'override', 'free']));
+/** Assignment types (spec §21.2): the ranked target, the randomness share's draw, or none (free exploration). */
+export const PickKind = named('PickKind', z.enum(['assigned', 'random', 'free']));
 export type PickKind = z.infer<typeof PickKind>;
 
 /**
@@ -76,7 +76,7 @@ export const RunSteeringMetrics = named(
         findings_per_pick: z.number().nonnegative(),
       }),
     ),
-    /** Shortlists that were filtered by the diversity brake. */
+    /** Assignments the diversity brake filtered (another area than the braked one was assigned). */
     brake_activations: z.number().int().nonnegative(),
     per_agent: z.array(
       z.object({
@@ -158,8 +158,11 @@ export const RunMetrics = named(
     area_shares: z.array(z.object({ area: z.string(), steps: count, share: ratio })),
     /** `act` steps by their outcome check: verified, failed (the intended effect did not happen), unknown. */
     acts: z.object({ total: count, verified: count, failed: count, unknown: count, success_ratio: ratio }),
-    /** Steering picks by kind; `override_ratio` = overrides / all picks. */
-    picks: z.object({ shortlist: count, random: count, override: count, free: count, override_ratio: ratio }),
+    /**
+     * Steering assignments by kind and what the agent did with them; `follow_rate` = executed / targets assigned
+     * (assigned + random).
+     */
+    picks: z.object({ assigned: count, random: count, free: count, executed: count, skipped: count, follow_rate: ratio }),
     /** Findings reported in this run, by their current status. */
     findings: z.object({
       reported: count,

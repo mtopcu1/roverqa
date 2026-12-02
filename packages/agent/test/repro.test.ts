@@ -857,6 +857,119 @@ describe('suspect gate: symptom kinds', () => {
     expect(g.gate.symptom).toMatchObject({ answer: 'yes', before_image: { sha256: imageRefFor(detail).sha256 } });
   });
 
+  it('regression: a symptom the agent confirmed with one more step (a reload) moves the trigger to the step before', async () => {
+    // Post a comment (the count stays), reload (now it shows), report: the last act no longer shows the symptom.
+    const history = [step('stp_post0001', 'post a comment', list, detail), step('stp_rld00001', 'reload the page', detail, dialog)];
+    const v = vision(['no', 'yes']);
+    const g = await runSuspectGate({
+      vision: v,
+      png: dialog,
+      shot: imageRefFor(dialog),
+      question: 'Is the comment count still unchanged right after posting a comment?',
+      kind: 'change',
+      lastAct: { stepId: 'stp_rld00001', verification, before: shot(detail) },
+      history,
+      screenId: 'scr_list',
+    });
+    expect(g.triggerStepId).toBe('stp_post0001');
+    expect(g.gate.symptom).toMatchObject({
+      answer: 'yes',
+      image: { sha256: imageRefFor(detail).sha256 },
+      before_image: { sha256: imageRefFor(list).sha256 },
+    });
+    expect(g.gate.symptom?.explanation).toMatch(/gone by the report/);
+    expect(v.prompts).toHaveLength(2);
+  });
+
+  it('a static symptom absent now and on the step before stays rejected, one extra question only', async () => {
+    const history = [
+      step('stp_open0001', 'open the list', listNoise, list),
+      step('stp_post0001', 'post a comment', list, detail),
+      step('stp_rld00001', 'reload the page', detail, dialog),
+    ];
+    const v = vision(['no', 'no']);
+    const g = await runSuspectGate({
+      vision: v,
+      png: dialog,
+      shot: imageRefFor(dialog),
+      question: 'Does the list show the deleted task?',
+      lastAct: { stepId: 'stp_rld00001', verification, before: shot(detail) },
+      history,
+      screenId: 'scr_list',
+      decisionOnFull: true,
+    });
+    expect(g.triggerStepId).toBeUndefined();
+    expect(g.gate.symptom?.answer).toBe('no');
+    expect(g.gate.act?.step_id).toBe('stp_rld00001');
+    expect(v.prompts).toHaveLength(2);
+  });
+
+  it('regression: a change symptom on a screen the last act came back to compares that screen as last seen (open, delete, back on the list)', async () => {
+    const history = [
+      step('stp_open0001', 'open the task list', listNoise, list),
+      step('stp_task0001', 'open a task', list, detail, 'scr_detail'),
+      step('stp_del00001', 'delete the task', detail, dialog),
+    ];
+    // Same view state? (yes), then the change question.
+    const v = vision(['yes', 'yes']);
+    const g = await runSuspectGate({
+      vision: v,
+      png: dialog,
+      shot: imageRefFor(dialog),
+      question: 'Is the total task count the same in both images?',
+      lastAct: { stepId: 'stp_del00001', verification, before: shot(detail) },
+      history,
+      screenId: 'scr_list',
+      kind: 'change',
+    });
+    expect(g.gate.symptom).toMatchObject({ answer: 'yes', kind: 'change', before_image: { sha256: imageRefFor(list).sha256 } });
+    expect(v.prompts).toHaveLength(2);
+  });
+
+  it('regression: a change symptom is compared with its screen in the same view state, not the newest frame of it (filtered list vs whole list)', async () => {
+    const history = [
+      step('stp_open0001', 'open the task list', listNoise, list),
+      step('stp_filt0001', 'select a project in the project filter', list, listNoise),
+      step('stp_new00001', 'create a task', listNoise, detail, 'scr_detail'),
+      step('stp_del00001', 'delete the task', detail, dialog),
+    ];
+    // The filtered list is another view state (no), the whole list is the same (yes), then the change question.
+    const v = vision(['no', 'yes', 'yes']);
+    const g = await runSuspectGate({
+      vision: v,
+      png: dialog,
+      shot: imageRefFor(dialog),
+      question: 'Is the total task count the same in both images?',
+      lastAct: { stepId: 'stp_del00001', verification, before: shot(detail) },
+      history,
+      screenId: 'scr_list',
+      kind: 'change',
+    });
+    expect(g.gate.symptom).toMatchObject({ answer: 'yes', before_image: { sha256: imageRefFor(list).sha256 } });
+    expect(g.symptom.calls).toHaveLength(3);
+  });
+
+  it('regression: a change symptom whose act opened a view the session saw before keeps the act\'s own before frame (no earlier frame equal to the report)', async () => {
+    const history = [
+      step('stp_next0001', 'click Next', list, dialog, 'scr_dialog'),
+      step('stp_esc00001', 'press Escape', dialog, list),
+      step('stp_next0002', 'click Next', list, dialog, 'scr_dialog'),
+    ];
+    const v = vision(['yes']);
+    const g = await runSuspectGate({
+      vision: v,
+      png: dialog,
+      shot: imageRefFor(dialog),
+      question: 'Did clicking Next open a dialog instead of the next page?',
+      lastAct: { stepId: 'stp_next0002', verification, before: shot(list) },
+      history,
+      screenId: 'scr_dialog',
+      kind: 'change',
+    });
+    expect(g.gate.symptom).toMatchObject({ answer: 'yes', before_image: { sha256: imageRefFor(list).sha256 } });
+    expect(v.prompts).toHaveLength(1);
+  });
+
   it('change symptoms keep the before/after rule: no walk-back', async () => {
     const v = vision(['yes']);
     const g = await runSuspectGate({

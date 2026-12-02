@@ -37,7 +37,7 @@ export function RunMetricsTable({
               <th>Steps/h</th>
               <th title="Acts verified / acts">Act success</th>
               <th>Act failed</th>
-              <th title="Brain overrides of the shortlist">Overrides</th>
+              <th title="Assigned targets the agent executed">Followed</th>
               <th title="Suspects · rejected at gate · confirmed · flaky · not reproduced">Findings</th>
               <th>Vision calls</th>
               <th>Claude</th>
@@ -73,8 +73,7 @@ function MetricsRow({ m, runs, runsTotal }: { m: RunMetrics; runs: readonly Run[
       <td>{pct(m.acts.success_ratio)}</td>
       <td>{m.acts.failed}</td>
       <td>
-        {pct(m.picks.override_ratio)}{' '}
-        <span className="muted">{`${m.picks.override}/${m.picks.shortlist + m.picks.random + m.picks.override + m.picks.free}`}</span>
+        {pct(m.picks.follow_rate)} <span className="muted">{`${m.picks.executed}/${m.picks.assigned + m.picks.random}`}</span>
       </td>
       <td className="secondary">{`${f.suspects} · ${f.rejected_at_gate} · ${f.confirmed} · ${f.flaky} · ${f.not_reproduced}`}</td>
       <td>{m.vision_calls}</td>

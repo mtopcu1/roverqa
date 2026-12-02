@@ -1,4 +1,4 @@
-// Exploration and steering (spec §21): element references, shortlist targets, element outcomes, broken edges,
+// Exploration and steering (spec §21): element references, steering targets, element outcomes, broken edges,
 // and the arrival checklist. Shared by the agent protocol and the brain-facing MCP tools.
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
@@ -8,7 +8,7 @@ import { ElementType, InteractivityConfidence } from './map.js';
 export const ElementRef = named('ElementRef', z.object({ label: z.string().min(1), type: ElementType, region: z.string().nullable() }));
 export type ElementRef = z.infer<typeof ElementRef>;
 
-/** One scored open exit on the steering shortlist (spec §21.2). */
+/** One scored open exit of the steering map: what an assignment points at (spec §21.2). */
 export const ShortlistTarget = named(
   'ShortlistTarget',
   z.object({
@@ -25,6 +25,11 @@ export const ShortlistTarget = named(
     reason: z.string(),
     /** Drawn score-weighted at random (the randomness share), not by top score. */
     random: z.boolean(),
+    /**
+     * An action pair's follow-up owed after the element (an untried pair): press it again, undo, reload, cancel what it
+     * opened, go back. Doing the follow-up right after the element, or right after one's own act on it, executes it.
+     */
+    then: z.enum(['again', 'undo', 'reload', 'cancel', 'back']).nullable().default(null),
   }),
 );
 export type ShortlistTarget = z.infer<typeof ShortlistTarget>;
@@ -104,53 +109,43 @@ export const ArrivalChecklist = named(
 export type ArrivalChecklist = z.infer<typeof ArrivalChecklist>;
 
 // RPC shapes for steering (spec §21.2, §21.7). Exported here; control registers them in RPC_METHODS together with
-// their handlers (`claim.renew`, `steer.shortlist`, `steer.pick`).
+// their handlers (`claim.renew`, `steer.assign`, `steer.skip`).
 
-/** `claim.renew`: renew the lease on a picked target while working on it. */
+/** `claim.renew`: renew the lease on the assigned target while working on it. */
 export const ClaimRenewParams = z.object({ claim_id: id('claim') });
 export const ClaimRenewResult = z.object({ renewed: z.boolean(), expires_at: Timestamp.nullable() });
 
-/** `steer.shortlist`: ~5 scored open exits for this agent. Respects claims, the diversity brake and the random share. */
-export const SteerShortlistParams = z.object({
+/**
+ * `steer.assign`: the job's next target. Control assigns one target per step: the job's open assignment while it is
+ * neither executed nor skipped, else a new one (claims, home area and the discovery randomness applied). `executed`
+ * closes the given assignment as done first.
+ */
+export const SteerAssignParams = z.object({
   job_id: id('job'),
   screen_id: id('screen').nullable(),
-  limit: z.number().int().min(1).max(10).default(5),
+  executed: id('pick').nullable().default(null),
 });
-export const SteerShortlistResult = named(
-  'SteerShortlistResult',
-  z.object({
-    shortlist_id: id('shortlist'),
-    targets: z.array(ShortlistTarget),
-    /** Set when an area exceeded the brake share: the shortlist only holds other areas. */
-    brake: z.object({ area: z.string(), share: z.number().min(0).max(1) }).nullable(),
-    random_share: z.number().min(0).max(1),
-    free_exploration: z.object({ offered: z.boolean(), reason: z.string() }),
-  }),
-);
-export type SteerShortlistResult = z.infer<typeof SteerShortlistResult>;
-
-/** `steer.pick`: the brain's choice: a shortlist target, an override with its own target, or free exploration. */
-export const SteerPickParams = z.object({
+/** `steer.skip`: the agent does not execute the assignment, for a concrete reason; logged, and the next one assigned. */
+export const SteerSkipParams = z.object({
   job_id: id('job'),
-  shortlist_id: id('shortlist').nullable(),
-  target_id: z.string().nullable(),
-  override: z
-    .object({ screen_id: id('screen').nullable(), element_label: z.string().nullable(), description: z.string().min(1) })
-    .nullable(),
-  free: z.boolean().default(false),
-  why: z.string().min(1),
+  pick_id: id('pick'),
+  screen_id: id('screen').nullable(),
+  reason: z.string().min(1),
 });
-export const SteerPickResult = named(
-  'SteerPickResult',
+/** An assignment: `assigned` (the ranked choice), `random` (the randomness share's draw) or `free` (nothing to assign). */
+export const SteerAssignment = named(
+  'SteerAssignment',
   z.object({
     pick_id: id('pick'),
-    kind: z.enum(['shortlist', 'random', 'override', 'free']),
+    kind: z.enum(['assigned', 'random', 'free']),
+    /** Null for `free`. */
+    target: ShortlistTarget.nullable(),
+    /** Why there is no target (`free`), else null. */
+    free_reason: z.string().nullable(),
     claim_id: id('claim').nullable(),
-    granted: z.boolean(),
-    held_by_other: z.boolean(),
     expires_at: Timestamp.nullable(),
     /** The target is on another screen than the agent's current one. */
     route_needed: z.boolean(),
   }),
 );
-export type SteerPickResult = z.infer<typeof SteerPickResult>;
+export type SteerAssignment = z.infer<typeof SteerAssignment>;

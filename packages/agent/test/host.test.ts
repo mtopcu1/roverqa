@@ -353,16 +353,13 @@ describe('control failures', () => {
     expect(Step.parse((offline.link.of('step') as { step: unknown }[]).at(-1)!.step).screen_at_capture.method).toBe('offline');
   });
 
-  it('a pick whose claim failed is not granted', async () => {
+  it('an assignment control cannot record leaves the agent without a target: acts are not refused', async () => {
     const { host } = failing({
       'screen.identify': memoryMatcher().identify,
-      'steer.pick': fail('internal', 'claims table locked'),
+      'steer.assign': fail('internal', 'claims table locked'),
     } as ConstructorParameters<typeof FakeLink>[0]);
     await host.call('look', {});
-    const p = await host.call('pick_target', { override: { description: 'the settings page' }, why: 'not explored yet' });
-    expect(p.granted).toBe(false);
-    const offline = failing({ 'screen.identify': memoryMatcher().identify });
-    await offline.host.call('look', {});
-    expect((await offline.host.call('pick_target', { override: { description: 'the settings page' }, why: 'x' })).granted).toBe(false);
+    expect((await host.call('act', { instruction: 'click Settings' })).rejected).toBeNull();
+    expect((await host.call('act', { instruction: 'click Members' })).rejected).toBeNull();
   });
 });

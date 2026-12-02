@@ -6,7 +6,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { areaBucket, type Job, sameArea, screenName } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { brakeOf, mergeAreas, missionAreas } from '../src/steering/frontier.js';
+import { brakeOf, mergeAreas } from '../src/steering/frontier.js';
 import { upsert } from '../src/store/rows.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -61,7 +61,7 @@ describe('steering compares areas by the map rule', () => {
     expect([...merged.values()].sort()).toEqual([4, 7]);
   });
 
-  it('the brake and a mission name an area the same way as the map', () => {
+  it('the brake names an area the same way as the map', () => {
     const cfg = { brake_min_steps: 1, brake_share: 0.5 } as Parameters<typeof brakeOf>[1];
     const brake = brakeOf(
       new Map([
@@ -71,17 +71,6 @@ describe('steering compares areas by the map rule', () => {
       cfg,
     )!;
     expect(brake.over).toEqual(new Set([areaBucket('Sign In')]));
-    expect(missionAreas('Try to break the sign in form', ['Login', 'Tasks'])).toEqual(new Set([areaBucket('login')]));
-    expect(
-      brakeOf(
-        new Map([
-          ['login', 8],
-          ['tasks', 2],
-        ]),
-        cfg,
-        missionAreas('test login', ['Sign In']),
-      ),
-    ).toBeNull();
   });
 });
 

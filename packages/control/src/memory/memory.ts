@@ -17,7 +17,7 @@ const OPEN_FINDING_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'repr
 export type { RouteOptions } from './answers.js';
 
 export class Memory {
-  /** Frontier, shortlist, picks, target claims, session brief and run metrics (spec §21). */
+  /** Frontier, assignments, target claims, session brief and run metrics (spec §21). */
   readonly steering: Steering;
 
   constructor(

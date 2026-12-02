@@ -293,15 +293,16 @@ export class VerifyRunner {
     }
   }
 
-  /** The before-state: the trigger's screen (within the grace period). Throws Stop when the app is elsewhere. */
+  /**
+   * The before-state: the trigger's frame (within the grace period); `proven` when it looks like discovery's before
+   * frame. A frame that looks different still runs the trigger: a whole-frame hash tells another page of a list, a
+   * filtered list or other rows apart from discovery's, which are the same screen. The engine judges the start screen
+   * by its screen identity and never counts an attempt that started elsewhere.
+   */
   private async beforeState(h: Driver): Promise<{ frame: Shot; proven: boolean }> {
     const want = this.plan.trigger.from_screen?.phash ?? null;
     const frame = want ? await h.waitForScreen(null, want) : await h.peek();
-    if (want && !sameScreen(frame.png, want)) {
-      const name = this.plan.trigger.from_screen?.name ?? this.plan.before_state?.screen_name ?? null;
-      throw new Stop('wrong_screen', `the app was not on the trigger's screen${name ? ` (${name})` : ''} before the trigger`);
-    }
-    return { frame, proven: !!want };
+    return { frame, proven: !!want && sameScreen(frame.png, want) };
   }
 
   /** The trigger: its steps, the last one measured; then a second click when the plan asks for one. */

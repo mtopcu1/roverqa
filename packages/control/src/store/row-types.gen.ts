@@ -394,7 +394,6 @@ export interface TableRows {
     project_id: string;
     run_id: string | null;
     job_id: string;
-    shortlist_id: string | null;
     kind: string;
     target_id: string | null;
     screen_id: string | null;
@@ -404,6 +403,11 @@ export interface TableRows {
     why: string;
     claim_id: string | null;
     created_at: string;
+    brake_area: string | null;
+    target_json: string | null;
+    outcome: string | null;
+    outcome_reason: string | null;
+    outcome_at: string | null;
   };
   project_rulesets: {
     project_id: string;
@@ -552,17 +556,6 @@ export interface TableRows {
     key: string;
     value_json: string;
     updated_at: string;
-  };
-  shortlists: {
-    id: string;
-    project_id: string;
-    job_id: string;
-    screen_id: string | null;
-    created_at: string;
-    targets_json: string;
-    brake_area: string | null;
-    brake_share: number | null;
-    random_share: number;
   };
   step_edges: {
     step_id: string;

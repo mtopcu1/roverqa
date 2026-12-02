@@ -492,22 +492,11 @@ describe('agent WebSocket: RPC methods', () => {
       return who.rpc(m as never, p as never) as Promise<Record<string, unknown> & { targets?: { target_id: string }[] }>;
     };
     if (listed('memory.vocabulary')) expect((await anyRpc('memory.vocabulary', { job_id: ja.job.id })).areas).toContain('tasks');
-    if (listed('steer.shortlist')) {
-      const list = await anyRpc('steer.shortlist', { job_id: ja.job.id, screen_id: null, limit: 5 });
-      expect(list.targets!.length).toBeGreaterThan(0);
-      if (listed('steer.pick')) {
-        const pick = await anyRpc('steer.pick', {
-          job_id: ja.job.id,
-          shortlist_id: list.shortlist_id,
-          target_id: list.targets![0]!.target_id,
-          override: null,
-          free: false,
-          why: 'top of the list',
-        });
-        expect(pick.granted).toBe(true);
-        if (listed('claim.renew')) expect((await anyRpc('claim.renew', { claim_id: pick.claim_id })).renewed).toBe(true);
-      }
-    }
+    const assigned = await anyRpc('steer.assign', { job_id: ja.job.id, screen_id: null, executed: null });
+    expect(assigned.target).toBeTruthy();
+    const next = await anyRpc('steer.skip', { job_id: ja.job.id, pick_id: assigned.pick_id, screen_id: null, reason: 'not on screen' });
+    expect(next.pick_id).not.toBe(assigned.pick_id);
+    expect((await anyRpc('claim.renew', { claim_id: next.claim_id })).renewed).toBe(true);
 
     expect([...called].sort()).toEqual(Object.keys(RPC_METHODS).sort());
     await a.close();

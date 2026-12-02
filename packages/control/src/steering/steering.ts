@@ -1,5 +1,6 @@
-// Steering (spec §21): element candidates and their outcome history, the scored shortlist with the diversity brake
-// and the random share, picks (incl. Claude's overrides), target claims, the session brief and run metrics.
+// Steering (spec §21): element candidates and their outcome history, the scored open exits with the diversity brake
+// and the random share, assignments (one target per step: executed or skipped with a reason), target claims, the
+// session brief and run metrics.
 //
 // Everything here is computed from raw records (observations, element outcomes, steps, picks) plus the derived
 // map, so a map recompute never loses steering state.
@@ -12,16 +13,16 @@ import type {
   RouteEdgeBroken,
   RunSteeringMetrics,
   SessionBriefing,
-  SteerPickParams,
-  SteerPickResult,
-  SteerShortlistParams,
-  SteerShortlistResult,
+  ShortlistTarget,
+  SteerAssignment,
+  SteerAssignParams,
+  SteerSkipParams,
 } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { SettingsStore } from '../settings.js';
 import { readProject } from '../store/projects.js';
-import { all, jobFromRow, json, one, type RowOf } from '../store/rows.js';
+import { all, count, jobFromRow, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
@@ -33,18 +34,22 @@ import {
   type FrontierElement,
   type FrontierInput,
   type FrontierScreen,
-  type FrontierTarget,
   mergeAreas,
-  missionAreas,
   scoreOpenExits,
   seededRng,
   shortlist,
 } from './frontier.js';
 
-type ShortlistParams = z.output<typeof SteerShortlistParams>;
-type ShortlistResult = z.output<typeof SteerShortlistResult>;
-type PickParams = z.output<typeof SteerPickParams>;
-type PickResult = z.output<typeof SteerPickResult>;
+type AssignParams = z.output<typeof SteerAssignParams>;
+type SkipParams = z.output<typeof SteerSkipParams>;
+/** The next target for a job (null: nothing to assign, with the reason), and the area the diversity brake filtered. */
+export interface NextCandidate {
+  target: ShortlistTarget | null;
+  brake_area: string | null;
+  free_reason: string | null;
+}
+/** Ranks the next target for a job on its current screen, never one of `had` (targets the job already had). */
+export type NextTarget = (job: Job, screenId: string | null, had: ReadonlySet<string>) => NextCandidate;
 type PickRow = Pick<RowOf<'picks'>, 'id' | 'job_id' | 'kind' | 'created_at'>;
 
 /** Findings the brief lists so the brain doesn't report duplicates. */
@@ -53,15 +58,12 @@ const ACTIVE_JOB_STATUSES = ['assigned', 'starting', 'running', 'paused'];
 
 export interface SteeringOptions {
   frontier?: Partial<FrontierConfig>;
-  /** Every n-th shortlist of a job offers a short free-exploration phase (spec §21.9). */
-  free_every?: number;
   /** How long `runMetrics` serves a cached result per run (default 5 s). */
   metrics_ttl_ms?: number;
 }
 
 export class Steering {
   private readonly cfg: FrontierConfig;
-  private readonly freeEvery: number;
   private readonly metricsTtlMs: number;
   private readonly metricsCache = new Map<string, { at: number; value: RunSteeringMetrics }>();
   /** Element candidates and per-build element sets, read incrementally (candidates.ts). */
@@ -75,7 +77,6 @@ export class Steering {
     opts: SteeringOptions = {},
   ) {
     this.cfg = { ...DEFAULT_FRONTIER, ...opts.frontier };
-    this.freeEvery = opts.free_every ?? 10;
     this.metricsTtlMs = opts.metrics_ttl_ms ?? 5_000;
     this.candidates = new CandidateCache(db, map);
   }
@@ -277,158 +278,173 @@ export class Steering {
       persona_text: persona ? `${persona.name} ${persona.system_prompt}` : '',
       build_id: run?.build_id ?? null,
       area_steps: this.areaSteps([job.id]),
-      // A mission is never braked out of the areas it was sent to test.
-      brake_exempt: mode?.kind === 'mission' ? missionAreas(mode.goal, new Set(screens.map((x) => x.area))) : new Set(),
       cfg: { ...this.cfg, limit, random_share },
       rng,
     };
   }
 
-  // ------------------------------------------------------------------------------------------- shortlist and pick
+  // ------------------------------------------------------------------------------------------- assignments
 
-  /** `steer.shortlist`: ~5 scored targets for this agent; recorded so the pick can refer to it. */
-  shortlist(p: ShortlistParams): ShortlistResult {
+  /**
+   * `steer.assign`: the job's target for this step. `executed` closes that assignment first. The job's open
+   * assignment is answered again while it is neither executed nor skipped; else the next target is assigned: by
+   * `next` (control's own frontier by default; the engine's heatmap when the engine serves the map), never one this job
+   * already had or another job of the run skipped (a skip is evidence about the target, not the agent). A mission is never assigned targets (the mission decides where the agent goes): it gets `free`.
+   */
+  assign(p: AssignParams, next: NextTarget = (job, screenId, had) => this.frontierNext(job, screenId, had)): SteerAssignment {
     const job = this.job(p.job_id);
-    const n = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM shortlists WHERE job_id = ?', job.id)!.n;
-    const input = this.frontierInput(job, p.screen_id, seededRng(`${job.id}:${n}`), p.limit);
-    const res = shortlist(input);
-    const id = newId('shortlist', this.clock.now().getTime());
-    this.db
-      .prepare(
-        `INSERT INTO shortlists (id, project_id, job_id, screen_id, created_at, targets_json, brake_area, brake_share, random_share)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        id,
-        job.project_id,
+    if (!job.agent_id) throw new ControlError('conflict', `job ${p.job_id} has no agent`);
+    if (p.executed)
+      this.db
+        .prepare("UPDATE picks SET outcome = 'executed', outcome_at = ? WHERE id = ? AND job_id = ? AND outcome IS NULL")
+        .run(this.now(), p.executed, job.id);
+    const open = one<RowOf<'picks'>>(
+      this.db,
+      'SELECT * FROM picks WHERE job_id = ? AND outcome IS NULL ORDER BY rowid DESC LIMIT 1',
+      job.id,
+    );
+    if (open && open.kind !== 'free') return this.assignment(open, p.screen_id);
+    const had = new Set(
+      all<{ target_id: string }>(
+        this.db,
+        `SELECT target_id FROM picks WHERE target_id IS NOT NULL AND (job_id = ? OR (run_id = ? AND outcome = 'skipped'))`,
         job.id,
-        p.screen_id,
-        this.now(),
-        json(res.targets),
-        res.brake?.area ?? null,
-        res.brake?.share ?? null,
-        input.cfg.random_share,
-      );
-    const free =
-      res.targets.length === 0
-        ? { offered: true, reason: 'No open exits left in memory: explore freely and report what you find.' }
-        : n % this.freeEvery === this.freeEvery - 1
-          ? { offered: true, reason: `Every ${this.freeEvery}th pick: a short free-exploration phase is allowed.` }
-          : { offered: false, reason: '' };
+        job.run_id,
+      ).map((r) => r.target_id),
+    );
+    const c: NextCandidate =
+      job.mode?.kind === 'mission'
+        ? { target: null, brake_area: null, free_reason: 'A mission decides where you go: no targets are assigned.' }
+        : next(job, p.screen_id, had);
+    // Nothing to assign, as before: answer the open free assignment again instead of logging another one.
+    if (!c.target && open) return this.assignment(open, p.screen_id);
+    return this.assignment(this.recordAssignment(job, c), p.screen_id);
+  }
+
+  /** `steer.skip`: log the skip with its reason, then assign the next target. */
+  skip(p: SkipParams, next?: NextTarget): SteerAssignment {
+    const r = this.db
+      .prepare("UPDATE picks SET outcome = 'skipped', outcome_reason = ?, outcome_at = ? WHERE id = ? AND job_id = ? AND outcome IS NULL")
+      .run(p.reason, this.now(), p.pick_id, p.job_id);
+    if (r.changes === 0 && !one(this.db, 'SELECT id FROM picks WHERE id = ? AND job_id = ?', p.pick_id, p.job_id))
+      throw notFound('pick', p.pick_id);
+    return this.assign({ job_id: p.job_id, screen_id: p.screen_id, executed: null }, next);
+  }
+
+  /** Control's own next target: the frontier's first open exit this job hasn't had (the random share applied there). */
+  private frontierNext(job: Job, screenId: string | null, had: ReadonlySet<string>): NextCandidate {
+    const n = count(this.db, 'SELECT COUNT(*) AS n FROM picks WHERE job_id = ?', job.id);
+    const input = this.frontierInput(job, screenId, seededRng(`${job.id}:${n}`), this.cfg.limit);
+    const res = shortlist(input);
+    const t = res.targets.find((x) => !had.has(x.target_id));
     return {
-      shortlist_id: id,
-      targets: res.targets.map((t) => ({
-        target_id: t.target_id,
-        screen_id: t.screen_id,
-        screen_name: t.screen_name,
-        area: t.area,
-        kind: t.kind,
-        element: t.element as ShortlistResult['targets'][number]['element'],
-        region_band: t.region_band,
-        score: Math.round(t.score * 1000) / 1000,
-        reason: t.reason,
-        random: t.random,
-      })),
-      brake: res.brake,
-      random_share: input.cfg.random_share,
-      free_exploration: free,
+      target: t
+        ? {
+            target_id: t.target_id,
+            screen_id: t.screen_id,
+            screen_name: t.screen_name,
+            area: t.area,
+            kind: t.kind,
+            element: t.element as ShortlistTarget['element'],
+            region_band: t.region_band,
+            score: Math.round(t.score * 1000) / 1000,
+            reason: t.reason,
+            random: t.random,
+            then: null,
+          }
+        : null,
+      brake_area: res.brake?.area ?? null,
+      free_reason: t ? null : 'No open exits left in memory: explore freely and report what you find.',
     };
   }
 
-  /** `steer.pick`: record the choice (shortlist, random, override or free) and lease the target. */
-  pick(p: PickParams): PickResult {
-    const job = this.job(p.job_id);
-    if (!job.agent_id) throw new ControlError('conflict', `job ${p.job_id} has no agent`);
-    const list = p.shortlist_id
-      ? one<RowOf<'shortlists'>>(this.db, 'SELECT * FROM shortlists WHERE id = ? AND job_id = ?', p.shortlist_id, job.id)
-      : undefined;
-    if (p.shortlist_id && !list) throw notFound('shortlist', p.shortlist_id);
-    let kind: PickResult['kind'];
-    let screenId: string | null = null;
-    let key: string | null = null;
-    let targetId: string | null = null;
-    let description: string | null = null;
-    if (p.override) {
-      kind = 'override';
-      screenId = this.map.ids.resolve(p.override.screen_id) ?? p.override.screen_id;
-      key = p.override.element_label ? `override|${p.override.element_label.trim().toLowerCase()}` : null;
-      description = p.override.description;
-    } else if (p.free || !p.target_id) {
-      kind = 'free';
-    } else {
-      const targets = list ? (JSON.parse(list.targets_json) as FrontierTarget[]) : [];
-      const t = targets.find((x) => x.target_id === p.target_id);
-      if (!t) throw new ControlError('bad_request', `target ${p.target_id} is not on shortlist ${p.shortlist_id ?? '(none)'}`);
-      kind = t.random ? 'random' : 'shortlist';
-      // A shortlist from before a rebuild may name a retired screen: pick and claim it under today's id.
-      screenId = this.map.ids.resolve(t.screen_id) ?? t.screen_id;
-      targetId = this.map.ids.resolveTarget(t.target_id, t.screen_id);
-      key = t.target_id.slice(t.screen_id.length + 1);
-      description = t.element ? `${t.screen_name}: ${t.element.type} "${t.element.label}"` : `${t.screen_name}: ${t.kind}`;
-    }
+  /** Record an assignment and lease its target (one target at a time: the job's previous target lease is released). */
+  private recordAssignment(job: Job, c: NextCandidate): RowOf<'picks'> {
+    const t = c.target;
+    // A target from before a rebuild may name a retired screen: assign and claim it under today's id.
+    const screenId = t ? (this.map.ids.resolve(t.screen_id) ?? t.screen_id) : null;
     const screen = screenId
       ? one<{ key_area: string }>(this.db, `SELECT key_area FROM ${this.t.screens} WHERE id = ?`, screenId)
       : undefined;
-    if (screenId && !screen) throw notFound('screen', screenId);
-    const area = screen?.key_area ?? null;
+    const area = screen?.key_area ?? t?.area ?? null;
+    const key = t ? t.target_id.slice(t.screen_id.length + 1) : null;
     const now = this.now();
     const expires_at = new Date(this.clock.now().getTime() + this.settings.get().timeouts.claim_lease_ms).toISOString();
-    const pickId = newId('pick', this.clock.now().getTime());
-    let claim: { claim_id: string | null; granted: boolean; held_by_other: boolean; expires_at: string | null } = {
+    const row: RowOf<'picks'> = {
+      id: newId('pick', this.clock.now().getTime()),
+      project_id: job.project_id,
+      run_id: job.run_id,
+      job_id: job.id,
+      kind: t ? (t.random ? 'random' : 'assigned') : 'free',
+      target_id: t ? this.map.ids.resolveTarget(t.target_id, t.screen_id) : null,
+      screen_id: screenId,
+      area,
+      element_key: key,
+      description: t ? (t.element ? `${t.screen_name}: ${t.element.type} "${t.element.label}"` : `${t.screen_name}: ${t.kind}`) : null,
+      why: t?.reason ?? c.free_reason ?? 'nothing to assign',
       claim_id: null,
-      // Nothing to lease (free exploration, or an override without a known screen): nothing can be refused.
-      granted: true,
-      held_by_other: false,
-      expires_at: null,
+      created_at: now,
+      brake_area: c.brake_area,
+      target_json: t ? json({ ...t, screen_id: screenId }) : null,
+      outcome: null,
+      outcome_reason: null,
+      outcome_at: null,
     };
     this.db.transaction(() => {
-      // One target at a time: picking a new one releases this job's previous target lease.
       this.db
         .prepare('UPDATE claims SET released_at = ? WHERE job_id = ? AND screen_id IS NOT NULL AND released_at IS NULL')
         .run(now, job.id);
-      if (screenId && area) {
-        const held = this.activeTargetClaims(job.project_id).find(
-          (c) =>
-            c.job_id !== job.id &&
-            !!c.screen_id &&
-            this.map.ids.resolve(c.screen_id) === screenId &&
-            (key === null || c.element_key === null || c.element_key === key),
-        );
-        if (held) claim = { claim_id: null, granted: false, held_by_other: true, expires_at: held.expires_at };
-        else {
-          const id = newId('claim', this.clock.now().getTime());
-          this.db
-            .prepare(
-              `INSERT INTO claims (id, project_id, job_id, agent_id, area, screen_ids_json, created_at, expires_at, screen_id, element_key)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            )
-            .run(id, job.project_id, job.id, job.agent_id, area, json([screenId]), now, expires_at, screenId, key);
-          claim = { claim_id: id, granted: true, held_by_other: false, expires_at };
-        }
+      if (screenId && area && screen) {
+        row.claim_id = newId('claim', this.clock.now().getTime());
+        this.db
+          .prepare(
+            `INSERT INTO claims (id, project_id, job_id, agent_id, area, screen_ids_json, created_at, expires_at, screen_id, element_key)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          )
+          .run(row.claim_id, job.project_id, job.id, job.agent_id, area, json([screenId]), now, expires_at, screenId, key);
       }
       this.db
         .prepare(
-          `INSERT INTO picks (id, project_id, run_id, job_id, shortlist_id, kind, target_id, screen_id, area, element_key, description, why, claim_id, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO picks (id, project_id, run_id, job_id, kind, target_id, screen_id, area, element_key, description, why, claim_id,
+             created_at, brake_area, target_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
-          pickId,
-          job.project_id,
-          job.run_id,
-          job.id,
-          p.shortlist_id,
-          kind,
-          targetId,
-          screenId,
-          area,
-          key,
-          description,
-          p.why,
-          claim.claim_id,
-          now,
+          row.id,
+          row.project_id,
+          row.run_id,
+          row.job_id,
+          row.kind,
+          row.target_id,
+          row.screen_id,
+          row.area,
+          row.element_key,
+          row.description,
+          row.why,
+          row.claim_id,
+          row.created_at,
+          row.brake_area,
+          row.target_json,
         );
     })();
-    return { pick_id: pickId, kind, ...claim, route_needed: !!screenId && screenId !== this.map.ids.resolve(list?.screen_id) };
+    return row;
+  }
+
+  /** The RPC answer for a recorded assignment. */
+  private assignment(row: RowOf<'picks'>, screenId: string | null): SteerAssignment {
+    const target = row.target_json ? (JSON.parse(row.target_json) as ShortlistTarget) : null;
+    const claim = row.claim_id
+      ? one<{ expires_at: string }>(this.db, 'SELECT expires_at FROM claims WHERE id = ? AND released_at IS NULL', row.claim_id)
+      : undefined;
+    return {
+      pick_id: row.id,
+      kind: row.kind as SteerAssignment['kind'],
+      target,
+      free_reason: target ? null : row.why,
+      claim_id: claim ? row.claim_id : null,
+      expires_at: claim?.expires_at ?? null,
+      route_needed: !!target && target.screen_id !== (this.map.ids.resolve(screenId) ?? screenId),
+    };
   }
 
   /** `claim.renew`: extend the lease while the agent still works on the target. Expired or released: not renewed. */
@@ -593,7 +609,7 @@ export class Steering {
       runId,
     );
     const perKind = new Map<string, { picks: number; findings: number }>(
-      (['shortlist', 'random', 'override', 'free'] as const).map((k) => [k, { picks: 0, findings: 0 }]),
+      (['assigned', 'random', 'free'] as const).map((k) => [k, { picks: 0, findings: 0 }]),
     );
     const picksOf = new Map<string, PickRow[]>();
     for (const p of picks) {
@@ -604,11 +620,7 @@ export class Steering {
       const p = [...(picksOf.get(f.job_id) ?? [])].reverse().find((x) => x.created_at <= f.reported_at);
       if (p) perKind.get(p.kind)!.findings++;
     }
-    const brake = one<{ n: number }>(
-      this.db,
-      `SELECT COUNT(*) AS n FROM jobs j JOIN shortlists l ON l.job_id = j.id WHERE j.run_id = ? AND l.brake_area IS NOT NULL`,
-      runId,
-    )!.n;
+    const brake = one<{ n: number }>(this.db, `SELECT COUNT(*) AS n FROM picks WHERE run_id = ? AND brake_area IS NOT NULL`, runId)!.n;
     return {
       computed_at: this.now(),
       steps,
@@ -616,7 +628,7 @@ export class Steering {
       area_shares,
       largest_area_share: area_shares[0]?.share ?? 0,
       picks: [...perKind.entries()].map(([kind, v]) => ({
-        kind: kind as 'shortlist',
+        kind: kind as PickRow['kind'] & ('assigned' | 'random' | 'free'),
         picks: v.picks,
         findings: v.findings,
         findings_per_pick: v.picks > 0 ? v.findings / v.picks : 0,

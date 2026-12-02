@@ -1,38 +1,29 @@
 # Exploration (agent side)
 
-Reference for people tuning agents, contributors and coding agents. How a Rover agent explores an app: it asks memory where to go, routes there without thinking per step, works through a checklist on arrival, and checks every action's effect itself. How control scores targets is in [steering.md](steering.md).
+Reference for people tuning agents, contributors and coding agents. How a Rover agent explores an app: control assigns it one target per step, it routes there without thinking per step, executes the target (or skips it with a reason), and checks every action's effect itself. How control scores targets is in [steering.md](steering.md).
 
 ## The loop
 
 ```mermaid
 flowchart LR
-  S[shortlist] --> P[pick_target<br/>target + why, or override]
-  P --> R[route_to<br/>replay, no brain per step]
-  R --> C[checklist<br/>hover pre-check first]
-  C --> A[act<br/>one goal each]
+  S[assignment<br/>one target + reason] --> R[route<br/>replay, no brain per step]
+  R --> A[act on the target<br/>one goal each]
+  S -- skip_target with a reason --> S
   A --> V{effect?}
-  V -- yes --> C
+  V -- yes --> S
   V -- no, after a deep-locate retry --> F[act_failed<br/>not a bug]
-  F --> C
-  C -- done --> S
+  F --> A
 ```
 
 | Step | Who decides | What happens |
 |---|---|---|
-| `shortlist()` | control | ~5 scored targets (screen + element or region), each with a one-line reason. The diversity brake and claims are applied in control. |
-| `pick_target()` | Claude | A target with a short why, an override with its own target and reason, or free exploration. The agent records the pick, holds the claim and renews it while working. |
-| route | agent | The known path is replayed from memory (see [Routes](#routes)). |
+| assignment | control | One target (screen + element or region) with a one-line reason, in every `act()` result. Claims, the diversity brake and the randomness are applied in control. The agent holds the claim and renews it while working. |
+| `skip_target(reason)` | Claude | Skip the target with the concrete reason; control logs it and assigns the next. |
+| route | agent | The known path to the target's screen is replayed from memory (see [Routes](#routes)). |
 | `checklist()` | agent | Untried elements, untried input classes, Escape/Back, double-click, unscrolled parts. |
 | `act()` | Claude, checked by the agent | One interaction plus its immediate follow-up. The agent checks the effect (see [Act-outcome check](#act-outcome-check)). |
 
-Headless brains rarely ask for the shortlist or the checklist themselves, so the agent pushes both:
-
-| Pushed into the `act()` result | When |
-|---|---|
-| Arrival checklist | First arrival at a screen in this session |
-| Shortlist ("Memory suggests where to go next") | After 6 acts without a pick, when the current screen's checklist is done, or while the agent is in the area the diversity brake named. Only a shortlist with targets is pushed. |
-
-If the brain acts after seeing a shortlist without calling `pick_target()`, the agent records an **implicit pick**: the shortlist target its instruction names, or an override with the instruction as the reason.
+An act that names the assigned element (or tried it) and lands executes the assignment; the next one comes in the same result. Inside a target the brain decides how: values to type, and one follow-up act of its own (finish the form or dialog the target opened, or the follow-up the reason names). Any other act is refused with the assignment, after Rover routed to the target's screen; Escape, Back, sign-in, and the acts that lead to a target Rover has no route to always pass. The arrival checklist is still pushed on the first arrival at a screen.
 
 ## Act-outcome check
 
@@ -141,7 +132,7 @@ Questions are rejected the same way: `act()` does things, `look()` finds things 
 
 ## Routes
 
-`route_to(screen)` and every `pick_target` on another screen replay the known shortest path from control's memory:
+`route_to(screen)` and every route to an assigned target on another screen replay the known shortest path from control's memory:
 
 1. Each hop replays its recorded Midscene flow: one locate per action, no planning call. A recorded flow that no longer runs falls back to planning the hop's action once.
 2. Intermediate stops are confirmed with one yes/no vision question instead of a full describe (`vision_cost.skip_on_route_prediction`, default on). Off: every stop is described and identified.
@@ -270,7 +261,7 @@ The checklist asks *which controls* were tried; action-type coverage asks *which
 |---|---|---|
 | Chaos (name, prompt or habits mention chaos, "break the app" or absurd input) | after every act | odd characters, long text, empty submit first |
 | Keyboard-only (name, prompt or habits mention keyboard only, only the keyboard or no mouse) | after every act | Escape, Back, empty submit first; never double-click |
-| Others | on arrival, with `checklist()` / `pick_target`, then after every 3 acts on the screen without one | Back, Escape, odd characters first |
+| Others | on arrival, with `checklist()` / `skip_target`, then after every 3 acts on the screen without one | Back, Escape, odd characters first |
 
 Switch: `brain.action_coverage_hints` (default `true`). Off also turns off the browser Back and resize actions (Midscene then gets those instructions as before). Counters: `action_kind.<kind>` per act, `action_hints` per hint shown ([settings.md](settings.md#agent-counters)).
 
@@ -362,7 +353,7 @@ A fact's `environment.app_version` is the run's `build_id` (`POST /api/v1/runs`)
 | `action_kind.back` stays 0 | The brain ignores the hint: check `action_hints` > 0, and that the act was exactly "go back" |
 | Many `act_failed` on small links | Keep `vision_cost.crop_when_region_known` on: deep-locate runs only with it. Check the vision model is served and is an instruct model without thinking (`roverqa-agent doctor`). |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
-| `shortlist()` is always empty | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
+| The assignment is always `free` | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
 | `describe_reused` stays near 0 | Animated or blinking content (a caret, a spinner, a clock) changes pixels every shot; raise `identical_max_changed_pixels` a little (e.g. `50`) and compare. |
 | `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
 | Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |

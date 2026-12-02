@@ -1,5 +1,5 @@
 // Tool outputs rendered as compact text for the brain. Text only: no images, no blob hashes ever leave here.
-import type { ActVerification, ArrivalChecklist, McpToolName, McpToolOutput } from '@roverqa/shared';
+import type { ActVerification, ArrivalChecklist, AssignmentView, McpToolName, McpToolOutput } from '@roverqa/shared';
 
 type ScreenView = McpToolOutput<'look'>;
 type Location = ScreenView['location'];
@@ -61,7 +61,7 @@ export function renderVerification(v: ActVerification): string {
 
 export function renderChecklist(c: ArrivalChecklist): string {
   if (c.done && !c.hints?.length)
-    return `Checklist for ${c.screen_name ?? 'this screen'}: done. Nothing left to try here; call shortlist().`;
+    return `Checklist for ${c.screen_name ?? 'this screen'}: done. Nothing left to try here; go on with your assigned target.`;
   const lines = [`Checklist for ${c.screen_name ?? 'this screen'} (work through it as your persona would):`];
   if (c.untried_elements.length)
     lines.push(
@@ -75,25 +75,13 @@ export function renderChecklist(c: ArrivalChecklist): string {
   return lines.join('\n');
 }
 
-export function renderShortlist(r: McpToolOutput<'shortlist'>): string {
-  const lines: string[] = [];
-  if (r.brake)
-    lines.push(
-      `Move on (diversity brake): ${r.brake.area} has ${Math.round(r.brake.share * 100)}% of your steps (limit 25%). Leave ${r.brake.area} now: pick_target one of these targets elsewhere and Rover routes you there.`,
-    );
-  if (r.targets.length) {
-    lines.push('Shortlist (pick one with pick_target(target_id, why), or override with your own target and reason):');
-    for (const t of r.targets) {
-      const what = t.element
-        ? `"${t.element.label}" (${t.element.type.replace('_', ' ')})`
-        : t.kind === 'scroll'
-          ? 'unscrolled part'
-          : t.kind;
-      lines.push(`- ${t.target_id}: ${what} on ${t.screen_name} — ${t.reason}${t.random ? ' [random pick]' : ''}`);
-    }
-  } else lines.push('No shortlist targets right now.');
-  if (r.free_exploration.offered) lines.push(`Free exploration is available (pick_target with free=true): ${r.free_exploration.reason}`);
-  return lines.join('\n');
+/** The assigned target in one or two lines: what, where, why, and that the brain executes it or skips it. */
+export function renderAssignment(a: AssignmentView): string {
+  if (!a.element && !a.screen_name) return `No target assigned right now: ${a.reason}`;
+  const what = a.element ? `"${a.element.label}" (${a.element.type.replace('_', ' ')})` : 'this screen';
+  const head =
+    a.status === 'new' ? `Your next assigned target${a.kind === 'random' ? ' (random draw)' : ''}` : 'Your assigned target (still open)';
+  return `${head}: ${what} on ${a.screen_name ?? 'an unknown screen'}${a.screen_id ? ` [${a.screen_id}]` : ''} — ${a.reason}. Execute it, or skip_target(reason).`;
 }
 
 export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOutput<N>): string {
@@ -121,7 +109,8 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
       // Hints already shown with the checklist are not repeated.
       const hints = (a.hints ?? []).filter((h) => !a.checklist?.hints?.includes(h));
       if (hints.length) lines.push(...hints.map((h) => `Hint: ${h}`));
-      if (a.shortlist?.targets.length) lines.push(`Memory suggests where to go next.\n${renderShortlist(a.shortlist)}`);
+      // A free assignment is said once; a target on every act until it is done.
+      if (a.assignment && (a.assignment.status === 'new' || a.assignment.kind !== 'free')) lines.push(renderAssignment(a.assignment));
       return lines.join('\n');
     }
     case 'route_to': {
@@ -134,24 +123,15 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
             : `Known path FAILED at step ${(r.failed_at_step ?? 0) + 1} of ${r.steps_total}. A known path that fails is suspicious.`;
       return `${head}\n${renderScreen(r.screen)}`;
     }
-    case 'shortlist':
-      return renderShortlist(out as McpToolOutput<'shortlist'>);
-    case 'pick_target': {
-      const r = out as McpToolOutput<'pick_target'>;
-      const lines = [
-        `Picked (${r.kind})${r.element ? `: try "${r.element}" first` : ''}.${r.held_by_other ? ' Another agent holds this target; prefer another one.' : ''}`,
-      ];
-      if (r.route) {
-        lines.push(
-          r.route.outcome === 'arrived'
-            ? `Routed there in ${r.route.steps_total} known steps.`
-            : r.route.outcome === 'already_there'
-              ? 'You are already on that screen.'
-              : r.route.outcome === 'no_path'
-                ? 'No known path to that screen: navigate there yourself with act().'
-                : `Known path FAILED at step ${(r.route.failed_at_step ?? 0) + 1} of ${r.route.steps_total} (reported to memory).`,
-        );
-      }
+    case 'skip_target': {
+      const r = out as McpToolOutput<'skip_target'>;
+      const lines = r.skipped
+        ? ['Skip logged.', renderAssignment(r.assignment)]
+        : [
+            "Not skipped yet: you weren't on the target's screen. Look at it here: execute it, or skip_target(reason) with what you see.",
+            renderAssignment(r.assignment),
+          ];
+      if (r.route) lines.push(routeLine(r.route.outcome, r.route.steps_total, r.route.failed_at_step));
       lines.push(renderScreen(r.screen), renderChecklist(r.checklist));
       return lines.join('\n');
     }
@@ -171,4 +151,12 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
     default:
       return JSON.stringify(out);
   }
+}
+
+/** One line for the brain about a route Rover took to the assigned target. */
+export function routeLine(outcome: 'arrived' | 'failed' | 'no_path' | 'already_there', steps: number, failedAt: number | null): string {
+  if (outcome === 'arrived') return `Rover routed you there (${steps} known step${steps === 1 ? '' : 's'}).`;
+  if (outcome === 'already_there') return 'You are on that screen.';
+  if (outcome === 'no_path') return 'No known path to that screen: navigate there yourself with act().';
+  return `The known path FAILED at step ${(failedAt ?? 0) + 1} of ${steps} (a known path that fails is itself suspicious): navigate there yourself with act().`;
 }

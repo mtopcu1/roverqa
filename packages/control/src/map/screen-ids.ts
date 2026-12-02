@@ -1,5 +1,5 @@
 // Screen-id mapping (migration 0033). A screen id is the hash of the observation it was created from; a merge,
-// split or rebuild retires ids that raw tables still hold (steps, findings' repro paths, edge_breaks, shortlists,
+// split or rebuild retires ids that raw tables still hold (steps, findings' repro paths, edge_breaks,
 // picks, claims). Every id ever issued is the hash of some observation, so `screen_id_aliases` (old id → observation)
 // plus today's `screen_members` resolve any of them: `screen_id_map` is that join. Readers resolve on read; raw
 // tables are never rewritten.

@@ -36,7 +36,7 @@ import type { ObservationFilter } from '../map/views.js';
 import { notRoutable, type RouteOptions, recallAnswer, shortestRoute } from '../memory/answers.js';
 import { openFindings } from '../memory/memory.js';
 import type { SettingsStore } from '../settings.js';
-import { Steering } from '../steering/steering.js';
+import { type NextTarget, Steering } from '../steering/steering.js';
 import { all, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
@@ -106,7 +106,7 @@ export class EngineMapProvider implements MapProvider {
     return this.d.engine.serves('map');
   }
 
-  /** Whether the shortlist comes from the engine's steering feed: the map from the engine, and `steering` offered. */
+  /** Whether assignments come from the engine's steering feed: the map from the engine, and `steering` offered. */
   private get feedOn(): boolean {
     return this.on && this.d.engine.serves('steering');
   }
@@ -275,12 +275,17 @@ export class EngineMapProvider implements MapProvider {
 
   // steering feed
 
-  shortlist(p: RpcParams<'steer.shortlist'>) {
-    if (!this.on) return this.fb.shortlist(p);
-    return this.feedOn ? this.feed.shortlist(p, (id) => this.resolveScreenId(id)) : this.steering.shortlist(p);
+  assign(p: RpcParams<'steer.assign'>) {
+    if (!this.on) return this.fb.assign(p);
+    return this.steering.assign(p, this.heatmap());
   }
-  pick(p: RpcParams<'steer.pick'>) {
-    return this.on ? this.steering.pick(p) : this.fb.pick(p);
+  skip(p: RpcParams<'steer.skip'>) {
+    if (!this.on) return this.fb.skip(p);
+    return this.steering.skip(p, this.heatmap());
+  }
+  /** The engine's heatmap ranks the next target when the engine offers it; else control's frontier over its screens. */
+  private heatmap(): NextTarget | undefined {
+    return this.feedOn ? (job, screenId, had) => this.feed.next(job, screenId, had, (id) => this.resolveScreenId(id)) : undefined;
   }
   vocabulary(jobId: string) {
     return this.on ? this.steering.vocabularyForJob(jobId) : this.fb.vocabulary(jobId);

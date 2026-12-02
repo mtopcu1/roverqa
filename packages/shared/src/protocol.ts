@@ -33,10 +33,9 @@ import {
   ClaimRenewResult,
   ElementOutcome,
   RouteEdgeBroken,
-  SteerPickParams,
-  SteerPickResult,
-  SteerShortlistParams,
-  SteerShortlistResult,
+  SteerAssignment,
+  SteerAssignParams,
+  SteerSkipParams,
 } from './model/steering.js';
 import { AccountLimitSample, UsageRecord } from './model/usage.js';
 import { ReproProgress } from './pipeline.js';
@@ -127,11 +126,11 @@ export const RPC_METHODS = {
   },
   /** The map's area and overlay names, for the describe prompt (spec §22). */
   'memory.vocabulary': { params: MemoryVocabularyParams, result: MemoryVocabularyResult },
-  /** ~5 scored open exits for this agent (spec §21.2): claims, the diversity brake and the random share applied. */
-  'steer.shortlist': { params: SteerShortlistParams, result: SteerShortlistResult },
-  /** Record the brain's choice (shortlist, random, override or free) and lease the target (spec §21.2, §21.7). */
-  'steer.pick': { params: SteerPickParams, result: SteerPickResult },
-  /** Renew the lease on the picked target while working on it (spec §21.7). */
+  /** The job's assigned target (spec §21.2): its open assignment, else the next one; leases the target (§21.7). */
+  'steer.assign': { params: SteerAssignParams, result: SteerAssignment },
+  /** Skip the assignment with a concrete reason (logged) and get the next one. */
+  'steer.skip': { params: SteerSkipParams, result: SteerAssignment },
+  /** Renew the lease on the assigned target while working on it (spec §21.7). */
   'claim.renew': { params: ClaimRenewParams, result: ClaimRenewResult },
   'claim.acquire': {
     params: z.object({ job_id: id('job'), area: z.string().min(1) }),

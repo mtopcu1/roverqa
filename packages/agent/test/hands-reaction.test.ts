@@ -112,13 +112,13 @@ function pipeline(hands: FakeHands) {
 }
 
 /** Run an act and its fact while the fake clock runs. */
-async function runAct(hands: FakeHands) {
+async function runAct(hands: FakeHands, instruction = 'click Open') {
   const { p, steps, capture, facts } = pipeline(hands);
   const draft = steps.begin(null);
   const done = (async () => {
     const before = await capture();
-    const r = await p.run(draft, { instruction: 'click Open', browser: null, replay: null }, before);
-    p.fact(draft.id, r, { instruction: 'click Open', browser: null }, before, 'exit', [undefined, undefined]);
+    const r = await p.run(draft, { instruction, browser: null, replay: null }, before);
+    p.fact(draft.id, r, { instruction, browser: null }, before, 'exit', [undefined, undefined]);
     return r;
   })();
   await vi.advanceTimersByTimeAsync(30_000);
@@ -168,6 +168,13 @@ describe('first reaction watched from the input', () => {
     ActionFact.parse(fact);
     expect(fact.timestamps.first_look_at).toBe(fact.timestamps.first_reaction_at);
     expect(ms(fact.timestamps.first_look_at, fact.timestamps.acted_at)).toBeGreaterThanOrEqual(8_000);
+  });
+
+  it('an untimed act (press Escape) is not watched: its reaction is an upper bound in the fact, never a slow response', async () => {
+    const { fact } = await runAct(new SlowHelper(300), 'press Escape');
+    ActionFact.parse(fact);
+    expect(fact.timestamps.first_reaction_at).not.toBeNull();
+    expect(fact.timestamps.first_look_at).toBe(fact.timestamps.first_reaction_at);
   });
 });
 

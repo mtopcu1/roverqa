@@ -375,7 +375,7 @@ describe('hover pre-check and arrival checklist (spec §21.4, §21.6)', () => {
   });
 });
 
-describe('shortlist flow (spec §21.2)', () => {
+describe('assignment flow (spec §21.2)', () => {
   const target = {
     target_id: 't1',
     screen_id: 'scr_target001',
@@ -387,27 +387,35 @@ describe('shortlist flow (spec §21.2)', () => {
     score: 0.9,
     reason: 'untried, high confidence, visited once',
     random: false,
+    then: null,
   };
+  const next = {
+    ...target,
+    target_id: 't2',
+    element: { label: 'Remove', type: 'button' as const, region: null },
+    reason: 'untried: never pressed',
+  };
+  let n = 0;
+  const assignment = (i: number) => ({
+    pick_id: `pck_test000${i}`,
+    kind: 'assigned',
+    target: i === 0 ? target : next,
+    free_reason: null,
+    claim_id: 'clm_test0001',
+    expires_at: null,
+    route_needed: true,
+  });
   const rpcs = (calls: unknown[]) =>
     ({
-      'steer.shortlist': () => ({
-        shortlist_id: 'shl_test0001',
-        targets: [target],
-        brake: { area: 'Tasks', share: 0.31 },
-        random_share: 0.2,
-        free_exploration: { offered: false, reason: 'n/a' },
-      }),
-      'steer.pick': (p: unknown) => {
+      'steer.assign': (p: { executed: string | null }) => {
         calls.push(p);
-        return {
-          pick_id: 'pck_test0001',
-          kind: 'shortlist',
-          claim_id: 'clm_test0001',
-          granted: true,
-          held_by_other: false,
-          expires_at: null,
-          route_needed: true,
-        };
+        if (p.executed) n++;
+        return assignment(n);
+      },
+      'steer.skip': (p: unknown) => {
+        calls.push(p);
+        n++;
+        return assignment(n);
       },
       'claim.renew': (p: unknown) => {
         calls.push({ renew: p });
@@ -428,171 +436,60 @@ describe('shortlist flow (spec §21.2)', () => {
       }),
     }) as unknown as ConstructorParameters<typeof FakeLink>[0];
 
-  it('shortlist → pick_target routes there automatically and returns the checklist', async () => {
+  it('follow: an act that ignores the assignment is refused after Rover routed to the target; naming it executes it', async () => {
+    n = 0;
     const calls: unknown[] = [];
-    const { host, hands } = make(SCREENS.list, [{ after: SCREENS.detail }], rpcs(calls));
+    const { host, hands } = make(SCREENS.list, [{ after: SCREENS.list }, { after: SCREENS.detail }], rpcs(calls));
     await host.call('look', {});
-    const s = await host.call('shortlist', {});
-    expect(renderToolOutput('shortlist', s)).toMatch(
-      /Move on \(diversity brake\): Tasks has 31% of your steps \(limit 25%\)\. Leave Tasks now[\s\S]*- t1: "Invite" \(button\) on Members › List — untried/,
+    // No target before the first act: it runs, and its result carries the first assignment.
+    const first = await host.call('act', { instruction: 'press Escape' });
+    expect(first.rejected).toBeNull();
+    expect(renderToolOutput('act', first)).toMatch(
+      /Your next assigned target: "Invite" \(button\) on Members › List \[scr_target001\] — untried, high confidence, visited once\. Execute it, or skip_target\(reason\)\./,
     );
-    const p = await host.call('pick_target', { target_id: 't1', why: 'members are barely explored' });
-    expect(calls[0]).toMatchObject({
-      job_id: 'job_test0001',
-      shortlist_id: 'shl_test0001',
-      target_id: 't1',
-      override: null,
-      free: false,
-      why: 'members are barely explored',
-    });
+    const acts = hands.acts.length;
+    const off = await host.call('act', { instruction: 'click the Archive button' });
+    expect(off.rejected).toMatch(
+      /Not done: your assigned target is "Invite" \(button\) on Members › List.*Rover routed you there \(1 known step\)/,
+    );
+    expect(hands.acts.length).toBe(acts);
     expect(hands.replays).toEqual([[{ aiTap: 'Members' }]]);
-    expect(p).toMatchObject({ kind: 'shortlist', granted: true, element: 'Invite', route: { outcome: 'arrived', steps_total: 1 } });
-    const text = renderToolOutput('pick_target', p);
-    expect(text).toMatch(/Picked \(shortlist\): try "Invite" first/);
-    expect(text).toMatch(/Checklist for/);
+    const done = await host.call('act', { instruction: 'click the Invite button' });
+    expect(done.rejected).toBeNull();
+    expect(calls).toContainEqual(expect.objectContaining({ executed: 'pck_test0000' }));
+    expect(renderToolOutput('act', done)).toMatch(/Your next assigned target: "Remove" \(button\)/);
     // Claims are renewed automatically while working on the target.
     for (let i = 0; i < 3; i++) await host.call('act', { instruction: 'press Escape' });
     expect(calls.some((c) => (c as { renew?: unknown }).renew)).toBe(true);
   });
 
-  it('pushes the shortlist into act results when the brain has not picked for a while', async () => {
+  it('skip_target: judged on the target screen (Rover routes there first), then logged with its reason and the next target assigned', async () => {
+    n = 0;
     const calls: unknown[] = [];
-    const { host } = make(SCREENS.list, [], rpcs(calls));
+    const { host, hands } = make(SCREENS.list, [{ after: SCREENS.list }, { after: SCREENS.detail }], rpcs(calls));
     await host.call('look', {});
-    const outs = [];
-    for (let i = 0; i < 6; i++) outs.push(await host.call('act', { instruction: 'press Escape' }));
-    expect(outs.slice(0, 5).every((o) => !o.shortlist)).toBe(true);
-    expect(outs[5]!.shortlist?.targets.map((t) => t.target_id)).toEqual(['t1']);
-    expect(renderToolOutput('act', outs[5]!)).toMatch(/Memory suggests where to go next\.\n[\s\S]*- t1: "Invite"/);
-    // pick_target works on the pushed shortlist and resets the counter.
-    const p = await host.call('pick_target', { target_id: 't1', why: 'suggested' });
-    expect(p.kind).toBe('shortlist');
-    expect((await host.call('act', { instruction: 'press Escape' })).shortlist).toBeFalsy();
-  });
-
-  /** rpcs() with the brake on `area` (null: no brake). */
-  const brakedOn = (calls: unknown[], area: () => string | null) => {
-    const r = rpcs(calls) as unknown as Record<string, (p: unknown) => Record<string, unknown>>;
-    return {
-      ...r,
-      'steer.shortlist': (p: unknown) => ({ ...r['steer.shortlist']!(p), brake: area() ? { area: area(), share: 0.31 } : null }),
-    } as unknown as ConstructorParameters<typeof FakeLink>[0];
-  };
-
-  it('says "move on" on every act while the brain works in the braked area (spec §21.8)', async () => {
-    let area: string | null = null;
-    const { host } = make(
-      SCREENS.list,
-      [],
-      brakedOn([], () => area),
-    );
-    area = (await host.call('look', {})).location.name!.split(' › ')[0]!;
-    await host.call('shortlist', {});
-    for (let i = 0; i < 2; i++) {
-      const next = await host.call('act', { instruction: 'press Escape' });
-      expect(next.shortlist?.brake).toMatchObject({ area });
-      expect(renderToolOutput('act', next)).toMatch(
-        /Move on \(diversity brake\): .+ has 31% of your steps \(limit 25%\)[\s\S]*- t1: "Invite"/,
-      );
-    }
-  });
-
-  it('refuses acts in the braked area that are not a shortlist target, twice in a row at most', async () => {
-    const calls: unknown[] = [];
-    let area: string | null = null;
-    const { host, hands } = make(
-      SCREENS.list,
-      [],
-      brakedOn(calls, () => area),
-    );
-    area = (await host.call('look', {})).location.name!.split(' › ')[0]!;
-    await host.call('shortlist', {});
-    const acts = () => hands.acts.length;
-    const before = acts();
-    // An explicit override back into the area is refused...
-    await expect(
-      host.call('pick_target', { override: { element: 'Archive', description: 'archive a task' }, why: 'risky' }),
-    ).rejects.toThrow(/Refused by the diversity brake/);
-    // ...and so is an act that isn't a shortlist target (an implicit override).
-    const r = await host.call('act', { instruction: 'click the Archive button' });
-    expect(r.rejected).toMatch(
-      /Refused by the diversity brake: .+ has 31% of your steps \(limit 25%\).*pick_target .*t1 \(Members › List\)/,
-    );
-    expect(renderToolOutput('act', r)).toMatch(/Refused by the diversity brake/);
-    expect(acts()).toBe(before);
-    expect(calls).toHaveLength(0);
-    // The third attempt in a row goes through (a dialog may need closing) and is recorded as an override.
-    const third = await host.call('act', { instruction: 'click the Archive button' });
-    expect(third.rejected).toBeNull();
-    expect(calls[0]).toMatchObject({ target_id: null, override: { description: 'click the Archive button' } });
-  });
-
-  it('the brake lets through acts on a shortlist target and Escape', async () => {
-    const calls: unknown[] = [];
-    let area: string | null = null;
-    const { host } = make(
-      SCREENS.list,
-      [],
-      brakedOn(calls, () => area),
-    );
-    area = (await host.call('look', {})).location.name!.split(' › ')[0]!;
-    await host.call('shortlist', {});
-    expect((await host.call('act', { instruction: 'press Escape' })).rejected).toBeNull();
-    expect((await host.call('act', { instruction: 'click the Invite button' })).rejected).toBeNull();
-    expect(calls.at(-1)).toMatchObject({ target_id: 't1', override: null });
-  });
-
-  it('a brake on another area, or none, pushes the shortlist every few acts only', async () => {
-    for (const area of ['Members', null]) {
-      const { host } = make(
-        SCREENS.list,
-        [],
-        brakedOn([], () => area),
-      );
-      await host.call('look', {});
-      await host.call('shortlist', {});
-      expect((await host.call('act', { instruction: 'press Escape' })).shortlist).toBeFalsy();
-    }
-  });
-
-  it('records implicit picks when the brain acts on a shown shortlist without pick_target()', async () => {
-    const calls: unknown[] = [];
-    const { host } = make(SCREENS.list, [], rpcs(calls));
-    await host.call('look', {});
-    await host.call('shortlist', {});
-    await host.call('act', { instruction: 'click the Invite button' });
-    expect(calls[0]).toMatchObject({ target_id: 't1', override: null, why: '(implicit, from the act) click the Invite button' });
-    // Answered once: the next act records nothing.
     await host.call('act', { instruction: 'press Escape' });
-    expect(calls.filter((c) => (c as { why?: string }).why)).toHaveLength(1);
-    // A new shortlist ignored by the brain is an override with the act as the reason.
-    await host.call('shortlist', {});
-    await host.call('act', { instruction: 'click the Archive button' });
-    expect(calls.at(-1)).toMatchObject({ target_id: null, override: { description: 'click the Archive button' } });
+    const first = await host.call('skip_target', { reason: 'I would rather test the board' });
+    expect(first).toMatchObject({ skipped: false, route: { outcome: 'arrived' }, assignment: { element: { label: 'Invite' } } });
+    expect(hands.replays).toEqual([[{ aiTap: 'Members' }]]);
+    expect(renderToolOutput('skip_target', first)).toMatch(/Not skipped yet: you weren't on the target's screen/);
+    expect(calls.filter((c) => (c as { reason?: string }).reason)).toHaveLength(0);
+    const r = await host.call('skip_target', { reason: 'Invite needs an e-mail server the app does not have' });
+    expect(calls).toContainEqual({
+      job_id: 'job_test0001',
+      pick_id: 'pck_test0000',
+      screen_id: expect.anything(),
+      reason: 'Invite needs an e-mail server the app does not have',
+    });
+    expect(r).toMatchObject({ skipped: true, assignment: { status: 'new', element: { label: 'Remove' } } });
+    expect(MCP_TOOLS.skip_target.output.parse(r)).toBeTruthy();
+    expect(renderToolOutput('skip_target', r)).toMatch(/Skip logged\.\nYour next assigned target: "Remove"[\s\S]*Checklist for/);
   });
 
-  it('override with own target and reason is passed through', async () => {
-    const calls: unknown[] = [];
-    const { host } = make(SCREENS.list, [], rpcs(calls));
-    await host.call('look', {});
-    await host.call('shortlist', {});
-    const p = await host.call('pick_target', {
-      override: { element: 'Archive', description: 'archive a done task' },
-      why: 'archiving looks risky',
-    });
-    expect(calls[0]).toMatchObject({
-      target_id: null,
-      override: { screen_id: null, element_label: 'Archive', description: 'archive a done task' },
-    });
-    expect(p.route).toBeNull();
-  });
-
-  it('degrades when steering is offline: empty shortlist, free exploration', async () => {
+  it('degrades when steering is offline: no assignment, acts are free', async () => {
     const { host } = make(SCREENS.list);
-    const s = await host.call('shortlist', {});
-    expect(s).toMatchObject({ targets: [], free_exploration: { offered: true } });
-    const p = await host.call('pick_target', { free: true, why: 'nothing to pick' });
-    expect(p.kind).toBe('free');
-    expect(MCP_TOOLS.pick_target.output.parse(p)).toBeTruthy();
+    await host.call('look', {});
+    expect((await host.call('act', { instruction: 'press Escape' })).rejected).toBeNull();
+    expect((await host.call('act', { instruction: 'click the Archive button' })).rejected).toBeNull();
   });
 });

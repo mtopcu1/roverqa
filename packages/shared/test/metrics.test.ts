@@ -26,7 +26,13 @@ describe('run metrics', () => {
         ['tasks', 3],
         ['settings', 1],
       ]),
-      picks: [{ kind: 'shortlist' }, { kind: 'override' }, { kind: 'shortlist' }, { kind: 'random' }],
+      picks: [
+        { kind: 'assigned', outcome: 'executed' },
+        { kind: 'assigned', outcome: 'skipped' },
+        { kind: 'assigned', outcome: null },
+        { kind: 'random', outcome: 'executed' },
+        { kind: 'free', outcome: null },
+      ],
       findings: [
         { status: 'rejected_at_gate', duplicate_of: null },
         { status: 'filed', duplicate_of: null },
@@ -45,7 +51,7 @@ describe('run metrics', () => {
     expect(m.coverage.ratio).toBe(0.4);
     expect(m.area_shares[0]).toEqual({ area: 'tasks', steps: 3, share: 0.75 });
     expect(m.acts).toEqual({ total: 4, verified: 1, failed: 2, unknown: 1, success_ratio: 0.25 });
-    expect(m.picks).toEqual({ shortlist: 2, random: 1, override: 1, free: 0, override_ratio: 0.25 });
+    expect(m.picks).toEqual({ assigned: 3, random: 1, free: 1, executed: 2, skipped: 1, follow_rate: 0.5 });
     expect(m.findings).toMatchObject({ reported: 4, suspects: 3, rejected_at_gate: 1, confirmed: 1, filed: 1, flaky: 1, duplicates: 1 });
     expect(m.vision_calls).toBe(2);
     expect(m.brain).toMatchObject({ calls: 1, input_tokens: 100, cost_usd: 0.5 });

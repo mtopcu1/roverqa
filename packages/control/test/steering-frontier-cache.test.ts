@@ -85,13 +85,13 @@ function expectSameAsFresh() {
 }
 
 describe('element candidates at scale', () => {
-  it('a warm shortlist reads only what changed, not every observation', () => {
+  it('a warm assignment reads only what changed, not every observation', () => {
     growObservations(20);
     const total = observationCount();
     expect(total).toBeGreaterThan(1000);
-    steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 });
-    const warm = countSql(t.ctl.db, () => steering().shortlist({ job_id: 'job_run3a', screen_id: null, limit: 5 }));
-    expect(warm.result.targets.length).toBeGreaterThan(0);
+    const first = steering().assign({ job_id: 'job_run3a', screen_id: null, executed: null });
+    const warm = countSql(t.ctl.db, () => steering().assign({ job_id: 'job_run3a', screen_id: null, executed: first.pick_id }));
+    expect(warm.result.target).not.toBeNull();
     expect(warm.rows).toBeLessThan(total / 10);
     // The brief the next session gets reads the same cache.
     const brief = countSql(t.ctl.db, () => steering().brief('job_run3a'));

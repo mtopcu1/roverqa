@@ -203,15 +203,14 @@ describe('verification runner', () => {
     expect(attempts(link)[0]!.reason).toMatch(/^path broke at step 3 \(click Nowhere\)/);
   });
 
-  it('on another screen before the trigger: wrong_screen, the trigger is not performed', async () => {
+  it("a before frame unlike discovery's (another page of the same list) still runs the trigger, unproven: the engine judges the start screen", async () => {
     const link = new FakeLink();
     const app = new App();
     await runner(link, plan({ attempts: 1, from: { screen_id: null, name: 'Detail', phash: perceptualHash(SCREENS.detail) } }), {
       app: () => app,
     }).run();
-    expect(attempts(link)[0]).toMatchObject({ outcome: 'inconclusive', reason_code: 'wrong_screen', reached_trigger: false });
-    expect(attempts(link)[0]!.reason).toContain('(Detail)');
-    expect(app.clicks).toBe(0);
+    expect(attempts(link)[0]).toMatchObject({ reached_trigger: true });
+    expect(app.clicks).toBeGreaterThan(0);
   });
 
   it('without a reset the own app is fresh once; the next attempt is app_unavailable', async () => {

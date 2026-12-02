@@ -4,6 +4,7 @@
 import {
   type ActVerification,
   type ArrivalChecklist,
+  type AssignmentView,
   BrainConfig,
   type ElementOutcome,
   errorMessage,
@@ -34,6 +35,7 @@ import { type BrowserPort, SharedHands } from '../hands/index.js';
 import { hammingDistance, padRect, perceptualHash } from '../image/png.js';
 import { maskAppText } from '../masking/credentials.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
+import { routeLine } from '../mcp/render.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -44,7 +46,7 @@ import { type ControlLink, discoveryFacts } from './link.js';
 import { MissionCheck } from './mission-check.js';
 import { emptyDescription, type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { actStatus, neverActed, stepResult } from './refused.js';
-import { type Here, SteeringLoop } from './steering.js';
+import { AssignmentLoop, type Here } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
 import { SuspectFlow, SuspectReporter } from './suspects.js';
 
@@ -94,7 +96,7 @@ export interface SessionContext {
   /** `grace_ms` missing = no grace period (the second click follows the first after-screenshot at once). */
   timeouts: ActTimeouts;
   /** Brain switches the session host acts on (Round A). Absent: the schema defaults. */
-  brain?: Pick<BrainConfig, 'context_reset' | 'autopilot_obvious_steps' | 'action_coverage_hints' | 'setup_chain_hints'>;
+  brain?: Pick<BrainConfig, 'context_reset' | 'action_coverage_hints' | 'setup_chain_hints'>;
   /** The persona's prompt and habits, for persona-aware steering hints. */
   persona?: { name: string; system_prompt: string; hints: readonly string[] };
   /** The agent log: control calls that failed (an error answer each time; unreachable once until it answers again). */
@@ -178,7 +180,7 @@ export class SessionHost {
           })
         ).possible_duplicate,
     });
-    this.steering = new SteeringLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e));
+    this.steering = new AssignmentLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e));
     this.hands = credentialHands(hands, ctx.credentials);
     this.shared = new SharedHands({
       port: this.hands,
@@ -212,8 +214,8 @@ export class SessionHost {
   /** Describes and identifies screenshots, and knows the current screen. */
   private readonly observer: Observer;
 
-  /** Shortlist, picked target and claim, and the diversity brake (spec §21.2). */
-  private readonly steering: SteeringLoop;
+  /** The assigned target and its claim (spec §21.2). */
+  private readonly steering: AssignmentLoop;
 
   /**
    * The browser behind the credential seam (spec §10): instructions go in with `{{cred:name}}` references, outcomes
@@ -281,10 +283,8 @@ export class SessionHost {
       }
       case 'route_to':
         return this.routeTo((args as McpToolInput<'route_to'>).screen_id);
-      case 'shortlist':
-        return this.shortlist();
-      case 'pick_target':
-        return this.pickTarget(args as McpToolInput<'pick_target'>);
+      case 'skip_target':
+        return this.skipTarget((args as McpToolInput<'skip_target'>).reason);
       case 'checklist':
         return this.checklist();
       case 'recall':
@@ -567,8 +567,9 @@ export class SessionHost {
       cheap: landing.cheap,
     });
     // Classification by trying (spec §21.3): report what the element did; not after a refused model call (it never acted).
+    let tried: string | null = null;
     if (prevObs && tool === 'act' && !r.outcome.infra) {
-      this.reportElementOutcome(draft.id, prevObs, instruction, r.substeps, outcomeClass, verification, o);
+      tried = this.reportElementOutcome(draft.id, prevObs, instruction, r.substeps, outcomeClass, verification, o);
       for (const k of actionKindsOf(instruction, r.substeps, browser)) this.count(`action_kind.${k}`);
       this.actionCoverage.note(this.screenKey(prevObs), actionKindsOf(instruction, r.substeps, browser));
     }
@@ -591,6 +592,13 @@ export class SessionHost {
     );
     this.recordAct(draft.id, instruction, r, before, verification, prevObs, o?.location.screen_id ?? run.cheapCheck?.screenId ?? null);
     this.steering.renewClaim();
+    if (tool === 'act')
+      await this.steering.afterAct(
+        instruction,
+        { ...this.here(), screenId: prevObs?.location.screen_id ?? null },
+        tried,
+        r.outcome.status !== 'failed' && !r.outcome.infra,
+      );
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
     // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
     if (r.response?.reaction === 'within_grace' && (r.response.response_ms ?? 0) > r.slowMs) {
@@ -606,12 +614,11 @@ export class SessionHost {
       });
     }
     const { screen, passed } = this.actScreen(draft.seq, landing, prevObs, r, before);
-    const out = await this.actReply(tool, instruction, r, screen, passed, outcomeClass, verification, o);
-    return out.shortlist && tool === 'act' ? this.autopilot(out, out.shortlist) : out;
+    return this.actReply(tool, instruction, r, screen, passed, outcomeClass, verification, o);
   }
 
   /**
-   * May this act run? A brain act must ask for one interaction, the steering loop may refuse it, and a credential is
+   * May this act run? A brain act must ask for one interaction, an act that ignores the assignment is refused, and a credential is
    * typed only into the sign-in form (SPEC §10), checked before anything is typed.
    */
   private async admitAct(
@@ -621,10 +628,9 @@ export class SessionHost {
   ): Promise<{ refusal: string | null; loginCheck: { tokens: { input: number; output: number }; ms: number } | null }> {
     const single = tool === 'act' ? checkSingleGoal(instruction) : null;
     if (single && !single.ok) return { refusal: single.hint ?? 'Rejected: act() performs one interaction.', loginCheck: null };
-    if (tool === 'act' && this.steering.awaitingPick) {
-      const refusal = this.steering.refusal(instruction, this.here());
+    if (tool === 'act' && !carriesCredential(instruction)) {
+      const refusal = await this.assignmentRefusal(instruction);
       if (refusal) return { refusal, loginCheck: null };
-      await this.steering.implicitPick(instruction, this.here());
     }
     if (!carriesCredential(instruction) && !replayTypesCredential(replay)) return { refusal: null, loginCheck: null };
     const gate = await this.credentialGate();
@@ -730,7 +736,7 @@ export class SessionHost {
     return { screen, passed };
   }
 
-  /** The act's answer to the brain, with the arrival checklist, the pushed shortlist and the steering hints. */
+  /** The act's answer to the brain, with the arrival checklist, the assignment and the steering hints. */
   private async actReply(
     tool: Step['tool'],
     instruction: string,
@@ -740,7 +746,7 @@ export class SessionHost {
     outcomeClass: ActVerification['outcome'],
     verification: ActVerification,
     o: ObserveResult | null,
-  ): Promise<McpToolOutput<'act'> & { shortlist: McpToolOutput<'shortlist'> | null }> {
+  ): Promise<McpToolOutput<'act'>> {
     // Arrival checklist (spec §21.6) on the first arrival at a screen, so depth doesn't depend on the brain asking.
     let checklist: ArrivalChecklist | null = null;
     if (o && tool === 'act' && outcomeClass === 'exit' && this.observer.last) {
@@ -749,16 +755,6 @@ export class SessionHost {
         this.arrivals.add(key);
         checklist = this.ledger.checklist({ id: o.location.screen_id, name: o.location.name, key }, o.observation.description);
       }
-    }
-    // Steering loop (spec §21.2): headless brains rarely call shortlist() on their own, so offer it when the brain
-    // hasn't picked a target for a while or this screen's checklist is exhausted.
-    let shortlist: McpToolOutput<'shortlist'> | null = null;
-    if (tool === 'act') {
-      const here = this.observer.last;
-      const screenDone =
-        !!here &&
-        this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
-      shortlist = await this.steering.offerAfterAct(screenDone, this.here());
     }
     const hint = tool === 'act' ? this.actionHint(!!checklist) : null;
     if (hint && checklist) checklist = { ...checklist, hints: [...(checklist.hints ?? []), hint] };
@@ -781,45 +777,9 @@ export class SessionHost {
       verification,
       rejected: null,
       checklist,
-      shortlist,
+      assignment: tool === 'act' ? this.steering.view() : null,
       ...(hints.length ? { hints } : {}),
     };
-  }
-
-  /**
-   * Opt-in (brain.autopilot_obvious_steps): when this screen's checklist is exhausted and memory offers exactly one
-   * target, pick it and route there without a brain round trip. The act's own result (verification, passed-through
-   * screens) is kept; the screen, checklist and a hint describe where the agent went. Nothing is judged differently:
-   * suspects still come only from the brain via report_suspect() and the gate.
-   */
-  private async autopilot(out: McpToolOutput<'act'>, s: McpToolOutput<'shortlist'>): Promise<McpToolOutput<'act'>> {
-    if (!brainSwitches(this.ctx).autopilot_obvious_steps) return out;
-    const here = this.observer.last;
-    const obvious =
-      out.status === 'ok' &&
-      s.targets.length === 1 &&
-      out.screen.location.status !== 'new' &&
-      !!here &&
-      this.ledger.checklist({ id: here.location.screen_id, name: here.location.name, key: this.screenKey(here) }, here.description).done;
-    const t = s.targets[0];
-    if (!obvious || !t) return out;
-    const p = await this.pickTarget({
-      target_id: t.target_id,
-      why: `(autopilot) nothing left on this screen; the only target: ${t.reason}`,
-    });
-    const steps = p.route?.steps_total ?? 0;
-    this.count('autopilot_steps', Math.max(1, steps));
-    const o = p.route?.outcome ?? 'already_there';
-    const there = o === 'arrived' || o === 'already_there';
-    const where =
-      o === 'arrived'
-        ? `routed there (${steps} step${steps === 1 ? '' : 's'})`
-        : o === 'already_there'
-          ? 'is already there'
-          : `tried to route there, but the route ${o === 'failed' ? 'failed (a known path that fails is itself suspicious)' : 'is unknown'}; you are on ${p.screen.location.name ?? 'an unknown screen'}`;
-    const first = there && p.element ? ` Try "${p.element}" first.` : '';
-    const hint = `Autopilot: nothing was left on the last screen and memory had one target (${t.screen_name}${t.element ? `: ${t.element.label}` : ''}), so Rover picked it and ${where}.${first}`;
-    return { ...out, screen: p.screen, checklist: p.checklist, shortlist: null, hints: [...(out.hints ?? []), hint] };
   }
 
   /** The browser action an act asks for, when action-coverage is on and the hands can do it. */
@@ -858,7 +818,7 @@ export class SessionHost {
     outcome: ActVerification['outcome'],
     verification: ActVerification,
     o: ObserveResult | null,
-  ): void {
+  ): string | null {
     const key = this.screenKey(prev);
     const typed = substeps
       .filter((s) => s.kind === 'action' && s.action_type === 'Input')
@@ -868,13 +828,14 @@ export class SessionHost {
       }));
     this.ledger.noteInstruction(key, instruction, typed);
     const prompts = substeps.filter((s) => s.kind === 'action' || s.kind === 'locate').map((s) => s.locate_prompt);
-    const picked = this.steering.pickedElement;
+    const assigned = this.steering.assignedElement;
     const el: ScreenElement | null =
-      (picked && prev.description.elements.find((e) => e.label.toLowerCase() === picked.toLowerCase())) ||
+      (assigned &&
+        this.steering.names(instruction, this.here()) &&
+        prev.description.elements.find((e) => e.label.toLowerCase() === assigned.toLowerCase())) ||
       matchElement(prev.description, instruction, ...prompts);
-    if (!el) return;
+    if (!el) return null;
     this.ledger.markTried(key, el.label);
-    this.steering.tried(el.label);
     const confidence = this.ledger.confidenceOf(key, el.label) ?? el.confidence;
     // A confident-looking control that does nothing, even after the deep-locate retry, is a dead-control candidate.
     const kind: ElementOutcome['outcome'] =
@@ -890,6 +851,7 @@ export class SessionHost {
       to_observation_id: outcome === 'inert' ? null : (o?.observation.id ?? null),
       confidence_after: confidence,
     });
+    return el.label;
   }
 
   private sendElementOutcome(p: Omit<ElementOutcome, 'id' | 'project_id' | 'job_id' | 'session_id' | 'at'>): void {
@@ -1041,7 +1003,6 @@ export class SessionHost {
     return { outcome: 'arrived', steps_total: route.path.length, failed_at_step: null, screen: arrivedAt ?? (await this.currentView()) };
   }
 
-  /** Spec §21.8 "move on": the current screen is in the area the last shortlist braked. */
   /** Where the agent is, for the steering loop. */
   private here(): Here {
     return { screenId: this.observer.screenId, screenName: this.observer.last?.location.name ?? null };
@@ -1049,37 +1010,61 @@ export class SessionHost {
 
   // --------------------------------------------- steering loop ------------------------------------------------
 
-  /** Shortlist of scored targets from control (spec §21.2). Offline: an empty list and free exploration. */
-  async shortlist(): Promise<McpToolOutput<'shortlist'>> {
-    return this.steering.shortlist(this.observer.screenId);
+  /**
+   * An act that ignores the assignment is refused (AssignmentLoop.refusal). When the target is on another screen,
+   * Rover routes there first, so the brain's next act can execute it.
+   */
+  private async assignmentRefusal(instruction: string): Promise<string | null> {
+    const refusal = this.steering.refusal(instruction, this.here());
+    if (!refusal) return null;
+    this.count('assignment_refusals');
+    const t = this.steering.target;
+    if (!t || t.screen_id === this.observer.screenId) return refusal;
+    const r = await this.routeTo(t.screen_id);
+    if (r.outcome !== 'arrived') this.steering.navigating();
+    return `${refusal} ${routeLine(r.outcome, r.steps_total, r.failed_at_step)}`;
   }
 
   /**
-   * The brain's pick (spec §21.2): record it with control (which claims the target), route there automatically,
-   * run the hover pre-check and return the arrival checklist.
+   * The brain's skip_target(reason) (spec §21.2): control logs the skip and assigns the next target; Rover routes
+   * there, runs the hover pre-check and returns the arrival checklist.
    */
-  async pickTarget(a: McpToolInput<'pick_target'>): Promise<McpToolOutput<'pick_target'>> {
-    const { kind, granted, heldByOther, screenId, element } = await this.steering.pick(a, this.here());
-
-    let route: McpToolOutput<'pick_target'>['route'] = null;
-    let screen: ScreenView;
-    if (screenId && screenId !== this.observer.screenId) {
-      const r = await this.routeTo(screenId);
-      route = { outcome: r.outcome, steps_total: r.steps_total, failed_at_step: r.failed_at_step };
-      screen = r.screen;
-    } else {
-      screen = await this.currentView();
-      if (screenId) route = { outcome: 'already_there', steps_total: 0, failed_at_step: null };
+  async skipTarget(reason: string): Promise<McpToolOutput<'skip_target'>> {
+    // Judged where the target is: from another screen, Rover routes there first and the brain looks again.
+    const there = this.steering.routeBeforeSkip(this.here()) ? await this.routeTo(this.steering.target!.screen_id) : null;
+    const skipped = !there || there.outcome !== 'arrived';
+    if (there && !skipped) {
+      const view = this.steering.view();
+      if (view) view.status = 'pending';
+      return {
+        skipped,
+        assignment: view ?? this.freeView(),
+        route: { outcome: there.outcome, steps_total: there.steps_total, failed_at_step: there.failed_at_step },
+        screen: there.screen,
+        checklist: await this.checklist(),
+      };
     }
+    await this.steering.skip(there ? `${reason} (no route there: ${there.outcome})` : reason, this.observer.screenId);
+    const t = this.steering.target;
+    let route: McpToolOutput<'skip_target'>['route'] = null;
+    if (t && t.screen_id !== this.observer.screenId) {
+      const r = await this.routeTo(t.screen_id);
+      route = { outcome: r.outcome, steps_total: r.steps_total, failed_at_step: r.failed_at_step };
+      if (r.outcome !== 'arrived') this.steering.navigating();
+    } else if (t) route = { outcome: 'already_there', steps_total: 0, failed_at_step: null };
+    const screen = await this.currentView();
     const checklist = await this.checklist();
+    return { skipped, assignment: this.steering.view() ?? this.freeView(), route, screen, checklist };
+  }
+
+  private freeView(): AssignmentView {
     return {
-      kind,
-      granted,
-      held_by_other: heldByOther,
-      element,
-      route,
-      screen,
-      checklist,
+      kind: 'free',
+      status: 'new',
+      screen_id: null,
+      screen_name: null,
+      element: null,
+      reason: 'Control is unreachable: no assignment right now; keep exploring.',
     };
   }
 

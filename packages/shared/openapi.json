@@ -6201,8 +6201,8 @@
                       "memory.find_screen",
                       "memory.route",
                       "memory.vocabulary",
-                      "steer.shortlist",
-                      "steer.pick",
+                      "steer.assign",
+                      "steer.skip",
                       "claim.renew",
                       "claim.acquire",
                       "claim.release",
@@ -8146,6 +8146,65 @@
         ],
         "additionalProperties": false
       },
+      "AssignmentView": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "assigned",
+              "random",
+              "free"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "new",
+              "pending"
+            ]
+          },
+          "screen_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "screen_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "element": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ElementRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "status",
+          "screen_id",
+          "screen_name",
+          "element",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
       "BeforeState": {
         "type": "object",
         "properties": {
@@ -8416,7 +8475,7 @@
             "additionalProperties": false
           },
           "autopilot_obvious_steps": {
-            "default": false,
+            "deprecated": true,
             "type": "boolean"
           },
           "action_coverage_hints": {
@@ -8436,7 +8495,6 @@
           "session_cutoff_tokens",
           "continuation",
           "context_reset",
-          "autopilot_obvious_steps",
           "action_coverage_hints",
           "setup_chain_hints"
         ],
@@ -8791,7 +8849,6 @@
                 "after_steps": 20,
                 "at_area_change": true
               },
-              "autopilot_obvious_steps": false,
               "action_coverage_hints": true,
               "setup_chain_hints": true
             },
@@ -18626,9 +18683,8 @@
       "PickKind": {
         "type": "string",
         "enum": [
-          "shortlist",
+          "assigned",
           "random",
-          "override",
           "free"
         ]
       },
@@ -22711,7 +22767,7 @@
           "picks": {
             "type": "object",
             "properties": {
-              "shortlist": {
+              "assigned": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
@@ -22721,28 +22777,34 @@
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
-              "override": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
               "free": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
-              "override_ratio": {
+              "executed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "skipped": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "follow_rate": {
                 "type": "number",
                 "minimum": 0,
                 "maximum": 1
               }
             },
             "required": [
-              "shortlist",
+              "assigned",
               "random",
-              "override",
               "free",
-              "override_ratio"
+              "executed",
+              "skipped",
+              "follow_rate"
             ],
             "additionalProperties": false
           },
@@ -24764,6 +24826,24 @@
           },
           "random": {
             "type": "boolean"
+          },
+          "then": {
+            "default": null,
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "again",
+                  "undo",
+                  "reload",
+                  "cancel",
+                  "back"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -24776,7 +24856,8 @@
           "region_band",
           "score",
           "reason",
-          "random"
+          "random",
+          "then"
         ],
         "additionalProperties": false
       },
@@ -24984,7 +25065,7 @@
         ],
         "additionalProperties": false
       },
-      "SteerPickResult": {
+      "SteerAssignment": {
         "type": "object",
         "properties": {
           "pick_id": {
@@ -24994,10 +25075,25 @@
           "kind": {
             "type": "string",
             "enum": [
-              "shortlist",
+              "assigned",
               "random",
-              "override",
               "free"
+            ]
+          },
+          "target": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShortlistTarget"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "free_reason": {
+            "type": [
+              "string",
+              "null"
             ]
           },
           "claim_id": {
@@ -25010,12 +25106,6 @@
                 "type": "null"
               }
             ]
-          },
-          "granted": {
-            "type": "boolean"
-          },
-          "held_by_other": {
-            "type": "boolean"
           },
           "expires_at": {
             "anyOf": [
@@ -25034,80 +25124,11 @@
         "required": [
           "pick_id",
           "kind",
+          "target",
+          "free_reason",
           "claim_id",
-          "granted",
-          "held_by_other",
           "expires_at",
           "route_needed"
-        ],
-        "additionalProperties": false
-      },
-      "SteerShortlistResult": {
-        "type": "object",
-        "properties": {
-          "shortlist_id": {
-            "type": "string",
-            "pattern": "^shl_[0-9A-Za-z]{4,40}$"
-          },
-          "targets": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ShortlistTarget"
-            }
-          },
-          "brake": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "area": {
-                    "type": "string"
-                  },
-                  "share": {
-                    "type": "number",
-                    "minimum": 0,
-                    "maximum": 1
-                  }
-                },
-                "required": [
-                  "area",
-                  "share"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "random_share": {
-            "type": "number",
-            "minimum": 0,
-            "maximum": 1
-          },
-          "free_exploration": {
-            "type": "object",
-            "properties": {
-              "offered": {
-                "type": "boolean"
-              },
-              "reason": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "offered",
-              "reason"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "required": [
-          "shortlist_id",
-          "targets",
-          "brake",
-          "random_share",
-          "free_exploration"
         ],
         "additionalProperties": false
       },

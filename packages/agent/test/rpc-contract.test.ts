@@ -26,6 +26,6 @@ describe('control RPCs from the agent', () => {
     const called = files.flatMap(({ text }) => [...text.matchAll(/\.rpc(?:<[^>]*>)?\(\s*'([a-z_.]+)'/g)].map((m) => m[1] as string));
     expect(called.length).toBeGreaterThan(0);
     expect(called.filter((m) => !(m in RPC_METHODS))).toEqual([]);
-    for (const m of ['steer.shortlist', 'steer.pick', 'claim.renew', 'memory.vocabulary']) expect(called).toContain(m);
+    for (const m of ['steer.assign', 'steer.skip', 'claim.renew', 'memory.vocabulary']) expect(called).toContain(m);
   });
 });

@@ -60,6 +60,39 @@ const transition = (from: string, to: string, action: string, over: Partial<Tran
   ...over,
 });
 
+type Ctl = ReturnType<typeof testControl>['ctl'];
+type MapScreen = { id: string; name: string };
+
+/** A steering feed item for an element of screen `s` in `area`. */
+const steerItem = (s: MapScreen, key: string, area: string, score: number, why = 'never pressed'): EngineSteerItem => ({
+  target: {
+    target_id: `${s.id}#${key}`,
+    screen_id: s.id,
+    screen_name: s.name,
+    area,
+    kind: 'element',
+    element: { label: key, type: 'button', region: null },
+    region_band: null,
+    score,
+    reason: why,
+    random: false,
+    then: null,
+  },
+  source: 'untried',
+  rule_id: null,
+  element_id: null,
+  fact_id: null,
+  why,
+});
+
+/** Make the jobs discovery jobs with this randomness. */
+const discovery = (ctl: Ctl, jobIds: string[], randomness: number) => {
+  for (const id of jobIds)
+    ctl.db
+      .prepare('UPDATE jobs SET mode_json = ? WHERE id = ?')
+      .run(JSON.stringify({ kind: 'discovery', end: { kind: 'duration', minutes: 30 }, randomness }), id);
+};
+
 describe('engine map: off', () => {
   it('serves control’s own map and never calls the engine', async () => {
     const { ctl, engine } = await setup({ enabled: false });
@@ -213,7 +246,7 @@ describe('engine map: on', () => {
     await expect.poll(() => engine.broken.has('elo_engine0001')).toBe(true);
   });
 
-  it('the shortlist is the engine’s steering feed; a pick claims the target on the engine’s screen', async () => {
+  it('the assignment is the engine’s hottest target; it claims the target on the engine’s screen', async () => {
     const { ctl, engine } = await setup();
     await synced(ctl);
     const s = engine.map(PROJECT).screens[0]!;
@@ -222,45 +255,78 @@ describe('engine map: on', () => {
       "SELECT id FROM jobs WHERE project_id = ? AND agent_id IS NOT NULL AND kind != 'repro' LIMIT 1",
       PROJECT,
     )!;
-    const item = (key: string, why: string): EngineSteerItem => ({
-      target: {
-        target_id: `${s.id}#${key}`,
-        screen_id: s.id,
-        screen_name: s.name,
-        area: s.identity_key.area,
-        kind: 'element',
-        element: { label: key, type: 'button', region: null },
-        region_band: null,
-        score: 0.9,
-        reason: why,
-        random: false,
-      },
-      source: 'untried',
-      rule_id: null,
-      element_id: null,
-      fact_id: null,
-      why,
-    });
-    engine.steer.set(PROJECT, [item('save', 'never pressed'), item('cancel', 'never pressed either')]);
+    discovery(ctl, [job.id], 0);
+    engine.steer.set(PROJECT, [
+      steerItem(s, 'save', s.identity_key.area, 0.9, 'never pressed'),
+      steerItem(s, 'cancel', s.identity_key.area, 0.8, 'never pressed either'),
+    ]);
     await ctl.engineMap.feed.refresh(PROJECT);
-    const list = ctl.mapProvider.shortlist({ job_id: job.id, screen_id: s.id, limit: 5 });
-    expect(list.targets.map((x) => x.target_id)).toEqual([`${s.id}#save`, `${s.id}#cancel`]);
-    expect(list.free_exploration.offered).toBe(false);
-    const pick = ctl.mapProvider.pick({
-      job_id: job.id,
-      shortlist_id: list.shortlist_id,
-      target_id: `${s.id}#save`,
-      free: false,
-      override: null,
-      why: 'test',
-    });
-    expect(pick).toMatchObject({ kind: 'shortlist', granted: true });
-    expect(one<{ screen_id: string; area: string }>(ctl.db, 'SELECT screen_id, area FROM claims WHERE id = ?', pick.claim_id)).toEqual({
+    const a = ctl.mapProvider.assign({ job_id: job.id, screen_id: s.id, executed: null });
+    expect(a).toMatchObject({ kind: 'assigned', route_needed: false, free_reason: null });
+    expect(a.target?.target_id).toBe(`${s.id}#save`);
+    expect(one<{ screen_id: string; area: string }>(ctl.db, 'SELECT screen_id, area FROM claims WHERE id = ?', a.claim_id)).toEqual({
       screen_id: s.id,
       area: s.identity_key.area,
     });
+    const next = ctl.mapProvider.skip({
+      job_id: job.id,
+      pick_id: a.pick_id,
+      screen_id: s.id,
+      reason: 'Save is disabled until a field changes',
+    });
+    expect(next.target?.target_id).toBe(`${s.id}#cancel`);
     expect(ctl.mapProvider.brief(job.id).gaps).toEqual([`${s.name}: never pressed`]);
     expect(engine.paths().some((p) => p === 'POST /map/steering')).toBe(true);
+  });
+
+  it('per-agent home areas: agents of one run are assigned different hot areas, each keeps its home area while it has heat', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const s = engine.map(PROJECT).screens[0]!;
+    const jobs = all<{ id: string }>(ctl.db, "SELECT id FROM jobs WHERE project_id = ? AND kind != 'repro' ORDER BY id LIMIT 2", PROJECT);
+    ctl.db.prepare(`UPDATE jobs SET status = 'running' WHERE id IN (?, ?)`).run(jobs[0]!.id, jobs[1]!.id);
+    discovery(
+      ctl,
+      jobs.map((j) => j.id),
+      0,
+    );
+    // Area Tasks is the hottest (1.0 + 0.9), Reports next (0.95).
+    engine.steer.set(PROJECT, [steerItem(s, 'a1', 'Tasks', 1), steerItem(s, 'b1', 'Reports', 0.95), steerItem(s, 'a2', 'Tasks', 0.9)]);
+    await ctl.engineMap.feed.refresh(PROJECT);
+    const assign = (job: string, executed: string | null = null) => ctl.mapProvider.assign({ job_id: job, screen_id: s.id, executed });
+    const first = assign(jobs[0]!.id);
+    const second = assign(jobs[1]!.id);
+    expect([first.target?.area, second.target?.area]).toEqual(['Tasks', 'Reports']);
+    // Executed: the next target stays in the home area while it has heat.
+    expect(assign(jobs[0]!.id, first.pick_id).target?.target_id).toBe(`${s.id}#a2`);
+  });
+
+  it('discovery randomness: about that share of the assignment stream is a random target; randomness 0 never draws one', async () => {
+    const { ctl, engine } = await setup();
+    await synced(ctl);
+    const s = engine.map(PROJECT).screens[0]!;
+    const jobs = all<{ id: string }>(ctl.db, "SELECT id FROM jobs WHERE project_id = ? AND kind != 'repro' ORDER BY id LIMIT 2", PROJECT);
+    engine.steer.set(
+      PROJECT,
+      Array.from({ length: 200 }, (_, i) => steerItem(s, `t${String(i).padStart(3, '0')}`, 'Tasks', 1 - i / 1000)),
+    );
+    await ctl.engineMap.feed.refresh(PROJECT);
+    const stream = (job: string, n: number) => {
+      const kinds: string[] = [];
+      let last: string | null = null;
+      for (let i = 0; i < n; i++) {
+        const a = ctl.mapProvider.assign({ job_id: job, screen_id: s.id, executed: last });
+        kinds.push(a.kind);
+        last = a.pick_id;
+      }
+      return kinds;
+    };
+    discovery(ctl, [jobs[0]!.id], 0.2);
+    discovery(ctl, [jobs[1]!.id], 0);
+    const drawn = stream(jobs[0]!.id, 100).filter((k) => k === 'random').length;
+    expect(drawn).toBeGreaterThanOrEqual(10);
+    expect(drawn).toBeLessThanOrEqual(30);
+    expect(stream(jobs[1]!.id, 50).every((k) => k === 'assigned')).toBe(true);
   });
 
   it('without the steering capability, control ranks the engine’s screens itself and never asks for the feed', async () => {
@@ -274,10 +340,9 @@ describe('engine map: on', () => {
       "SELECT id FROM jobs WHERE project_id = ? AND agent_id IS NOT NULL AND kind != 'repro' LIMIT 1",
       PROJECT,
     )!;
-    const list = ctl.mapProvider.shortlist({ job_id: job.id, screen_id: s.id, limit: 5 });
+    const a = ctl.mapProvider.assign({ job_id: job.id, screen_id: s.id, executed: null });
     const theirs = new Set(engine.map(PROJECT).screens.map((x) => x.id));
-    expect(list.targets.length).toBeGreaterThan(0);
-    expect(list.targets.every((x) => theirs.has(x.screen_id))).toBe(true);
+    expect(theirs.has(a.target!.screen_id)).toBe(true);
     ctl.mapProvider.brief(job.id);
     expect(engine.paths().some((p) => p === 'POST /map/steering')).toBe(false);
   });
