@@ -6,6 +6,8 @@ const PAGES = [
   '/',
   '/live',
   '/map',
+  '/map?screen=scr_tasks&tab=elements&element=el_tasks_icon',
+  '/map?screen=scr_tasks&tab=revisits',
   '/queue',
   '/findings',
   '/findings/fnd_tb0001',

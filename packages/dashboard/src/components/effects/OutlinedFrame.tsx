@@ -1,7 +1,7 @@
 // A frame with outlined regions (clicked, removed, changed, new), each labelled, and the legend of the kinds shown.
 // Used for an act's before and after frames and for a screen's last and this visit.
-import type { ImageRef, Rect } from '@roverqa/shared';
-import { REGION_LABEL, type RegionKind, regionBox } from '../../data/effects-view.js';
+import type { ImageRef } from '@roverqa/shared';
+import { type FrameBox, REGION_LABEL, type RegionKind, regionBox } from '../../data/effects-view.js';
 import { BlobImg } from '../ui.js';
 import './effects.css';
 
@@ -14,14 +14,8 @@ const REGION_CLASS: Record<RegionKind, string> = {
   other: 'region-other',
 };
 
-export interface FrameBox {
-  key: string;
-  kind: RegionKind;
-  rect: Rect;
-  label: string | null;
-  /** Highlighted: the box the user picked in a list beside the frame. */
-  active?: boolean;
-}
+/** A box at the top edge has no room for its label above it, so the label goes just inside the box. */
+const labelInside = (b: FrameBox, image: ImageRef) => b.rect.top < image.height * 0.06;
 
 export function OutlinedFrame({
   image,
@@ -40,12 +34,18 @@ export function OutlinedFrame({
     <figure className="frame" data-testid={testId}>
       <figcaption className="frame-caption meta">{caption}</figcaption>
       <div className="frame-shot">
-        <BlobImg image={image} alt={alt} className="frame-img" />
+        {/* The frame keeps the image's own proportions, so the outlines (in % of the image) sit on what they mark. */}
+        <BlobImg
+          image={image}
+          alt={alt}
+          className="frame-img"
+          style={image ? { aspectRatio: `${image.width} / ${image.height}` } : undefined}
+        />
         {image &&
           boxes.map((b) => (
             <span
               key={b.key}
-              className={`region ${REGION_CLASS[b.kind]}${b.active ? ' active' : ''}`}
+              className={`region ${REGION_CLASS[b.kind]}${b.active ? ' active' : ''}${labelInside(b, image) ? ' label-inside' : ''}`}
               style={regionBox(b.rect, image)}
               data-testid="region"
               data-kind={b.kind}
