@@ -35,6 +35,8 @@ export function infraFix(e: Pick<InfraError, 'service' | 'kind'>): string {
       return 'Create a token with `claude setup-token`, save it in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN, then resume the run.';
     return 'Start the run again later.';
   }
+  if (e.service === 'app')
+    return 'Check Settings → Health → Target app: it shows whether the hosts reach the app. Start the app or fix its URL, then start the run again.';
   if (e.kind === 'budget') return 'Top up the provider account, then resume the run.';
   if (e.kind === 'auth') return "Fix the endpoint's API key secret (Settings → Secrets), then resume the run.";
   return 'Check Settings → Health → Vision, or set a fallback endpoint, then start the run again.';
