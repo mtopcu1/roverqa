@@ -36,4 +36,10 @@ describe('MCP tools (brain-facing)', () => {
     expect(MCP_TOOLS.act.input.parse({ instruction: 'click Save' })).toEqual({ instruction: 'click Save' });
     expect(MCP_TOOLS.scroll.input.parse({ direction: 'down' }).amount).toBe('page');
   });
+
+  it('done may list the mission checks not done yet; older outputs carry none', () => {
+    expect(MCP_TOOLS.done.output.parse({ acknowledged: true })).toEqual({ acknowledged: true });
+    const refused = { acknowledged: false, missing_checks: ['check the board'] };
+    expect(MCP_TOOLS.done.output.parse(refused)).toEqual(refused);
+  });
 });
