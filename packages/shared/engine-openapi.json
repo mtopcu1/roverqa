@@ -4810,7 +4810,8 @@
         "type": "string",
         "enum": [
           "vision",
-          "brain"
+          "brain",
+          "app"
         ]
       },
       "IngestFactsRequestInput": {

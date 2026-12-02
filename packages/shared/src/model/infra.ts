@@ -26,8 +26,11 @@ export function holdsQueue(kind: InfraErrorKind): boolean {
   return QUEUE_HOLD_KINDS.includes(kind);
 }
 
-/** The service that refused: the vision endpoint (Rover's own calls and the hands' locate and planning) or the brain. */
-export const InfraService = named('InfraService', z.enum(['vision', 'brain']));
+/**
+ * The service that refused: the vision endpoint (Rover's own calls and the hands' locate and planning), the brain, or
+ * the app under test when an agent can't reach it at job start (`network` or `timeout`; the endpoint is its URL).
+ */
+export const InfraService = named('InfraService', z.enum(['vision', 'brain', 'app']));
 export type InfraService = z.infer<typeof InfraService>;
 
 /** Longest provider message kept, after secrets are masked. */
@@ -42,7 +45,7 @@ export const InfraError = named(
     http_status: z.number().int().min(100).max(599).nullable(),
     /** What the provider said, as it said it (masked, cut to INFRA_MESSAGE_MAX). */
     provider_message: z.string().max(INFRA_MESSAGE_MAX),
-    /** vision: the endpoint id (`ve_…`); brain: the model. null when unknown. */
+    /** vision: the endpoint id (`ve_…`); brain: the model; app: the URL the agent could not reach. null when unknown. */
     endpoint: z.string().nullable(),
     /** When the refusal lifts, when the provider said (a usage limit's reset). null: unknown. */
     retry_at: Timestamp.nullable().default(null),

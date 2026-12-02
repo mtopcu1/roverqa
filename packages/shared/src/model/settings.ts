@@ -1,6 +1,7 @@
 // Settings section (spec "Settings section"): the write-only secret store, system health checks and usage caps.
 import { z } from 'zod';
 import { id, named, SecretName, SecretRef, Timestamp } from '../common.js';
+import { HealthCheckSource } from './app-health.js';
 
 // ------------------------------------------------------------------ secrets
 
@@ -70,8 +71,9 @@ export const HealthCheck = named(
   'HealthCheck',
   z.object({
     /**
-     * Stable id: `control`, `agents`, `brain`, `embedder`, `vision:<endpoint id>`, `target:<project id>`,
-     * `github:<project id>`, `queue` (runs whose queue is held after a budget or auth refusal).
+     * Stable id: `control`, `agents`, `brain`, `embedder`, `vision:<endpoint id>`, `target:<app key>` (one row per
+     * app, appHealthKey; `target:<project id>` for a project whose ready check is a window title), `github:<project
+     * id>`, `queue` (runs whose queue is held after a budget or auth refusal).
      */
     id: z.string().min(1),
     kind: HealthCheckKind,
@@ -86,6 +88,13 @@ export const HealthCheck = named(
     fix: z.string().nullable(),
     checked_at: Timestamp,
     duration_ms: z.number().int().nonnegative(),
+    /**
+     * Who found this result when it isn't control's own check of the moment: a host or an agent (target app rows).
+     * Missing or null: control checked it at `checked_at`.
+     */
+    source: HealthCheckSource.nullable().optional(),
+    /** Target app rows: the projects that use this app, by name. Missing on other rows. */
+    used_by: z.array(z.object({ project_id: id('project'), name: z.string() })).optional(),
   }),
 );
 export type HealthCheck = z.infer<typeof HealthCheck>;
