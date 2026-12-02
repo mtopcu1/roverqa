@@ -20,11 +20,13 @@ import {
   type FactSink,
   type Observed,
   type PlannedAction,
+  SETTLE_QUIET_MS,
   type Settled,
   SharedHands,
   secondClickTarget,
 } from '../hands/index.js';
-import { padRect, perceptualHash } from '../image/png.js';
+import { matchInputs, planTries, type RetryTry, type TryPlan } from '../hands/tries.js';
+import { imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
 import { checkSymptom } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -60,6 +62,8 @@ export interface ActPipelineDeps {
   facts?: FactSink;
   /** The baseline frame's wait in ms, 0 = off (default: ROVERQA_BASELINE_MS, else 300). Only with `facts`. */
   baselineMs?: number;
+  /** Where an act that couldn't be split into its tries says why (the act stays whole). */
+  log?: (msg: string) => void;
   /** Identify navigating plan screenshots and attach them to their sub-steps. */
   planShots(draft: StepDraft, mapped: MappedSubSteps, refHash: string, offset: number): Promise<{ passed: Location[]; refHash: string }>;
 }
@@ -103,6 +107,13 @@ export interface ActRun {
   inputAt: number;
   /** A deep-locate pass ran during the act (the retry, or a small target). */
   refined: boolean;
+  /**
+   * The final try's inputs split into the act and the inputs that got nowhere (hands/tries.ts); null when the act is
+   * every input (one input, nothing to split, or inputs that couldn't be matched to their sub-steps).
+   */
+  tries: TryPlan | null;
+  /** After a deep-locate retry: the first try as its own try (a retry fact), with its input moment and end. */
+  firstAttempt: { inputAt: number; endAt: number; after: Shot; reason: 'no_reaction' | 'missed_target'; same: boolean } | null;
 }
 
 /** An intermediate route stop's yes/no answer ("is this the X screen?"). */
@@ -122,7 +133,9 @@ export interface CheckInput {
 }
 
 /** Run state while an act is performed and retried. */
-interface Running extends Omit<ActRun, 'settle' | 'inputAt' | 'refined'> {
+interface Running extends Omit<ActRun, 'settle' | 'inputAt' | 'refined' | 'tries'> {
+  /** What the reaction watch saw of the final try's inputs. */
+  observed: Observed | null;
   refHash: string;
   /** The final try's input moment, when its after frame was taken, and where its grace period starts. */
   zero: number;
@@ -198,12 +211,14 @@ export class ActPipeline {
       slowMs: this.d.timeouts.slow_response_ms ?? DEFAULT_TIMEOUTS.slow_response_ms,
       quiet: null,
       firstTry: null,
+      firstAttempt: null,
+      observed: acted.observed ?? null,
       zero,
       afterAt: firstLook,
       windowStart: actEnd,
     };
     // Acts whose effect must show (hands.isTimed): only these are timed and retried.
-    if (!this.h.isTimed(req.instruction, req.browser)) return this.settled(r, deepBefore);
+    if (!this.h.isTimed(req.instruction, req.browser)) return this.settled(r, deepBefore, req);
     if (r.change !== 'none') {
       const watched = this.watched(acted.observed);
       if (watched) {
@@ -225,8 +240,9 @@ export class ActPipeline {
     // Act-outcome check, part 1 (spec §22): nothing visible changed within the grace period, whatever Midscene said.
     // Retry once with deep-locate (crop + re-locate every target): R1's false positives were clicks that missed
     // small row links.
-    if (r.change === 'none') await this.retry(draft, r, req.instruction, before);
-    return this.settled(r, deepBefore);
+    // Not after a refused model call: the retry would be refused too, and the act never reached the page.
+    if (r.change === 'none' && !r.outcome.infra) await this.retry(draft, r, req.instruction, before);
+    return this.settled(r, deepBefore, req);
   }
 
   /** The act's action fact (C2), from the hands: sent once the step is (the session host calls this after `step`). */
@@ -239,22 +255,129 @@ export class ActPipeline {
     /** The observations of the screens before and after, when the map identified them. */
     observations: [string | undefined, string | undefined],
   ): void {
-    this.h.fact({
+    const common = {
       stepId,
       instruction: req.instruction,
       browser: req.browser,
       substeps: r.substeps,
-      sequenceFrom: r.finalFrom,
-      status: r.outcome.status === 'failed' ? 'failed' : 'ok',
-      zero: r.inputAt,
-      before: before.ref,
-      settle: r.settle,
-      outcome,
       refined: r.refined,
       measure: { settle_ms: this.d.timeouts.settle_ms, grace_ms: this.graceMs, check_ms: GRACE_CHECK_MS },
-      beforeObservationId: observations[0] ?? null,
+    };
+    // The step's retries first, in the order they happened, then its act (engine-contract.md#action-fact).
+    const first = r.firstAttempt;
+    if (first) {
+      this.h.fact({
+        ...common,
+        only: r.substeps.map((_, i) => i).filter((i) => i < r.finalFrom),
+        status: 'ok',
+        zero: first.inputAt,
+        before: before.ref,
+        settle: this.noReaction(first.inputAt, first.endAt, first.after),
+        outcome: 'inert',
+        role: 'retry',
+        retryReason: first.reason,
+        beforeObservationId: observations[0] ?? null,
+      });
+    }
+    const t = r.tries;
+    const skip = new Set(t?.retries.flatMap((x) => x.inputs.flatMap((k) => t.inputs[k]?.at ?? [])) ?? []);
+    if (t) for (const x of t.retries) this.retryFact(common, r, t, x, x.inputs[0] === 0 && !first ? before : null, observations[0]);
+    // The act begins at its first input: after retries that came first, on the screen right before that input.
+    const k0 = t?.act[0] ?? 0;
+    const actBefore = t && k0 > 0 ? this.inputShot(r, t, k0) : null;
+    const signals = [...(t?.signals ?? []), ...(first?.same ? (['repeated_input', 'first_input_no_reaction'] as const) : [])];
+    this.h.fact({
+      ...common,
+      sequenceFrom: r.finalFrom,
+      ...(skip.size ? { only: r.substeps.map((_, i) => i).filter((i) => !skip.has(i)) } : {}),
+      status: r.outcome.status === 'failed' ? 'failed' : 'ok',
+      zero: r.inputAt,
+      before: (actBefore ?? before).ref,
+      settle: r.settle,
+      outcome,
+      role: 'act',
+      signals: [...new Set(signals)],
+      beforeObservationId: actBefore ? null : (observations[0] ?? null),
       afterObservationId: observations[1] ?? null,
     });
+  }
+
+  /** One try of the act that got nowhere, as its own fact: from its first input to the screen before the next. */
+  private retryFact(
+    common: Omit<Parameters<SharedHands['fact']>[0], 'status' | 'zero' | 'before' | 'settle' | 'outcome'>,
+    r: ActRun,
+    t: TryPlan,
+    x: RetryTry,
+    before: Shot | null,
+    beforeObservationId: string | undefined,
+  ): void {
+    const i = x.inputs[0];
+    const last = x.inputs.at(-1);
+    const first = i === undefined ? undefined : t.inputs[i];
+    if (i === undefined || last === undefined || !first) return;
+    const end = last + 1;
+    const shot = before ?? this.inputShot(r, t, i);
+    const after = this.inputShot(r, t, end);
+    if (!shot || !after) return;
+    const done = x.inputs.every((k) => t.inputs[k]?.step.status === 'finished');
+    const endAt = t.inputs[end]?.inputAt ?? r.inputAt;
+    const settle: Settled =
+      x.reason === 'no_reaction'
+        ? this.noReaction(first.inputAt, endAt, after)
+        : this.cameBack(first.inputAt, first.firstReactionAt, endAt, after);
+    this.h.fact({
+      ...common,
+      only: x.inputs.flatMap((k) => t.inputs[k]?.at ?? []),
+      status: done ? 'ok' : 'failed',
+      zero: first.inputAt,
+      before: shot.ref,
+      settle,
+      outcome: 'inert',
+      role: 'retry',
+      retryReason: x.reason,
+      beforeObservationId: before ? (beforeObservationId ?? null) : null,
+    });
+  }
+
+  /** Nothing changed from the input at `zero` to the frame at `endAt`. */
+  private noReaction(zero: number, endAt: number, frame: Shot): Settled {
+    return {
+      result: 'no_reaction',
+      firstReactionMs: null,
+      settledMs: Math.max(0, Math.round(endAt - zero)),
+      frame,
+      quietMs: this.d.quietMs ?? SETTLE_QUIET_MS,
+    };
+  }
+
+  /** The screen changed after the input at `zero` and was back where it began by the frame at `endAt`. */
+  private cameBack(zero: number, reactedAt: number | null, endAt: number, frame: Shot): Settled {
+    const end = Math.max(0, Math.round(endAt - zero));
+    // Not watched within the grace period: the frame before the next input is the first look that showed it.
+    const first = reactedAt === null ? end : Math.min(end, Math.max(0, Math.round(reactedAt - zero)));
+    return {
+      result: 'settled',
+      firstReactionMs: first,
+      settledMs: end,
+      frame,
+      quietMs: this.d.quietMs ?? SETTLE_QUIET_MS,
+      ...(reactedAt === null ? { firstLookMs: end } : {}),
+    };
+  }
+
+  /**
+   * The screen right before input `k` of the split act (k = every input: the act's after frame), masked for the
+   * credentials the act typed before it, and stored. Null when the watch has no frame for it.
+   */
+  private inputShot(r: ActRun, t: TryPlan, k: number): Shot | null {
+    if (k >= t.inputs.length) return { png: r.after.png, ref: r.after.ref };
+    const input = t.inputs[k];
+    const png = input?.before;
+    if (!input || !png) return null;
+    const m = this.d.hands.maskActFrame(r.substeps, input.step.index, png);
+    const shot = { png: m.png, ref: imageRefFor(m.png, { masked: m.masked }) };
+    this.d.store(shot);
+    return shot;
   }
 
   /**
@@ -266,8 +389,42 @@ export class ActPipeline {
     return { reactedAt: o.firstReactionAt, changedAt: o.lastChangeAt ?? o.firstReactionAt };
   }
 
+  /**
+   * The final try's inputs split into the act and the tries that got nowhere (hands/tries.ts). A press the app ignored
+   * until the same target was pressed again, after the grace period, is reported as a second click.
+   */
+  private tries(r: Running, req: ActRequest): TryPlan | null {
+    const each = r.observed?.each ?? [];
+    if (req.browser || each.length < 2) return null;
+    const inputs = matchInputs(each, r.substeps, r.finalFrom);
+    if (!inputs) {
+      this.d.log?.(`act kept whole: its ${each.length} inputs don't line up with its sub-steps (${JSON.stringify(req.instruction)})`);
+      this.d.steps.count('tries_unmatched');
+      return null;
+    }
+    const plan = planTries(inputs, r.after.png, {
+      instruction: req.instruction,
+      graceMs: this.graceMs,
+      changed: (a, b) => classifyChange(pixelDiff(a, b)) !== 'none',
+    });
+    if (!plan.retries.length && !plan.signals.length) return null;
+    this.d.steps.count('tries_split', plan.retries.length ? 1 : 0);
+    const k = plan.ignored;
+    if (k !== null && !r.retried && r.change !== 'none' && this.graceMs > 0) {
+      // The app ignored the first press for the whole wait; the second press on the same target worked.
+      const next = plan.inputs[k + 1];
+      const png = next?.before;
+      if (next && png) {
+        const m = this.d.hands.maskActFrame(r.substeps, next.step.index, png);
+        r.firstTry = { png: m.png, ref: imageRefFor(m.png, { masked: m.masked }), substeps: next.at };
+        r.response = this.timing(r, 'second_click', null, true);
+      }
+    }
+    return plan;
+  }
+
   /** The settle wait from the act's after frame (hands.settle): the grace logic's result stays as it is. */
-  private async settled(r: Running, deepBefore: number): Promise<ActRun> {
+  private async settled(r: Running, deepBefore: number, req: ActRequest): Promise<ActRun> {
     const reacted = r.change !== 'none';
     const settle = await this.h.settle({
       zero: r.zero,
@@ -279,8 +436,9 @@ export class ActPipeline {
       deadline: r.windowStart + this.graceMs,
       ...(this.d.quietMs !== undefined ? { quietMs: this.d.quietMs } : {}),
     });
-    const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, reactedAt: _r, changedAt: _c, firstLookAt: _l, ...run } = r;
-    return { ...run, settle, inputAt: r.zero, refined: this.h.stats().deepLocates > deepBefore };
+    const tries = this.tries(r, req);
+    const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, reactedAt: _r, changedAt: _c, firstLookAt: _l, observed: _o, ...run } = r;
+    return { ...run, settle, inputAt: r.zero, refined: this.h.stats().deepLocates > deepBefore, tries };
   }
 
   private timing(
@@ -329,6 +487,8 @@ export class ActPipeline {
   private async retry(draft: StepDraft, r: Running, instruction: string, before: Shot): Promise<void> {
     r.retried = true;
     const firstAfter = r.quiet ?? { png: r.after.png, ref: r.after.ref };
+    const firstInputAt = r.zero;
+    const firstEnd = this.d.now();
     const acted = await this.h.act({ kind: 'instruction', text: instruction, deepLocate: true }, { timeoutMs: this.d.timeouts.act_ms });
     const second = acted.outcome;
     const offset = r.substeps.length;
@@ -341,6 +501,7 @@ export class ActPipeline {
     r.passedThrough = [...r.passedThrough, ...more.passed];
     r.refHash = more.refHash;
     r.outcome = { ...second, mapped: { ...second.mapped, substeps: r.substeps } };
+    r.observed = acted.observed ?? null;
     r.after = await this.h.look(this.d.timeouts.settle_ms, acted.inputAt);
     r.zero = acted.inputAt;
     r.afterAt = this.d.now();
@@ -361,6 +522,9 @@ export class ActPipeline {
     const same = secondClickTarget(r.substeps.slice(0, offset), r.substeps.slice(offset));
     r.response = this.timing(r, !same ? 'retry_elsewhere' : r.change !== 'none' ? 'second_click' : 'none', null, this.graceMs > 0);
     if (same) r.firstTry = { png: firstAfter.png, ref: firstAfter.ref, substeps: offset };
+    // The first try is a try of its own: a retry fact that a replay skips.
+    if (offset > 0)
+      r.firstAttempt = { inputAt: firstInputAt, endAt: firstEnd, after: firstAfter, reason: same ? 'no_reaction' : 'missed_target', same };
   }
 
   /** Intermediate route stop: one yes/no question instead of a full describe (vision cost rule 1). */

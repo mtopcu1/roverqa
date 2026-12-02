@@ -109,7 +109,9 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
           ? `Action done${a.summary ? `: ${a.summary}` : '.'}`
           : a.status === 'partial'
             ? `Action PARTLY done: ${a.error ?? ''}`
-            : `Action FAILED: ${a.error ?? 'unknown error'}`;
+            : a.status === 'infra_error'
+              ? `Action NOT DONE, the vision service refused: ${a.error ?? 'unknown error'}. Not a finding about the app.`
+              : `Action FAILED: ${a.error ?? 'unknown error'}`;
       const lines = [head];
       if (a.actions.length) lines.push(`Did: ${a.actions.join('; ')}`);
       if (a.passed_through.length) lines.push(`Passed through: ${a.passed_through.map(where).join(' → ')}`);
@@ -155,10 +157,17 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
     }
     case 'checklist':
       return renderChecklist(out as McpToolOutput<'checklist'>);
-    case 'done':
-      return (out as McpToolOutput<'done'>).acknowledged
-        ? 'Acknowledged. The mission is recorded as finished; end your turn.'
-        : 'Not acknowledged: this is a discovery session. It ends on its own schedule. Keep exploring areas you have not visited yet.';
+    case 'done': {
+      const d = out as McpToolOutput<'done'>;
+      if (d.acknowledged) return 'Acknowledged. The mission is recorded as finished; end your turn.';
+      if (d.missing_checks?.length)
+        return [
+          'Not acknowledged: the mission asks for checks you have not done yet:',
+          ...d.missing_checks.map((c) => `- ${c}`),
+          'Do them now (look at each place the goal names). If one cannot be done, call done() again and say why in the summary.',
+        ].join('\n');
+      return 'Not acknowledged: this is a discovery session. It ends on its own schedule. Keep exploring areas you have not visited yet.';
+    }
     default:
       return JSON.stringify(out);
   }

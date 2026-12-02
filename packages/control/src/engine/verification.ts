@@ -63,6 +63,8 @@ const JOB_END: Partial<Record<Job['status'], RoundEndedRequest['job_end']>> = {
   completed: 'completed',
   failed: 'failed',
   cancelled: 'cancelled',
+  // A model service refused: the round ended without a verdict, its attempts say infra_error.
+  blocked: 'failed',
 };
 
 /** The engine's verification while it is enabled, `fallback` (the layered one by default) for everything else. */

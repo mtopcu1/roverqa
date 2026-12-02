@@ -44,7 +44,7 @@ import {
   UncertainPair,
 } from './model/map.js';
 import { ProjectRuleset, TestRuleRequest, TestRuleResponse, UpdateRulesetRequest } from './model/ruleset.js';
-import { Agent, AgentSession, Job, JobKind, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
+import { Agent, AgentSession, Job, JobKind, RUN_CONTROL_ROUTES, Run, RunMetrics, RunStatus, Step } from './model/runs.js';
 import {
   BrainCheck,
   ControlMetrics,
@@ -697,16 +697,7 @@ export const API_ROUTES = [
     params: P.run,
     response: RunDetail,
   },
-  {
-    method: 'post',
-    path: v1('/runs/{run_id}/stop'),
-    operationId: 'stopRun',
-    summary: 'Graceful stop of all jobs in the run',
-    tag: 'runs',
-    params: P.run,
-    body: named('StopRunRequest', z.object({ reason: z.string().default('manual stop') })),
-    response: Run,
-  },
+  ...RUN_CONTROL_ROUTES,
   {
     method: 'get',
     path: v1('/runs/{run_id}/metrics'),

@@ -45,6 +45,7 @@ const newEndpoint = (n: number): VisionEndpoint => ({
   fallback_endpoint_id: null,
   request_timeout_ms: 180_000,
   keep_warm: true,
+  min_balance_usd: 1,
 });
 
 /** Editor for one endpoint (`endpointId` null = a new one), in Settings, Health and the setup wizard. */
@@ -172,6 +173,15 @@ function EndpointFields({
               value={ep.max_context_tokens}
               onChange={(v) => set('max_context_tokens', v ?? MIN_VISION_CONTEXT_TOKENS)}
               hint={`≥ ${MIN_VISION_CONTEXT_TOKENS} required, ${RECOMMENDED_VISION_CONTEXT_TOKENS} recommended`}
+            />
+            <NumField
+              label="Minimum balance (USD)"
+              path={`${at}.min_balance_usd`}
+              min={0}
+              step={0.5}
+              value={ep.min_balance_usd}
+              onChange={(v) => set('min_balance_usd', v ?? 0)}
+              hint="Launch warns below it; at 0 or less, the run is refused. Only for providers that report a balance."
             />
             <Field
               label="Fallback endpoint"

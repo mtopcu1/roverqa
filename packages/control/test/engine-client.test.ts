@@ -3,7 +3,13 @@
 // and answers checked against the contract. A fake engine served through fetch; no sockets.
 import type { EngineSettings } from '@roverqa/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { EngineCallError, EngineClient, type EngineClientOptions, HELLO_REFRESH_MS } from '../src/engine/client.js';
+import {
+  ENGINE_ROUND_JUDGING_MAX_MS,
+  EngineCallError,
+  EngineClient,
+  type EngineClientOptions,
+  HELLO_REFRESH_MS,
+} from '../src/engine/client.js';
 import { ManualClock } from '../src/util/clock.js';
 import { FakeEngine, sampleFact } from './helpers/fake-engine.js';
 
@@ -339,5 +345,56 @@ describe('engine client: renewing the hello', () => {
     clock.advance(HELLO_REFRESH_MS);
     const r = await c.check();
     expect(r.capabilities).toEqual(['action_facts', 'leads', 'warning_dismiss']);
+  });
+});
+
+describe('engine client: judging a round', () => {
+  const round = { strategy: 0, job_id: 'job_round0001', job_end: 'completed' as const, ended_at: '2026-12-01T10:00:00.000Z' };
+  beforeEach(() => {
+    engine.plans.set('plan-1', { req: {} as never, plan: { id: 'plan-1' } as never, attempts: [], rounds: [] });
+    engine.nextFor = () => ({ next: 'run_strategy', strategy: 1 });
+  });
+
+  it('an engine with round_status judges in the background: control polls the status after the wait it asks for', async () => {
+    engine.capabilities = [...engine.capabilities, 'round_status'];
+    engine.judgingPolls = 3;
+    engine.pollAfterMs = 1_500;
+    const next = await client().roundEnded('plan-1', round);
+    expect(next).toEqual({ next: 'run_strategy', strategy: 1 });
+    expect(engine.plans.get('plan-1')!.rounds[0]).toMatchObject({ accept_judging: true });
+    expect(engine.paths().filter((p) => p.includes('/rounds'))).toEqual([
+      'POST /plans/plan-1/rounds',
+      'GET /plans/plan-1/rounds/0',
+      'GET /plans/plan-1/rounds/0',
+      'GET /plans/plan-1/rounds/0',
+    ]);
+    expect(sleeps).toEqual([1_500, 1_500, 1_500]);
+  });
+
+  it('an older engine is never sent accept_judging and answers the round itself', async () => {
+    engine.judgingPolls = 3;
+    expect(await client().roundEnded('plan-1', round)).toEqual({ next: 'run_strategy', strategy: 1 });
+    expect(engine.plans.get('plan-1')!.rounds[0]!.accept_judging).toBeUndefined();
+  });
+
+  it('a round slower than the other calls gets round_timeout_ms instead of the client timeout', async () => {
+    settings = { ...settings, round_timeout_ms: 10_000 };
+    const c = client({ timeoutMs: 20, attempts: 1 });
+    await c.hello();
+    engine.failOn = /\/rounds/;
+    engine.slowMs = 60;
+    expect(await c.roundEnded('plan-1', round)).toEqual({ next: 'run_strategy', strategy: 1 });
+    // Any other call still has the client timeout.
+    engine.failOn = /^\/leads/;
+    expect((await err(c.leads('prj_a', null))).code).toBe('timeout');
+  });
+
+  it('a round still judging after ENGINE_ROUND_JUDGING_MAX_MS is a timeout', async () => {
+    engine.capabilities = [...engine.capabilities, 'round_status'];
+    engine.judgingPolls = 1_000;
+    engine.pollAfterMs = 60_000;
+    const e = await err(client().roundEnded('plan-1', round));
+    expect(e.code).toBe('timeout');
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(ENGINE_ROUND_JUDGING_MAX_MS);
   });
 });

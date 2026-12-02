@@ -156,7 +156,7 @@ describe('job runner against a mock control', () => {
     await client.close();
   });
 
-  it('fails the job with what to do next when claude is not logged in (no Claude token)', async () => {
+  it('blocks the job with what to do next when claude is not logged in (a brain auth refusal)', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-nologin-'));
     const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
     const link: ControlLink = {
@@ -182,11 +182,15 @@ describe('job runner against a mock control', () => {
       env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
     });
     const r = await runner.run();
-    expect(r).toMatchObject({ status: 'failed', steps: 0 });
+    expect(r).toMatchObject({ status: 'blocked', steps: 0, infra: { service: 'brain', kind: 'auth' } });
     expect(r.detail).toContain('Claude token missing or invalid');
     expect(r.detail).toContain('Not logged in');
     expect(r.detail).toContain('CLAUDE_CODE_OAUTH_TOKEN');
-    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed', detail: r.detail });
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({
+      status: 'blocked',
+      detail: r.detail,
+      infra_error: { service: 'brain', kind: 'auth' },
+    });
   });
   it('fails fast, before the browser or the app reset, when the agent has no Claude CLI', async () => {
     const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
@@ -254,7 +258,7 @@ describe('job runner against a mock control', () => {
       vision: new VisionClient(a.vision.insight),
       env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
     }).run();
-    expect(r.status).toBe('failed');
+    expect(r.status).toBe('blocked');
     expect(logs).toContainEqual({ level: 'warn', message: 'claude: Error: the MCP server exited (code 1)', jobId: a.job.id });
   });
   it("forwards control's own RPC errors and refusals to control's log", () => {
@@ -352,7 +356,9 @@ describe('job runner against a mock control', () => {
       env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
     });
     const r = await runner.run();
-    expect(r.status).toBe('failed');
+    // A vision endpoint that refuses connections (a network failure) blocks the job: the app is not at fault.
+    expect(r.status).toBe('blocked');
+    expect(r.infra).toMatchObject({ service: 'vision', kind: 'network', http_status: null });
     expect(r.detail).toContain(`vision endpoint ${a.vision.insight.name} failing: fetch failed`);
   });
   it('after real steps, a brain that keeps failing says how far it got, not that it made no move', async () => {
@@ -383,7 +389,7 @@ describe('job runner against a mock control', () => {
     expect(r.detail).not.toMatch(/made no move/);
   });
 
-  it('fails the job when Claude hits its usage limit mid-job, instead of reporting a clean run', async () => {
+  it('blocks the job when Claude hits its usage limit mid-job (a brain budget refusal), instead of reporting a clean run', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-usage-limit-'));
     const sent: { type: string; payload: { status?: string; detail?: string | null } }[] = [];
     const link: ControlLink = {
@@ -408,9 +414,14 @@ describe('job runner against a mock control', () => {
       env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
     });
     const r = await runner.run();
-    expect(r).toMatchObject({ status: 'failed', steps: 1 });
+    expect(r).toMatchObject({ status: 'blocked', steps: 1 });
+    // The reset time the CLI gave becomes the refusal's retry_at.
+    expect(r.infra).toMatchObject({ service: 'brain', kind: 'budget', retry_at: new Date(1796097600 * 1000).toISOString() });
     expect(r.detail).toMatch(/^Claude usage limit reached/);
-    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({ status: 'failed' });
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)!.payload).toMatchObject({
+      status: 'blocked',
+      infra_error: { kind: 'budget' },
+    });
   });
 
   it('records the brain usage of a part that is stopped before it sends a result', async () => {

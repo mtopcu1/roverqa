@@ -64,6 +64,8 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   startRun: ['listRuns'],
   splitChangelog: [],
   stopRun: ['listRuns', 'getRun'],
+  resumeRun: ['listRuns', 'getRun', ...HEALTH],
+  preflightRun: [],
   commandAgent: ['listAgents'],
 
   // Resolving or reopening a pair writes a correction, so the corrections list changes too.

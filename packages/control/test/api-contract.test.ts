@@ -296,6 +296,9 @@ describe('API contract', () => {
     expect(await op('listJobSessions', `/api/v1/jobs/${detail.jobs[0].id}/sessions`)).toEqual([]);
     expect((await op('listJobSessions', '/api/v1/jobs/job_run1a/sessions')).map((s: { index: number }) => s.index)).toEqual([1, 2]);
     await op('listJobSessions', '/api/v1/jobs/job_nothere1/sessions', { expect: 404 });
+    // The test endpoint has no balance endpoint: unknown, which never blocks. A run that isn't held can't be resumed.
+    expect(await op('preflightRun', `/api/v1/projects/${P}/runs/preflight`)).toMatchObject({ ok: true, checks: [{ status: 'unknown' }] });
+    await op('resumeRun', `/api/v1/runs/${run.id}/resume`, { expect: 409 });
     const stopped = await op('stopRun', `/api/v1/runs/${run.id}/stop`, { body: {} });
     expect(stopped.status).toBe('cancelled');
     expect((await op('getRun', `/api/v1/runs/${run.id}`)).jobs.every((j: { status: string }) => j.status === 'cancelled')).toBe(true);

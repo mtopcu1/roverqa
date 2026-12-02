@@ -8,7 +8,8 @@
 //   (capabilities) is never older than that,
 // - sends the bearer token that `token_ref` resolves to on control, read on every call so a rotated secret applies at
 //   once (the value is never logged),
-// - is cut off after a timeout,
+// - is cut off after a timeout (10 s; a round's judging gets `round_timeout_ms`, and an engine with `round_status`
+//   judges in the background while control polls),
 // - is retried with backoff on a network error, a timeout, 429 and 5xx (honouring Retry-After),
 // - goes through a circuit breaker: after a run of failed calls the engine is left alone for a cool-down, then one
 //   call tries it again.
@@ -17,6 +18,7 @@ import {
   ActEffectList,
   type ActionFact,
   type CreatePlanRequest,
+  DEFAULT_ENGINE_ROUND_TIMEOUT_MS,
   ElementDetail,
   ElementList,
   ENGINE_API_PREFIX,
@@ -51,6 +53,7 @@ import {
   Revisit,
   RevisitList,
   type RoundEndedRequest,
+  RoundStatus,
   type RouteEdgeBroken,
   type RulesetSettings,
   RulesetSettingsAck,
@@ -166,7 +169,12 @@ interface Call<T> {
   response: z.ZodType<T>;
   /** Skip the breaker and retries: the health probe sees the engine as it is. */
   probe?: boolean;
+  /** This call's timeout instead of the client's. */
+  timeoutMs?: number;
 }
+
+/** Longest control waits for a round the engine judges in the background, its polls included. */
+export const ENGINE_ROUND_JUDGING_MAX_MS = 30 * 60_000;
 
 /** How often the hello is renewed while the engine keeps answering: a capability it adds shows up within this. */
 export const HELLO_REFRESH_MS = 5 * 60_000;
@@ -258,8 +266,33 @@ export class EngineClient {
     return this.call({ method: 'POST', path: `/plans/${enc(planId)}/attempts`, body: attempt, response: Ok }).then(() => {});
   }
 
-  roundEnded(planId: string, req: RoundEndedRequest): Promise<PlanNextStep> {
-    return this.call({ method: 'POST', path: `/plans/${enc(planId)}/rounds`, body: req, response: PlanNextStep });
+  /** How long one round call (or poll) may take: judging reads every attempt's frames. */
+  private roundTimeoutMs(): number {
+    return this.o.settings().round_timeout_ms ?? DEFAULT_ENGINE_ROUND_TIMEOUT_MS;
+  }
+
+  /**
+   * The round ended: what next. An engine with `round_status` may answer `judging` at once; control then polls the
+   * round's status (after the `poll_after_ms` it asks for) until it is judged, at most ENGINE_ROUND_JUDGING_MAX_MS.
+   */
+  async roundEnded(planId: string, req: RoundEndedRequest): Promise<PlanNextStep> {
+    const timeoutMs = this.roundTimeoutMs();
+    const path = `/plans/${enc(planId)}/rounds`;
+    // What the engine offers decides the request: agree on it first.
+    await this.hello();
+    if (!this.serves('round_status')) return this.call({ method: 'POST', path, body: req, response: PlanNextStep, timeoutMs });
+    const until = this.now() + ENGINE_ROUND_JUDGING_MAX_MS;
+    let status = await this.call({ method: 'POST', path, body: { ...req, accept_judging: true }, response: RoundStatus, timeoutMs });
+    while (status.next === 'judging') {
+      if (this.now() + status.poll_after_ms > until)
+        throw new EngineCallError(
+          'timeout',
+          `round ${req.strategy} of plan ${planId}: not judged within ${ENGINE_ROUND_JUDGING_MAX_MS} ms`,
+        );
+      await this.sleep(status.poll_after_ms);
+      status = await this.call({ method: 'GET', path: `${path}/${req.strategy}`, response: RoundStatus, timeoutMs });
+    }
+    return status;
   }
 
   report(planId: string): Promise<VerifyReport> {
@@ -486,7 +519,8 @@ export class EngineClient {
     if (version !== null) headers[ENGINE_CONTRACT_HEADER] = String(version);
     if (c.body !== undefined) headers['content-type'] = 'application/json';
     const ctl = new AbortController();
-    const timer = setTimeout(() => ctl.abort(), this.timeoutMs);
+    const timeoutMs = c.timeoutMs ?? this.timeoutMs;
+    const timer = setTimeout(() => ctl.abort(), timeoutMs);
     let res: Response;
     try {
       res = await this.o.fetch(joinUrl(baseUrl, c.path), {
@@ -497,7 +531,7 @@ export class EngineClient {
         redirect: 'error',
       });
     } catch (e) {
-      if (ctl.signal.aborted) throw new EngineCallError('timeout', `${c.method} ${c.path}: no answer within ${this.timeoutMs} ms`);
+      if (ctl.signal.aborted) throw new EngineCallError('timeout', `${c.method} ${c.path}: no answer within ${timeoutMs} ms`);
       throw new EngineCallError('network', `${c.method} ${c.path}: ${errorMessage(e)}`);
     } finally {
       clearTimeout(timer);

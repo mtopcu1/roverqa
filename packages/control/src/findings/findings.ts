@@ -261,8 +261,8 @@ export class Findings {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO repro_attempts (id, finding_id, job_id, started_at, ended_at, outcome, failed_at_step, vision_check_json,
-           attempt_index, mode, note, purpose, response_json, reason)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           attempt_index, mode, note, purpose, response_json, reason, infra_error_json)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         a.id,
@@ -280,6 +280,7 @@ export class Findings {
         this.flow.isLayerJob?.(a.job_id) && !VERIFYING.has(this.get(findingId).status) ? 'shorten' : 'confirm',
         a.response ? json(a.response) : null,
         a.reason ?? null,
+        a.infra_error ? json(a.infra_error) : null,
       );
     const f = this.get(findingId);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });

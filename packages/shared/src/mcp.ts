@@ -67,7 +67,8 @@ export const MCP_TOOLS = {
       instruction: z.string().min(1).describe('What to do, in plain language. Include exact text to type.'),
     }),
     output: z.object({
-      status: z.enum(['ok', 'failed', 'partial']),
+      /** `infra_error`: the vision service refused; nothing is known about the app, and the job is ending. */
+      status: z.enum(['ok', 'failed', 'partial', 'infra_error']),
       summary: z.string().nullable(),
       error: z.string().nullable(),
       /** Atomic actions Midscene performed, in order ("Tap 'Save'", "Input 'abc' into 'Name'"). */
@@ -217,7 +218,14 @@ export const MCP_TOOLS = {
   done: {
     description: 'Declare the mission finished (mission mode only) with a short summary.',
     input: z.object({ outcome: z.enum(['completed', 'blocked', 'gave_up']), summary: z.string().min(1) }),
-    output: z.object({ acknowledged: z.boolean() }),
+    output: z.object({
+      acknowledged: z.boolean(),
+      /**
+       * Not acknowledged in a mission: checks the mission's goal asks for that the session has not done yet. Do them,
+       * or call done() again with a summary that says why each could not be done. Missing = none.
+       */
+      missing_checks: z.array(z.string()).optional(),
+    }),
   },
 } as const;
 

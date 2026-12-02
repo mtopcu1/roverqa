@@ -2,6 +2,7 @@ import type { Agent, FindingSummary, Persona, Step } from '@roverqa/shared';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { EngineCostCard } from '../components/EngineCostCard.js';
+import { RunHold } from '../components/RunHold.js';
 import { Badge, Card, ErrorNote, Kpi, OfflineToggle, PageHead, QueryState, RowLink, Table } from '../components/ui.js';
 import {
   agentBadge,
@@ -76,7 +77,7 @@ export function Overview() {
         sub={sub}
         actions={
           // New runs start from the sidebar's Launch button; this page only stops the current one, while it runs.
-          current?.status === 'running' && (
+          (current?.status === 'running' || current?.status === 'paused') && (
             <button
               type="button"
               className="btn"
@@ -89,7 +90,7 @@ export function Overview() {
         }
       />
       <ErrorNote error={stopRun.error} />
-
+      <RunHold run={current} />
       <QueryState q={[runsQ, agentsQ, findings, map, project]} what="the overview">
         <div className="kpis">
           <Kpi

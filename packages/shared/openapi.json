@@ -2000,6 +2000,90 @@
         }
       }
     },
+    "/api/v1/runs/{run_id}/resume": {
+      "post": {
+        "operationId": "resumeRun",
+        "summary": "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^run_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/runs/preflight": {
+      "post": {
+        "operationId": "preflightRun",
+        "summary": "Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPreflight"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{run_id}/metrics": {
       "get": {
         "operationId": "getRunMetrics",
@@ -5350,6 +5434,25 @@
                 "type": "null"
               }
             ]
+          },
+          "role": {
+            "$ref": "#/components/schemas/FactRole"
+          },
+          "retry_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetryReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FactSignal"
+            }
           }
         },
         "required": [
@@ -6251,6 +6354,16 @@
                     "type": [
                       "string",
                       "null"
+                    ]
+                  },
+                  "infra_error": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/InfraError"
+                      },
+                      {
+                        "type": "null"
+                      }
                     ]
                   }
                 },
@@ -7363,7 +7476,8 @@
                 "enum": [
                   "ok",
                   "failed",
-                  "partial"
+                  "partial",
+                  "infra_error"
                 ]
               },
               "summary": {
@@ -8229,6 +8343,53 @@
           "description",
           "unchanged",
           "step_seq"
+        ],
+        "additionalProperties": false
+      },
+      "BudgetCheck": {
+        "type": "object",
+        "properties": {
+          "endpoint_id": {
+            "type": "string",
+            "pattern": "^vep_[0-9A-Za-z]{4,40}$"
+          },
+          "endpoint_name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "warn",
+              "fail",
+              "unknown"
+            ]
+          },
+          "balance_usd": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "min_balance_usd": {
+            "type": "number",
+            "minimum": 0
+          },
+          "detail": {
+            "type": "string"
+          },
+          "checked_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "endpoint_id",
+          "endpoint_name",
+          "status",
+          "balance_usd",
+          "min_balance_usd",
+          "detail",
+          "checked_at"
         ],
         "additionalProperties": false
       },
@@ -10750,7 +10911,8 @@
           "elements",
           "revisits",
           "usage",
-          "ruleset"
+          "ruleset",
+          "round_status"
         ]
       },
       "EngineCost": {
@@ -11216,7 +11378,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage, ruleset. Others are ignored."
+            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage, ruleset, round_status. Others are ignored."
           }
         },
         "required": [
@@ -11741,6 +11903,11 @@
                 "type": "null"
               }
             ]
+          },
+          "round_timeout_ms": {
+            "type": "integer",
+            "minimum": 10000,
+            "maximum": 1800000
           }
         },
         "required": [
@@ -12251,6 +12418,28 @@
           "credential_refs"
         ],
         "additionalProperties": false
+      },
+      "FactRole": {
+        "type": "string",
+        "enum": [
+          "act",
+          "retry"
+        ]
+      },
+      "FactSignal": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "repeated_input",
+              "first_input_no_reaction"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
       },
       "FactTimings": {
         "type": "object",
@@ -13907,7 +14096,8 @@
           "target",
           "github",
           "embedder",
-          "engine"
+          "engine",
+          "queue"
         ]
       },
       "HealthReport": {
@@ -15548,6 +15738,81 @@
         ],
         "additionalProperties": false
       },
+      "InfraError": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "$ref": "#/components/schemas/InfraService"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InfraErrorKind"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 100,
+                "maximum": 599
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider_message": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "retry_at": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "service",
+          "kind",
+          "http_status",
+          "provider_message",
+          "endpoint",
+          "retry_at",
+          "at"
+        ],
+        "additionalProperties": false
+      },
+      "InfraErrorKind": {
+        "type": "string",
+        "enum": [
+          "budget",
+          "auth",
+          "rate_limit",
+          "server",
+          "timeout",
+          "network"
+        ]
+      },
+      "InfraService": {
+        "type": "string",
+        "enum": [
+          "vision",
+          "brain"
+        ]
+      },
       "IngestFactsRequest": {
         "type": "object",
         "properties": {
@@ -15903,6 +16168,16 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "infra_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InfraError"
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -16315,7 +16590,8 @@
           "stopping",
           "completed",
           "failed",
-          "cancelled"
+          "cancelled",
+          "blocked"
         ]
       },
       "Lead": {
@@ -18128,7 +18404,8 @@
                   "not_reproduced",
                   "inconclusive",
                   "path_failed",
-                  "error"
+                  "error",
+                  "infra_error"
                 ]
               },
               {
@@ -19989,8 +20266,19 @@
                   "not_reproduced",
                   "inconclusive",
                   "path_failed",
-                  "error"
+                  "error",
+                  "infra_error"
                 ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "infra_error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InfraError"
               },
               {
                 "type": "null"
@@ -20822,6 +21110,22 @@
         ],
         "additionalProperties": false
       },
+      "RetryReason": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "no_reaction",
+              "undone",
+              "missed_target"
+            ]
+          },
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          }
+        ]
+      },
       "Revisit": {
         "type": "object",
         "properties": {
@@ -21055,6 +21359,9 @@
           },
           "ended_at": {
             "$ref": "#/components/schemas/Timestamp"
+          },
+          "accept_judging": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -21064,6 +21371,65 @@
           "ended_at"
         ],
         "additionalProperties": false
+      },
+      "RoundStatus": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "run_strategy"
+              },
+              "strategy": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "next",
+              "strategy"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "done"
+              },
+              "report": {
+                "$ref": "#/components/schemas/VerifyReport"
+              }
+            },
+            "required": [
+              "next",
+              "report"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "next": {
+                "type": "string",
+                "const": "judging"
+              },
+              "poll_after_ms": {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 60000
+              }
+            },
+            "required": [
+              "next",
+              "poll_after_ms"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "RouteEdgeBroken": {
         "type": "object",
@@ -21764,7 +22130,8 @@
                   "timeout",
                   "manual_stop",
                   "usage_cap",
-                  "error"
+                  "error",
+                  "infra_error"
                 ]
               },
               {
@@ -21776,6 +22143,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/RunReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "queue_hold": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunQueueHold"
               },
               {
                 "type": "null"
@@ -22279,6 +22656,66 @@
         "required": [
           "items",
           "page"
+        ],
+        "additionalProperties": false
+      },
+      "RunPreflight": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BudgetCheck"
+            }
+          }
+        },
+        "required": [
+          "ok",
+          "checks"
+        ],
+        "additionalProperties": false
+      },
+      "RunQueueHold": {
+        "type": "object",
+        "properties": {
+          "since": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "job_id": {
+            "type": "string",
+            "pattern": "^job_[0-9A-Za-z]{4,40}$"
+          },
+          "infra_error": {
+            "$ref": "#/components/schemas/InfraError"
+          },
+          "last_preflight_at": {
+            "default": null,
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_preflight": {
+            "default": null,
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "since",
+          "job_id",
+          "infra_error",
+          "last_preflight_at",
+          "last_preflight"
         ],
         "additionalProperties": false
       },
@@ -24445,7 +24882,8 @@
                 "enum": [
                   "ok",
                   "failed",
-                  "partial"
+                  "partial",
+                  "infra_error"
                 ]
               },
               "summary": {
@@ -24458,6 +24896,16 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "infra_error": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/InfraError"
+                  },
+                  {
+                    "type": "null"
+                  }
                 ]
               },
               "verification": {
@@ -28129,6 +28577,7 @@
               "deadline",
               "app_unavailable",
               "conflict",
+              "infra_error",
               "error"
             ]
           },
@@ -28650,6 +29099,11 @@
           "keep_warm": {
             "default": true,
             "type": "boolean"
+          },
+          "min_balance_usd": {
+            "default": 1,
+            "type": "number",
+            "minimum": 0
           }
         },
         "required": [
@@ -28665,7 +29119,8 @@
           "thinking",
           "fallback_endpoint_id",
           "request_timeout_ms",
-          "keep_warm"
+          "keep_warm",
+          "min_balance_usd"
         ],
         "additionalProperties": false
       },
@@ -28758,6 +29213,11 @@
           "keep_warm": {
             "default": true,
             "type": "boolean"
+          },
+          "min_balance_usd": {
+            "default": 1,
+            "type": "number",
+            "minimum": 0
           }
         },
         "required": [
@@ -28903,7 +29363,8 @@
               "app_instance",
               "vision_busy",
               "verification_reserve",
-              "usage_cap"
+              "usage_cap",
+              "run_held"
             ]
           },
           "detail": {

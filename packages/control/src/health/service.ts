@@ -6,6 +6,7 @@ import { errorMessage } from '@roverqa/shared';
 import { secretName } from '../credentials/refs.js';
 import type { EngineCheck } from '../engine/client.js';
 import type { EventBus } from '../events.js';
+import { checkQueue, type QueueHolds } from '../runs/queue-hold.js';
 import type { RawStore } from '../store/raw.js';
 import { one, upsert } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
@@ -31,7 +32,12 @@ import { checkCapabilities, checkContract, checkEngine, checkPerception, type En
 import { checkWarmPool, hasWarmPoolRow, type WarmPoolDeps } from './checks-warm.js';
 
 /** What the health checks read: every check's deps, the engine row's included. */
-export type HealthDeps = CheckDeps & EngineCheckDeps & WarmPoolDeps;
+export type HealthDeps = CheckDeps &
+  EngineCheckDeps &
+  WarmPoolDeps & {
+    /** Runs whose queue is held after a budget or auth refusal: the Queue row (runs/queue-hold.ts). */
+    holds?: Pick<QueueHolds, 'held'>;
+  };
 
 /**
  * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
@@ -129,7 +135,8 @@ export class HealthService {
     d.secrets.onWrite = (name) => this.secretWritten(name);
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
-      const outcome = e.type === 'job.updated' && e.job.status === 'failed' ? (e.job.outcome_summary ?? '') : '';
+      const ended = e.type === 'job.updated' && (e.job.status === 'failed' || e.job.status === 'blocked');
+      const outcome = ended ? (e.job.outcome_summary ?? '') : '';
       if (e.type === 'job.updated' && BRAIN_AUTH_FAILURE.test(outcome)) this.noteBrainFailure(outcome, e.job.id);
       else if (e.type === 'job.updated' && (BRAIN_USAGE_LIMIT.test(outcome) || BRAIN_RATE_LIMIT.test(outcome)))
         this.noteBrainLimit(outcome, e.job.id);
@@ -295,6 +302,7 @@ export class HealthService {
       ...(hasWarmPoolRow(this.d)
         ? [{ id: 'hosts:warm', kind: 'hosts' as const, name: 'Warm pool', run: () => checkWarmPool(this.d) }]
         : []),
+      ...(this.d.holds ? [{ id: 'queue', kind: 'queue' as const, name: 'Queue', run: () => checkQueue(this.d.holds!) }] : []),
       // A disabled engine has no rows: an install without one looks exactly as before.
       ...(this.d.engine?.().enabled ? this.engineDefs() : []),
     ];

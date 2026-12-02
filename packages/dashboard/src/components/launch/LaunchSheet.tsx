@@ -28,6 +28,7 @@ import {
 import { runTag } from '../../data/run-number.js';
 import { Badge, chipToggle, ErrorNote, LoadError } from '../ui.js';
 import { useModal } from '../useModal.js';
+import { BudgetNotice } from './Budget.js';
 import { SlotLegend, Squares, useCapacity } from './Capacity.js';
 import type { LaunchRequest } from './open.js';
 
@@ -212,8 +213,8 @@ export function LaunchSheet({ request, onClose }: { request: LaunchRequest; onCl
               </details>
             </>
           )}
+          <BudgetNotice projectId={projectId} />
         </div>
-
         <footer className="sheet-foot">
           <div className="sheet-foot-info">
             <span className="row">

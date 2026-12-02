@@ -1,11 +1,12 @@
 // Log the lifecycle of runs and jobs from the live events control already publishes, so every path that starts,
 // requeues, fails or ends one is covered without a log call at each site. Field names stay stable across components
 // (run_id, job_id, agent_id, project_id) so one grep finds a job in control, host and agent logs.
+
 import type { Job, Logger, Run } from '@roverqa/shared';
+import { isTerminalJobStatus } from '@roverqa/shared';
 import type { EventBus } from '../events.js';
 
 const RUN_DONE = new Set<Run['status']>(['completed', 'failed', 'cancelled']);
-const JOB_DONE = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 
 export function logLifecycle(bus: EventBus, log: Logger, jobsOfRun: (runId: string) => number): () => void {
   const runs = new Map<string, Run['status']>();
@@ -33,9 +34,10 @@ export function logLifecycle(bus: EventBus, log: Logger, jobsOfRun: (runId: stri
       const j = e.job;
       const prev = jobs.get(j.id);
       const ids = { job_id: j.id, run_id: j.run_id, project_id: j.project_id, kind: j.kind };
-      if (JOB_DONE.has(j.status)) {
+      if (isTerminalJobStatus(j.status)) {
         jobs.delete(j.id);
-        if (j.status === 'failed') log('warn', 'job failed', { ...ids, agent_id: j.agent_id, outcome: j.outcome_summary });
+        if (j.status === 'failed' || j.status === 'blocked')
+          log('warn', `job ${j.status}`, { ...ids, agent_id: j.agent_id, outcome: j.outcome_summary });
         return;
       }
       if (j.status === 'queued' && prev !== undefined && prev !== 'queued') log('info', 'job requeued', { ...ids, from: prev });

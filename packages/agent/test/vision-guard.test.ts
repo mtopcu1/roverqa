@@ -75,10 +75,10 @@ describe('Rover vision client', () => {
         }) as typeof fetch,
         async () => {},
       );
-    await expect(always(429).call(Buffer.from('png'), 'q')).rejects.toThrow('vision endpoint 429');
+    await expect(always(429).call(Buffer.from('png'), 'q')).rejects.toThrow('vision rate limit (429)');
     expect(calls).toBe(1 + VISION_RETRY_WAITS_MS.length);
     calls = 0;
-    await expect(always(401).call(Buffer.from('png'), 'q')).rejects.toThrow('vision endpoint 401');
+    await expect(always(401).call(Buffer.from('png'), 'q')).rejects.toThrow('vision auth (401)');
     expect(calls).toBe(1);
   });
 

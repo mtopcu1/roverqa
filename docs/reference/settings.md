@@ -391,6 +391,7 @@ Every field of the global settings (`GET /api/v1/settings`, **Settings** in the 
 | `vision_endpoints[].max_context_tokens` | `integer` | `32768` |
 | `vision_endpoints[].max_image.height` | `integer` | `1080` |
 | `vision_endpoints[].max_image.width` | `integer` | `1920` |
+| `vision_endpoints[].min_balance_usd` | `number` | `1` |
 | `vision_endpoints[].model` | `string` | required |
 | `vision_endpoints[].name` | `string` | required |
 | `vision_endpoints[].request_timeout_ms` | `integer` | `180000` |

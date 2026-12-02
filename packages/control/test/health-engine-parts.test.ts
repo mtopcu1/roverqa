@@ -50,7 +50,7 @@ describe('engine part rows', () => {
     // The fake engine offers the older set: what it leaves out is said, not a fault.
     const caps = row('engine:capabilities');
     expect(caps).toMatchObject({ status: 'ok' });
-    expect(caps?.detail).toContain("doesn't offer effects, elements, revisits, usage: control does without them");
+    expect(caps?.detail).toContain("doesn't offer effects, elements, revisits, usage, round_status: control does without them");
   });
 
   it('each part row has its own Test', async () => {

@@ -8,6 +8,7 @@
 import { z } from 'zod';
 import { ImageRef, id, named, Timestamp, Viewport } from '../common.js';
 import { ReproStep } from '../model/findings.js';
+import { InfraError } from '../model/infra.js';
 import { ElementIdentity, FactTimings } from './action-fact.js';
 import { EngineId, isKnown, openEnum } from './open.js';
 import { FreshStartMethod, VERIFY_CONDITION_KINDS, VerifyStrategyKind } from './verify-plan.js';
@@ -20,7 +21,8 @@ export type VerifyVerdict = z.infer<typeof VerifyVerdict>;
  * Why, as a code. `confirmed` goes with reproduced, `partial` with flaky, `symptom_absent` with not_reproduced; the
  * rest are the reasons a replay could not decide: the path broke, the app was on another screen (or in another state)
  * before the trigger, the job was lost, the host was too busy to measure, the deadline passed, the app didn't come up,
- * the measurement and the vision check disagreed, or an error.
+ * the measurement and the vision check disagreed, a model service refused (`infra_error`: budget, auth, rate limit,
+ * outage; the attempt's `infra_error` says which), or an error.
  *
  * Open: a code this build doesn't know reads as `error`, and the code as sent is kept in `reason_code_raw`.
  */
@@ -35,6 +37,7 @@ export const VERIFY_REASON_CODES = [
   'deadline',
   'app_unavailable',
   'conflict',
+  'infra_error',
   'error',
 ] as const;
 export const VerifyReasonCode = named('VerifyReasonCode', openEnum(VERIFY_REASON_CODES));
@@ -112,8 +115,12 @@ export const VerifyAttempt = named(
       evidence: z.object({ before: ImageRef.nullable(), after: ImageRef.nullable(), frames: z.array(ImageRef).default([]) }),
       /** 1-minute load average per CPU while measuring. */
       host_load: z.number().nonnegative().nullable(),
+      /** Reason `infra_error`: the refusal (the attempt is inconclusive). Missing otherwise. */
+      infra_error: InfraError.nullable().optional(),
     })
     .superRefine((a, ctx) => {
+      if (a.infra_error && a.outcome !== 'inconclusive')
+        ctx.addIssue({ code: 'custom', path: ['infra_error'], message: 'an attempt a model service refused is inconclusive' });
       if (a.outcome !== 'inconclusive' && !a.reached_trigger)
         ctx.addIssue({ code: 'custom', path: ['outcome'], message: 'an attempt that never reached the trigger is inconclusive' });
       if (a.outcome === 'inconclusive' && (a.reason_code === null || DECIDED_CODES.has(a.reason_code)))

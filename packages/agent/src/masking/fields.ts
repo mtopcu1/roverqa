@@ -115,6 +115,17 @@ export class CredentialFieldMasker {
     return true;
   }
 
+  /**
+   * A frame taken during an act, before its sub-step `index` (the act's own reaction frames): the remembered fields of
+   * its screen, and every credential field the act typed before that sub-step. Changes no state.
+   */
+  actFrame(substeps: SubStep[], index: number, png: Buffer): MaskResult {
+    const typedBefore = credentialInputs(substeps, this.credentials)
+      .filter((p) => p.index < index)
+      .map((p) => p.rect);
+    return this.apply(png, [...this.activeFor(png), ...typedBefore]);
+  }
+
   /** Any other screenshot (before/after an act, look, scroll, evidence). */
   shot(png: Buffer): MaskResult {
     return this.apply(png, this.activeFor(png));

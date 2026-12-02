@@ -7,6 +7,8 @@ import {
   type ControlMessage,
   type DurableControlType,
   errorMessage,
+  type InfraError,
+  isTerminalJobStatus,
   type Job,
   type JobAppInstance,
   type JobAssignment,
@@ -17,6 +19,8 @@ import {
   QUEUE_ORDER_SQL,
   type Run,
   type SessionBriefing,
+  TERMINAL_JOB_STATUSES,
+  type TerminalJobStatus,
   type VisionEndpoint,
   type WaitReason,
 } from '@roverqa/shared';
@@ -36,6 +40,9 @@ import type { PeriodicTasks } from '../util/periodic.js';
 import { wired } from '../util/wired.js';
 import { reserveLookup, VerificationBursts } from './dispatch-order.js';
 import { Dispatcher } from './dispatcher.js';
+import type { Preflight } from './preflight.js';
+import { QueueHolds } from './queue-hold.js';
+import { runReport } from './run-report.js';
 
 type JobStatus = z.infer<typeof JobStatusSchema>;
 
@@ -66,7 +73,7 @@ export interface InstanceAllocator {
 export type { DurableControlType };
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
 
-const TERMINAL: JobStatus[] = ['completed', 'failed', 'cancelled'];
+const TERMINAL: readonly JobStatus[] = TERMINAL_JOB_STATUSES;
 const ACTIVE: JobStatus[] = ['assigned', 'starting', 'running', 'paused', 'stopping'];
 
 type StartRunBody = ApiBody<'startRun'>;
@@ -103,6 +110,8 @@ export class Runs {
   private visionChoice = new Map<string, string>();
   /** Dispatch passes, one at a time (runs/dispatcher.ts). `tick()` runs one now; `dispatch.soon()` within 250 ms. */
   readonly dispatch: Dispatcher;
+  /** The circuit breaker: runs whose queue is held after a budget or auth refusal (runs/queue-hold.ts). */
+  readonly holds: QueueHolds;
 
   constructor(
     private db: Db,
@@ -115,8 +124,11 @@ export class Runs {
     private map: Pick<MapProvider, 'releaseJobClaims' | 'recall' | 'brief' | 'sessionCoverage'>,
     /** Records a dispatch pass that throws; null: the throw escapes (unit tests). */
     periodic: Pick<PeriodicTasks, 'wrap'> | null = null,
+    preflight: Pick<Preflight, 'endpoint'> | null = null,
   ) {
     this.dispatch = new Dispatcher(() => this.pass(), periodic);
+    const [emitRun, emitJob, tick] = [(r: Run) => this.emitRun(r), (j: Job) => this.emitJob(j), () => this.tick()];
+    this.holds = new QueueHolds({ db, clock, store, settings, emitRun, emitJob, tick, preflight });
   }
 
   private now() {
@@ -143,12 +155,13 @@ export class Runs {
   }
 
   /**
-   * The one place a job ends (completed, failed, cancelled). Whatever ended it, the same follow-ups run: the agent is
-   * freed, the host slot and the job's claims are released, and the run ends if this was its last job. The caller
-   * ticks when it is safe to (not from inside the queue loop).
+   * The one place a job ends (completed, failed, cancelled, blocked). Whatever ended it, the same follow-ups run: the
+   * agent is freed, the host slot and the job's claims are released, a budget or auth refusal holds the run's queue,
+   * and the run ends if this was its last job. The caller ticks when it is safe to (not from inside the queue loop).
    */
-  private endJob(job: Job, status: 'completed' | 'failed' | 'cancelled', summary: string | null = null): Job {
-    const ended: Job = { ...job, status, ended_at: this.now(), ...(summary ? { outcome_summary: summary.slice(0, 500) } : {}) };
+  private endJob(job: Job, status: TerminalJobStatus, summary: string | null = null, infra: InfraError | null = null): Job {
+    const note = summary ? { outcome_summary: summary.slice(0, 500) } : {};
+    const ended: Job = { ...job, status, ended_at: this.now(), ...note, infra_error: status === 'blocked' ? infra : null };
     this.db.transaction(() => {
       this.store.putJob(ended);
       if (job.agent_id)
@@ -160,6 +173,7 @@ export class Runs {
     this.placer?.release(job.id);
     this.map.releaseJobClaims(job.id);
     if (job.agent_id) this.emitAgent(job.agent_id);
+    if (status === 'blocked') this.holds.onBlocked(ended);
     if (job.run_id) this.finishRunIfDone(job.run_id);
     return ended;
   }
@@ -221,12 +235,12 @@ export class Runs {
     return this.store.run(run.id);
   }
 
-  /** Graceful stop: queued jobs are cancelled, active ones get a durable job.stop. */
+  /** Graceful stop: queued jobs are cancelled, active ones get a durable job.stop; a held run is no longer held. */
   stopRun(runId: string, reason: string): Run {
     const run = this.store.run(runId);
     if (['completed', 'failed', 'cancelled'].includes(run.status)) return run;
     this.setStopReason(runId, 'manual_stop');
-    this.store.putRun({ ...run, status: 'stopping' });
+    this.store.putRun({ ...this.holds.clear(run), status: 'stopping' });
     for (const job of this.store.jobsOfRun(runId)) this.stopJob(job, reason);
     this.finishRunIfDone(runId);
     const out = this.store.run(runId);
@@ -239,7 +253,7 @@ export class Runs {
     const run = this.store.run(runId);
     if (['completed', 'failed', 'cancelled'].includes(run.status)) return;
     this.setStopReason(runId, 'usage_cap');
-    this.store.putRun({ ...run, status: 'stopping' });
+    this.store.putRun({ ...this.holds.clear(run), status: 'stopping' });
     for (const job of this.store.jobsOfRun(runId)) this.stopJob(job, reason);
     this.finishRunIfDone(runId);
     this.emitRun(this.store.run(runId));
@@ -380,7 +394,8 @@ export class Runs {
       return;
     }
     // Queued verification first (capacity.ts queueOrder); running jobs are never preempted.
-    const queued = all<RowOf<'jobs'>>(this.db, `SELECT * FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`).map(jobFromRow);
+    const rows = all<RowOf<'jobs'>>(this.db, `SELECT * FROM jobs WHERE status = 'queued' ORDER BY ${QUEUE_ORDER_SQL}`);
+    const queued = this.holds.notHeld(rows.map(jobFromRow), (j, w) => this.waits.set(j.id, w));
     if (!queued.length) return;
     const reserveOf = reserveLookup((id) => this.store.project(id));
     const { favoured, started } = this.bursts.favour(queued);
@@ -740,14 +755,15 @@ export class Runs {
     this.emitAgent(agentId);
   }
 
-  onJobStatus(agentId: string, jobId: string, status: JobStatus, detail: string | null): void {
+  /** A job.status frame; `infra` is the refusal of a `blocked` job. */
+  onJobStatus(agentId: string, jobId: string, status: JobStatus, detail: string | null, infra: InfraError | null = null): void {
     const job = this.store.job(jobId);
     if (job.agent_id !== agentId || TERMINAL.includes(job.status)) return;
-    if (TERMINAL.includes(status)) {
+    if (isTerminalJobStatus(status)) {
       // Keep control's own reason for a stop (a repro deadline) and add what the agent said.
       const note = job.status === 'stopping' && job.outcome_summary?.startsWith(REPRO_TIMEOUT_NOTE) ? job.outcome_summary : null;
       const summary = note ? `${note}${detail ? ` (${detail})` : ''}` : detail;
-      this.endJob(job, status as 'completed' | 'failed' | 'cancelled', summary);
+      this.endJob(job, status, summary, infra);
       this.tick();
       return;
     }
@@ -786,17 +802,20 @@ export class Runs {
 
   private finishRunIfDone(runId: string): void {
     const run = this.store.run(runId);
-    if (['completed', 'failed', 'cancelled'].includes(run.status)) return;
+    // A held run stays open: Resume requeues its blocked jobs.
+    if (['completed', 'failed', 'cancelled'].includes(run.status) || run.queue_hold) return;
     const jobs = this.store.jobsOfRun(runId);
     if (jobs.length === 0 || !jobs.every((j) => TERMINAL.includes(j.status))) return;
     const reason = this.stopReason(runId);
-    const allFailed = jobs.every((j) => j.status === 'failed');
+    // Nothing got done: every job failed or was blocked; `infra_error` when a refusal blocked one of them.
+    const allFailed = jobs.every((j) => j.status === 'failed' || j.status === 'blocked');
+    const refused = allFailed && jobs.some((j) => j.status === 'blocked');
     const neverStarted = jobs.every((j) => j.status === 'cancelled' && !j.started_at);
     const done: Run = {
       ...run,
       status: allFailed ? 'failed' : neverStarted ? 'cancelled' : 'completed',
       ended_at: this.now(),
-      end_reason: allFailed ? 'error' : (reason ?? 'done'),
+      end_reason: refused ? 'infra_error' : allFailed ? 'error' : (reason ?? 'done'),
       report: this.report(runId),
     };
     this.store.putRun(done);
@@ -805,43 +824,6 @@ export class Runs {
   }
 
   report(runId: string): NonNullable<Run['report']> {
-    const sessions = all<{ id: string }>(
-      this.db,
-      'SELECT s.id FROM sessions s JOIN jobs j ON j.id = s.job_id WHERE j.run_id = ?',
-      runId,
-    ).map((r) => r.id);
-    const inSessions = `(${sessions.map(() => '?').join(',') || "''"})`;
-    const { visited, discovered, flows } = this.map.sessionCoverage(this.store.run(runId).project_id, sessions);
-    const steps = one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM steps WHERE run_id = ?', runId)!.n;
-    const findings = one<{ n: number }>(
-      this.db,
-      `SELECT COUNT(*) AS n FROM findings WHERE reported_session_id IN ${inSessions}`,
-      ...sessions,
-    )!.n;
-    const tokens = (source: string) => {
-      const r = one<{ i: number; o: number; cr: number; cw: number; n: number }>(
-        this.db,
-        `SELECT COALESCE(SUM(input_tokens),0) AS i, COALESCE(SUM(output_tokens),0) AS o, COALESCE(SUM(cache_read_tokens),0) AS cr,
-                COALESCE(SUM(cache_write_tokens),0) AS cw, COUNT(*) AS n
-           FROM usage_records u JOIN jobs j ON j.id = u.job_id WHERE j.run_id = ? AND u.source = ?`,
-        runId,
-        source,
-      )!;
-      return { input: r.i, output: r.o, cache_read: r.cr, cache_write: r.cw, calls: r.n };
-    };
-    const outcomes = this.store
-      .jobsOfRun(runId)
-      .filter((j) => j.kind === 'mission' && j.outcome_summary)
-      .map((j) => j.outcome_summary);
-    return {
-      screens_discovered: discovered,
-      screens_visited: visited,
-      flows_covered: flows,
-      steps,
-      findings_reported: findings,
-      brain_tokens: tokens('brain'),
-      vision_tokens: tokens('vision'),
-      mission_outcome: outcomes.length > 0 ? outcomes.join('\n') : null,
-    };
+    return runReport(this.db, this.store, this.map, runId);
   }
 }

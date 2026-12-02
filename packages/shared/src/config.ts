@@ -54,6 +54,11 @@ export const VisionEndpoint = named(
     request_timeout_ms: z.number().int().positive().default(180_000),
     /** Keep the model loaded during runs (a cold load can take over a minute). */
     keep_warm: z.boolean().default(true),
+    /**
+     * Budget preflight (docs/reference/infra-errors.md#budget-preflight): below this balance in USD a run start warns;
+     * at or below zero it is refused. Only for providers that report a balance (OpenRouter); others are `unknown`.
+     */
+    min_balance_usd: z.number().nonnegative().default(1),
   }),
   'OpenAI-compatible vision model endpoint used by Midscene (locate) and for screen descriptions (insight).',
 );

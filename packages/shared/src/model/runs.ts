@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, Point, Rect, Timestamp, TokenUsage, Viewport } from '../common.js';
 import { FleetEntry, Mode } from '../config.js';
 import { ActVerification, ReproLayer } from './findings.js';
+import { InfraError, RunPreflight, RunQueueHold } from './infra.js';
 
 export const Agent = named(
   'Agent',
@@ -218,8 +219,17 @@ export const Run = named(
     created_at: Timestamp,
     started_at: Timestamp.nullable(),
     ended_at: Timestamp.nullable(),
-    end_reason: z.enum(['done', 'timeout', 'manual_stop', 'usage_cap', 'error']).nullable(),
+    /**
+     * `infra_error`: no job got anything done because a model service refused (every job ended `blocked` or failed,
+     * at least one blocked).
+     */
+    end_reason: z.enum(['done', 'timeout', 'manual_stop', 'usage_cap', 'error', 'infra_error']).nullable(),
     report: RunReport.nullable(),
+    /**
+     * The run's queue is held (docs/reference/infra-errors.md#circuit-breaker): no new job of the run starts until a
+     * preflight passes or `POST /runs/{run_id}/resume`. null or missing: not held.
+     */
+    queue_hold: RunQueueHold.nullable().optional(),
     /** Live steering metrics; control fills it on `GET /runs/{run_id}`. Absent in lists. */
     steering: RunSteeringMetrics.optional(),
   }),
@@ -228,11 +238,27 @@ export type Run = z.infer<typeof Run>;
 
 export const JobKind = named('JobKind', z.enum(['mission', 'discovery', 'repro']));
 export type JobKind = z.infer<typeof JobKind>;
+/**
+ * `blocked`: the job could not go on because a model service refused (budget, auth, rate limit, outage); its
+ * `infra_error` says which and what the provider said. Terminal, like completed, failed and cancelled, and never read
+ * as a finished exploration or a broken path.
+ */
 export const JobStatus = named(
   'JobStatus',
-  z.enum(['queued', 'assigned', 'starting', 'running', 'paused', 'stopping', 'completed', 'failed', 'cancelled']),
+  z.enum(['queued', 'assigned', 'starting', 'running', 'paused', 'stopping', 'completed', 'failed', 'cancelled', 'blocked']),
 );
 export type JobStatus = z.infer<typeof JobStatus>;
+
+/** The statuses a job never leaves. */
+export const TERMINAL_JOB_STATUSES = ['completed', 'failed', 'cancelled', 'blocked'] as const satisfies readonly JobStatus[];
+export type TerminalJobStatus = (typeof TERMINAL_JOB_STATUSES)[number];
+
+const TERMINAL_JOB_STATUS_SET: ReadonlySet<JobStatus> = new Set<JobStatus>(TERMINAL_JOB_STATUSES);
+
+/** Has the job ended? */
+export function isTerminalJobStatus(s: JobStatus): s is TerminalJobStatus {
+  return TERMINAL_JOB_STATUS_SET.has(s);
+}
 
 /** The app instance a job uses: the instance id from the project's target and its URL at assignment time. */
 export const JobAppInstance = named('JobAppInstance', z.object({ id: z.string().min(1), url: z.url() }));
@@ -271,6 +297,8 @@ export const Job = named(
      * container exited; null when it printed nothing or never ran in a container. Only on `GET /jobs/{job_id}`.
      */
     output_tail: z.string().nullable().optional(),
+    /** A `blocked` job: the refusal that stopped it. null or missing otherwise. */
+    infra_error: InfraError.nullable().optional(),
   }),
 );
 export type Job = z.infer<typeof Job>;
@@ -455,9 +483,15 @@ export const Step = named(
     observation_ids: z.array(id('observation')),
     screen_at_capture: ScreenAtCapture,
     result: z.object({
-      status: z.enum(['ok', 'failed', 'partial']),
+      /**
+       * `infra_error`: a model service refused while the step ran (`infra_error` says which); the step says nothing
+       * about the app, its element or its path.
+       */
+      status: z.enum(['ok', 'failed', 'partial', 'infra_error']),
       summary: z.string().nullable(),
       error: z.string().nullable(),
+      /** Set with status `infra_error`. Missing on other steps. */
+      infra_error: InfraError.nullable().optional(),
       /** act / route_to: the act-outcome check. Absent on older steps and on look / scroll. */
       verification: ActVerification.nullable().optional(),
       /**
@@ -471,3 +505,39 @@ export const Step = named(
   }),
 );
 export type Step = z.infer<typeof Step>;
+
+// Stopping, resuming and preflighting a run live here, next to Run, and are spread into API_ROUTES (api.ts imports
+// this file, so the prefix is spelled out rather than imported).
+const v1 = (p: string) => `/api/v1${p}`;
+const runParams = z.object({ run_id: id('run') });
+
+export const RUN_CONTROL_ROUTES = [
+  {
+    method: 'post',
+    path: v1('/runs/{run_id}/stop'),
+    operationId: 'stopRun',
+    summary: 'Graceful stop of all jobs in the run',
+    tag: 'runs',
+    params: runParams,
+    body: named('StopRunRequest', z.object({ reason: z.string().default('manual stop') })),
+    response: Run,
+  },
+  {
+    method: 'post',
+    path: v1('/runs/{run_id}/resume'),
+    operationId: 'resumeRun',
+    summary: "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
+    tag: 'runs',
+    params: runParams,
+    response: Run,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/runs/preflight'),
+    operationId: 'preflightRun',
+    summary: 'Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)',
+    tag: 'runs',
+    params: z.object({ project_id: id('project') }),
+    response: RunPreflight,
+  },
+] as const;

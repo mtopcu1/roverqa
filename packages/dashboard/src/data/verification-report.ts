@@ -57,6 +57,7 @@ const REASON_WORDS: Record<(typeof VERIFY_REASON_CODES)[number], string> = {
   deadline: 'The verification ran out of time',
   app_unavailable: 'The app did not come up',
   conflict: 'The measurement and the vision check disagreed',
+  infra_error: 'A model service refused (credits, key, rate limit or outage), so nothing was learned about the app',
   error: 'Something went wrong while verifying',
 };
 
