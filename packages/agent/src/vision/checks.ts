@@ -5,21 +5,18 @@ import {
   errorMessage,
   FrameHash,
   type ImageRef,
-  type InfraErrorKind,
   infraErrorLine,
-  infraUnknown,
   known,
   type Measurement,
   newRecordId,
   type Rect,
   type Unknown,
-  type UnknownInfra,
   unknown,
 } from '@roverqa/shared';
 import { cropPng } from '../image/png.js';
 import { extractJson, type VisionCaller } from './client.js';
 import { parseVisualChecks, type VisualChecks } from './describe.js';
-import { infraOf } from './infra.js';
+import { infraOf, unknownFromInfra } from './infra.js';
 
 /** What one vision call was asked: the question and the frames it was asked of (a crop counts as its frame). */
 export interface Asked {
@@ -53,22 +50,10 @@ export const SAME_VIEW_QUESTION = 'Do the two frames show the same view of the s
  */
 const CLEAR_READING = 1;
 
-/** How a service failure reads as the reason of an unknown: what is not a refusal or a timeout is an outage. */
-const INFRA_KIND: Record<InfraErrorKind, UnknownInfra['kind']> = {
-  budget: 'budget',
-  auth: 'auth',
-  timeout: 'timeout',
-  rate_limit: 'outage',
-  server: 'outage',
-  network: 'outage',
-};
-
 /** Why a check that threw has no answer: the service that failed, or a reader that did not get a reading. */
 export function unreadAnswer(e: unknown): Unknown {
   const infra = infraOf(e);
-  return infra
-    ? infraUnknown({ service: infra.service, kind: INFRA_KIND[infra.kind] }, infraErrorLine(infra))
-    : unknown('not_read', errorMessage(e));
+  return infra ? unknownFromInfra(infra, infraErrorLine(infra)) : unknown('not_read', errorMessage(e));
 }
 
 /** The answer of a vision call as a measurement states it: yes or no, or unknown when the model could not tell. */
