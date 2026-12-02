@@ -34,6 +34,7 @@ import type { z } from 'zod';
 import type { Auth } from '../auth.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
+import { jobLaunch } from '../health/app-health.js';
 import type { Runs } from '../runs/runs.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
@@ -790,7 +791,9 @@ export class Hosts {
     const sent = this.link.send(r.id, 'agents.start', {
       request_id: ulid(t),
       image: r.agent_image!,
-      agents: [{ job_id: job.id, agent_name: agentName, agent_token: secret, control_url: this.d.publicUrl(), env: this.agentEnv(job) }],
+      agents: [
+        { job_id: job.id, agent_name: agentName, agent_token: secret, control_url: this.d.publicUrl(), ...jobLaunch(this.d.store, job) },
+      ],
     });
     if (!sent) {
       const s = one<SlotRow>(this.d.db, 'SELECT * FROM host_slots WHERE job_id = ?', job.id)!;
@@ -799,19 +802,6 @@ export class Hosts {
     }
     this.log('info', 'job placed on host', { job_id: job.id, host_id: r.id, agent_id: agentId });
     return agentId;
-  }
-
-  /**
-   * Env for the job's agent container. `roverqa-agent run` needs the app's URL; a manual agent has it in its own env,
-   * a host-started one only gets what control sends: the project's ready URL (the app's URL as agents reach it).
-   */
-  private agentEnv(job: Job): Record<string, string> {
-    try {
-      const ready = this.d.store.project(job.project_id).target.ready;
-      return ready.kind === 'url' ? { ROVERQA_APP_URL: ready.url } : {};
-    } catch {
-      return {};
-    }
   }
 
   /** JobPlacer: the job ended or went back to the queue. Its container gets time to flush and exit on its own. */

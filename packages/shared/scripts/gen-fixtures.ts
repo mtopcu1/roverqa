@@ -2693,12 +2693,14 @@ function main() {
       fix: 'claude setup-token   # then paste the token in Settings → Secrets as CLAUDE_CODE_OAUTH_TOKEN',
     }),
     check({
-      id: `target:${PROJECT}`,
+      id: 'target:net:http://localhost:3000',
       kind: 'target',
-      name: 'Target app · TaskBoard',
+      name: 'Target app · localhost:3000',
       status: 'ok',
-      detail: 'health URL 200 · reset: fresh container per job',
+      detail: 'answered 200',
       metric: '35 ms',
+      source: { by: 'host', name: 'buildbox', at: '2026-11-24T11:59:48.000Z' },
+      used_by: [{ project_id: PROJECT, name: 'TaskBoard' }],
     }),
     check({
       id: `github:${PROJECT}`,

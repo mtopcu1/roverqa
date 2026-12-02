@@ -40,6 +40,7 @@ import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
 import { ReproPdfService } from './github/repro-pdf-service.js';
 import { GitHubTokenProvider } from './github/token.js';
+import { AppHealthBook } from './health/app-health.js';
 import type { ClaudeTokenValidator, FetchFn } from './health/checks.js';
 import { type HealthDeps, HealthService } from './health/service.js';
 import { cliTokenValidator } from './health/token-validator.js';
@@ -175,6 +176,8 @@ export class Control {
   readonly claudeBin: string;
   readonly codeDiscovery: CodeDiscovery;
   readonly health: HealthService;
+  /** What the hosts and agents report about the target apps (health/app-health.ts). */
+  readonly appHealth: AppHealthBook;
   /** What the health checks read and call (the injected fetch, secrets, clock): the checks' one seam. */
   readonly healthDeps: HealthDeps;
   /** Errors of the periodic timers (util/periodic.ts): logged, shown on the Control health row, never fatal. */
@@ -361,12 +364,14 @@ export class Control {
     });
     this.hosts.agents = this.hub;
     this.runs.placer = this.hosts;
+    this.appHealth = new AppHealthBook(() => this.clock.now().getTime());
     this.hostHub = new HostHub({
       clock: this.clock,
       hosts: this.hosts,
       heartbeatMs: () => this.settings.get().timeouts.heartbeat_ms,
       helloTimeoutMs: opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS,
       log: this.log,
+      apps: this.appHealth,
     });
     this.dashboardDir = opts.dashboardDir ?? null;
     this.claudeBin = opts.claudeBin ?? env.ROVERQA_CLAUDE_BIN ?? 'claude';
@@ -406,6 +411,7 @@ export class Control {
       engineCheck: () => this.engine.check(),
       warmPools: () => this.hostHub.warmPools.of(this.hosts.list()),
       holds: this.runs.holds,
+      apps: this.appHealth,
     };
   }
 

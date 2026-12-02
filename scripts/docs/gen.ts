@@ -225,7 +225,22 @@ function fixHints(): Map<string, string[]> {
 /** Health checks from control's registry (`HealthService.defs()`), with one sample endpoint and project. */
 function healthChecks(): string {
   const stubSettings = { get: () => ({ vision_endpoints: [{ id: '<ENDPOINT_ID>', name: '<ENDPOINT_NAME>' }] }) };
-  const stubStore = { projects: () => [{ id: '<PROJECT_ID>', name: '<PROJECT_NAME>', github: { repo: '<OWNER>/<REPO>' } }] };
+  // One project on an app at a URL (one row per app) and one that waits for a window title (one row per project).
+  const stubStore = {
+    projects: () => [
+      {
+        id: '<PROJECT_ID>',
+        name: '<PROJECT_NAME>',
+        github: { repo: '<OWNER>/<REPO>' },
+        target: { platform: 'web', ready: { kind: 'url', url: 'http://app-host:8080/' } },
+      },
+      {
+        id: '<PROJECT_ID>',
+        name: '<PROJECT_NAME>',
+        target: { platform: 'windows-desktop', ready: { kind: 'window_title', title: '<TITLE>' } },
+      },
+    ],
+  };
   const stubBus = { tap: () => () => {} };
   // An enabled engine, so its row (shown only then) is listed too.
   const engine = () => ({ enabled: true, url: 'http://engine', token_ref: 'secret:ENGINE' });
@@ -238,7 +253,8 @@ function healthChecks(): string {
   const rows = svc.defs().map((d) => {
     const fn = fnOf(d.run.toString());
     const fixes = fn ? (hints.get(fn) ?? []) : [];
-    return [code(d.name), code(d.id), code(d.kind), fn ? code(fn) : '—', fixes.length ? fixes.map(code).join('<br>') : '—'];
+    const app = (x: string) => x.replace('app-host:8080', '<HOST>:<PORT>');
+    return [code(app(d.name)), code(app(d.id)), code(d.kind), fn ? code(fn) : '—', fixes.length ? fixes.map(code).join('<br>') : '—'];
   });
   return table(['Check', 'id', 'Kind', 'Function', 'Fix hints (when warn or fail)'], rows);
 }
