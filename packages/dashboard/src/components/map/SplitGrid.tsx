@@ -17,23 +17,23 @@ export function SplitGrid({ className, sideId, children }: { className: string; 
     if (keep) saveSideWidth(next);
   };
 
-  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+  const onPointerDown = (e: PointerEvent<HTMLHRElement>) => {
     if (e.button !== 0) return;
     e.currentTarget.setPointerCapture(e.pointerId);
     setDragging(true);
   };
-  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+  const onPointerMove = (e: PointerEvent<HTMLHRElement>) => {
     const box = grid.current?.getBoundingClientRect();
     // The handle's middle follows the pointer; the panel takes what is right of it.
     if (dragging && box) set(box.right - e.clientX - 8, false);
   };
-  const onPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+  const onPointerUp = (e: PointerEvent<HTMLHRElement>) => {
     if (!dragging) return;
     e.currentTarget.releasePointerCapture(e.pointerId);
     setDragging(false);
     saveSideWidth(width);
   };
-  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (e: KeyboardEvent<HTMLHRElement>) => {
     const step = e.shiftKey ? SIDE_WIDTH.step * 4 : SIDE_WIDTH.step;
     const to: Record<string, number> = {
       ArrowLeft: width + step,
@@ -54,10 +54,9 @@ export function SplitGrid({ className, sideId, children }: { className: string; 
   return (
     <div ref={grid} className={`${className} split${dragging ? ' dragging' : ''}`} style={style}>
       {children[0]}
-      {/* biome-ignore lint/a11y/useSemanticElements: a focusable, movable separator is the WAI-ARIA window splitter; <hr> can't take focus or keys. */}
-      <div
+      {/* A focusable separator with a value is the WAI-ARIA window splitter. */}
+      <hr
         className="split-handle"
-        role="separator"
         tabIndex={0}
         aria-orientation="vertical"
         aria-label="Resize the screen panel"

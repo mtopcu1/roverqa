@@ -9,6 +9,12 @@
 }
 
 .split-handle {
+  /* An <hr>: drop its rule and margins, and fill the grid row. */
+  align-self: stretch;
+  height: auto;
+  margin: 0;
+  border: 0;
+  background: none;
   position: relative;
   cursor: col-resize;
   touch-action: none;

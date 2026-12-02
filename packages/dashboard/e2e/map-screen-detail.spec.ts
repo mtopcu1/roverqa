@@ -54,7 +54,7 @@ test('Elements: a use opens its step in the session player', async ({ page }) =>
   await page.goto(`${TASKS}&tab=elements&element=el_tasks_button`);
   await page.getByTestId('element-uses').getByRole('link').first().click();
   await expect(page).toHaveURL(/\/runs\?session=.*&step=/);
-  await expect(page.getByTestId('step-head')).toBeVisible();
+  await expect(page.locator('.step-row.selected')).toBeVisible();
 });
 
 test('Revisits: last and this visit side by side, each change with what explains it or listed for review only', async ({ page }) => {
