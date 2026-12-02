@@ -5,7 +5,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AppHealth, InfraError, type InfraErrorKind, type JobAssignment, JobOutcome } from '@roverqa/shared';
+import { AppHealth, InfraError, type InfraErrorKind, type JobAssignment, JobOutcome, StreamRecord } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
 import { solidPng } from '../src/image/png.js';
@@ -168,7 +168,7 @@ describe('the app is checked before any mission step', () => {
     expect(a.app?.instance_id).toBe('inst_sample_1');
     expect(health).toHaveLength(1);
     expect(health[0]).toMatchObject({ app_instance: 'inst_sample_1', check: 'start_screen', reporter: 'agent' });
-    expect(health[0]!.result).toMatchObject({ known: true, value: 'healthy', source: 'pixel_probe' });
+    expect(health[0]!.result).toMatchObject({ known: true, value: 'healthy', source: 'blank_frame_probe' });
   });
 
   it('a blank frame at the start is reported unhealthy, and the mission makes no step', async () => {
@@ -202,5 +202,82 @@ describe('the app is checked before any mission step', () => {
     expect(health).toHaveLength(1);
     expect(health[0]!.result).toMatchObject({ known: false, reason: 'not_read' });
     expect(outcomes).toEqual([{ type: 'completed' }]);
+  });
+
+  it('a blank frame after sign-in is reported unhealthy before any further mission step', async () => {
+    const plan = [
+      {
+        tools: [
+          { name: 'look' },
+          { name: 'act', args: { instruction: 'type {{cred:demo-user}} into the password field' } },
+          { name: 'act', args: { instruction: 'click the Sign in button' } },
+          { name: 'act', args: { instruction: 'click the first task' } },
+          { name: 'done', args: { outcome: 'completed', summary: 'Opened the first task.' } },
+        ],
+      },
+    ];
+    let hands = new FakeHands(SCREENS.list, []);
+    const { health, outcomes, result } = await run(plan, () => ({
+      makeHands: async () => {
+        hands = new FakeHands(SCREENS.list, [{ after: SCREENS.detail }, { after: BLANK }, { after: SCREENS.list }]);
+        return hands;
+      },
+    }));
+    expect(health.map((h) => h.result)).toMatchObject([
+      { known: true, value: 'healthy' },
+      { known: true, value: 'unhealthy' },
+    ]);
+    expect(new Set(health.map((h) => h.check))).toEqual(new Set(['start_screen']));
+    // The step after the sign-in was never made: the device was not asked for it.
+    expect(hands.acts).toHaveLength(2);
+    expect(result.status).toBe('blocked');
+    expect(outcomes).toEqual([expect.objectContaining({ type: 'blocked' })]);
+    expect(outcomes[0]).toMatchObject({ reason: { known: false, reason: 'app_unhealthy' } });
+  });
+
+  it('a sign-in that leaves a screen with something on it is reported healthy, and the mission goes on', async () => {
+    const plan = [
+      {
+        tools: [
+          { name: 'look' },
+          { name: 'act', args: { instruction: 'type {{cred:demo-user}} into the password field' } },
+          { name: 'act', args: { instruction: 'click the Sign in button' } },
+          { name: 'done', args: { outcome: 'completed', summary: 'Signed in.' } },
+        ],
+      },
+    ];
+    const { health, outcomes } = await run(plan, () => ({
+      makeHands: async () => new FakeHands(SCREENS.list, [{ after: SCREENS.detail }, { after: SCREENS.list }]),
+    }));
+    expect(health.map((h) => h.result)).toMatchObject([
+      { known: true, value: 'healthy' },
+      { known: true, value: 'healthy' },
+    ]);
+    expect(outcomes).toEqual([{ type: 'completed' }]);
+  });
+});
+
+describe('every input carries its app instance', () => {
+  it('the inputs of a job are made on the app instance the job was given', async () => {
+    const plan = [
+      {
+        tools: [
+          { name: 'look' },
+          { name: 'scroll', args: { direction: 'down' } },
+          { name: 'done', args: { outcome: 'completed', summary: 'Scrolled.' } },
+        ],
+      },
+    ];
+    const { sent } = await run(plan, (a) => {
+      a.app = { instance_id: 'inst_sample_1', url: 'http://app.test:3000/', reset: { url: null, command: null } };
+      return {};
+    });
+    const inputs = sent.flatMap((f) => {
+      if (f.type !== 'stream.record') return [];
+      const record = StreamRecord.parse(f.payload.record);
+      return record.type === 'input' ? [record.input] : [];
+    });
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(new Set(inputs.map((i) => i.environment.app_instance))).toEqual(new Set(['inst_sample_1']));
   });
 });

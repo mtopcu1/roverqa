@@ -27,7 +27,6 @@ import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, per
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
-
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import type { Expectation } from '../explore/verify.js';
 import { describeActions } from '../hands/dump.js';
@@ -104,6 +103,8 @@ export interface SessionContext {
   brain?: Pick<BrainConfig, 'context_reset' | 'action_coverage_hints' | 'setup_chain_hints'>;
   /** The persona's prompt and habits, for persona-aware steering hints. */
   persona?: { name: string; system_prompt: string; hints: readonly string[] };
+  /** Called after every act, before the next step: `credential` when the act typed one (the job checks the app after a sign-in). */
+  afterAct?: (credential: boolean) => Promise<void>;
   /** The agent log: control calls that failed (an error answer each time; unreachable once until it answers again). */
   log?: (msg: string) => void;
 }
@@ -224,10 +225,8 @@ export class SessionHost {
 
   /** The session's stream of records: every device action leaves an input on it. */
   private readonly inputs: SessionInputs;
-
   /** Performs an act, times the app's response, retries an act that changed nothing, and checks the outcome. */
   private readonly actPipeline: ActPipeline;
-
   /** The brain's suspect reports through the gate, and the slow responses Rover raises itself. */
   private readonly suspects: SuspectFlow;
 
@@ -634,6 +633,7 @@ export class SessionHost {
         changed: r.after,
       });
     }
+    await this.ctx.afterAct?.(carriesCredential(instruction) || replayTypesCredential(run.replay));
     const { screen, passed } = this.actScreen(draft.seq, landing, prevObs, r, before);
     return this.actReply(tool, instruction, r, screen, passed, outcomeClass, verification, o);
   }

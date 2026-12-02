@@ -1,7 +1,17 @@
 // Typed infrastructure errors (docs/reference/infra-errors.md): a model service that refused or didn't answer becomes
 // an InfraError with its kind and the provider's own words, never "couldn't find the element" or a broken path. One
 // classifier for every caller: Rover's vision client, Midscene's model calls (hands/vision-guard.ts) and the brain.
-import { INFRA_MESSAGE_MAX, type InfraError, type InfraErrorKind, type InfraService, infraErrorLine } from '@roverqa/shared';
+import {
+  INFRA_MESSAGE_MAX,
+  type InfraError,
+  type InfraErrorKind,
+  type InfraService,
+  infraErrorLine,
+  infraUnknown,
+  type Unknown,
+  type UnknownInfra,
+  unknown,
+} from '@roverqa/shared';
 import { nowIso } from '../util/ids.js';
 
 /** An error that carries its InfraError: thrown by the vision client, found again by `infraOf`. */
@@ -128,4 +138,23 @@ export function infraFromThrown(src: InfraSource, e: unknown): InfraError | null
       return infraError(src, 'network', message || String(o.code));
   }
   return null;
+}
+
+/** How a service failed, as records say it: out of budget, a refused key and a timeout keep their name; the rest is an outage. */
+const UNKNOWN_KIND: Record<InfraErrorKind, UnknownInfra['kind']> = {
+  budget: 'budget',
+  auth: 'auth',
+  timeout: 'timeout',
+  rate_limit: 'outage',
+  server: 'outage',
+  network: 'outage',
+};
+
+/**
+ * Why something is unknown when a service failed (docs/reference/engine-contract.md): the service and how it failed.
+ * The app under test is no model service: an app that failed is an unhealthy app.
+ */
+export function unknownFromInfra(e: Pick<InfraError, 'service' | 'kind'>, detail?: string): Unknown {
+  if (e.service === 'app') return unknown('app_unhealthy', detail);
+  return infraUnknown({ service: e.service, kind: UNKNOWN_KIND[e.kind] }, detail);
 }
