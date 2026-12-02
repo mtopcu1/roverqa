@@ -42,17 +42,28 @@ function lead(over: Record<string, unknown> = {}) {
   };
 }
 
-const violated = { result: 'violated', measurement: { type: 'measurement', measurement_id: 'mes:1' }, confidence: 0.9, reason_code: 'label_cut' };
+const violated = {
+  result: 'violated',
+  measurement: { type: 'measurement', measurement_id: 'mes:1' },
+  confidence: 0.9,
+  reason_code: 'label_cut',
+};
 const clear = { result: 'clear', confidence: 0.9 };
 const unknownJudgement = { result: 'unknown', ...unknown('diverged') };
-const attempts = (...judgements: unknown[]) => judgements.map((judgement, i) => ({ attempt_id: `att:${i}`, strategy: 'full_path', judgement }));
-const verdict = (type: string, list: unknown[], extra: Record<string, unknown> = {}) => ({ lead_id: 'lead:1', verdict: { type, ...extra }, attempts: list });
+const attempts = (...judgements: unknown[]) =>
+  judgements.map((judgement, i) => ({ attempt_id: `att:${i}`, strategy: 'full_path', judgement }));
+const verdict = (type: string, list: unknown[], extra: Record<string, unknown> = {}) => ({
+  lead_id: 'lead:1',
+  verdict: { type, ...extra },
+  attempts: list,
+});
 
 describe('a defect key cannot hold a screen state, and a verdict cannot be reproduced or not reproduced from attempts that are all unknown (I11, I13)', () => {
   it('a defect key is a class and an anchor, with the screen when the class needs one', () => {
     expect(ok(DefectKey, defectKey)).toBe(true);
     expect(ok(DefectKey, { class: 'text_overflow', anchor: { type: 'text_pattern', value: 'Lorem *' } })).toBe(true);
-    for (const type of ['text_pattern', 'element', 'pair', 'screen']) expect(ok(DefectKey, { ...defectKey, anchor: { type, value: 'x' } })).toBe(true);
+    for (const type of ['text_pattern', 'element', 'pair', 'screen'])
+      expect(ok(DefectKey, { ...defectKey, anchor: { type, value: 'x' } })).toBe(true);
   });
 
   it('there is no place in a defect key for a state: not as a field, not as an anchor', () => {
@@ -67,7 +78,9 @@ describe('a defect key cannot hold a screen state, and a verdict cannot be repro
     expect(ok(LeadV2, lead({ defect_key: { ...defectKey, anchor: { type: 'screen', value: 'st:settings:dialog-open' } } }))).toBe(false);
     expect(ok(LeadV2, lead({ defect_key: { ...defectKey, screen_id: 'st:settings:dialog-open' } }))).toBe(false);
     const elsewhere = { input_id: inputId, state_id: 'st:settings:plain' };
-    expect(ok(LeadV2, lead({ sightings: [elsewhere], defect_key: { ...defectKey, anchor: { type: 'element', value: 'st:settings:plain' } } }))).toBe(false);
+    expect(
+      ok(LeadV2, lead({ sightings: [elsewhere], defect_key: { ...defectKey, anchor: { type: 'element', value: 'st:settings:plain' } } })),
+    ).toBe(false);
   });
 
   it('the same defect seen in two states has one key; two keys for one defect key are a problem', () => {
@@ -75,8 +88,16 @@ describe('a defect key cannot hold a screen state, and a verdict cannot be repro
     const b = LeadV2.parse(lead({ id: 'lead:2', state_id: 'st:settings:plain', sightings: [] }));
     expect(keyProblems([a, b])).toEqual([]);
     const c = LeadV2.parse(lead({ id: 'lead:3', state_id: 'st:settings:plain', key: 'k:other' }));
-    expect(keyProblems([a, c])).toEqual([{ lead_id: 'lead:3', other_lead_id: 'lead:1', problem: expect.stringMatching(/same defect key/) }]);
-    const reordered = LeadV2.parse(lead({ id: 'lead:4', defect_key: { screen_id: 'scr:settings', anchor: { value: 'el:save', type: 'element' }, class: 'text_overflow' }, key: 'k:other' }));
+    expect(keyProblems([a, c])).toEqual([
+      { lead_id: 'lead:3', other_lead_id: 'lead:1', problem: expect.stringMatching(/same defect key/) },
+    ]);
+    const reordered = LeadV2.parse(
+      lead({
+        id: 'lead:4',
+        defect_key: { screen_id: 'scr:settings', anchor: { value: 'el:save', type: 'element' }, class: 'text_overflow' },
+        key: 'k:other',
+      }),
+    );
     expect(keyProblems([a, reordered])).toHaveLength(1);
     const different = LeadV2.parse(lead({ id: 'lead:5', defect_key: { ...defectKey, class: 'low_contrast' }, key: 'k:other' }));
     expect(keyProblems([a, different])).toEqual([]);
@@ -113,7 +134,9 @@ describe('a defect key cannot hold a screen state, and a verdict cannot be repro
   it('could not check always says why, as an unknown', () => {
     expect(ok(Verdict, verdict('could_not_check', attempts(unknownJudgement)))).toBe(false);
     expect(ok(Verdict, verdict('could_not_check', attempts(unknownJudgement), { reason: 'diverged' }))).toBe(false);
-    expect(ok(Verdict, verdict('could_not_check', attempts(violated, unknownJudgement), { reason: unknown('evidence_missing') }))).toBe(true);
+    expect(ok(Verdict, verdict('could_not_check', attempts(violated, unknownJudgement), { reason: unknown('evidence_missing') }))).toBe(
+      true,
+    );
   });
 
   it('an attempt is in a verdict once', () => {
@@ -171,7 +194,18 @@ describe('a lead always has a gate, and a held gate always has a reason (I12)', 
   });
 
   it('a lead says what was expected, what was seen, which input showed it and where', () => {
-    for (const key of ['expectation', 'observed', 'trigger', 'screen_id', 'state_id', 'confidence', 'reason_code', 'defect_key', 'key', 'sightings']) {
+    for (const key of [
+      'expectation',
+      'observed',
+      'trigger',
+      'screen_id',
+      'state_id',
+      'confidence',
+      'reason_code',
+      'defect_key',
+      'key',
+      'sightings',
+    ]) {
       const rest: Record<string, unknown> = lead();
       delete rest[key];
       expect(ok(LeadV2, rest), key).toBe(false);
@@ -240,7 +274,11 @@ describe('a plan to check a lead, and the map', () => {
   const map = {
     screens: [
       { id: 'scr:home', name: 'Home', states: [{ id: 'st:home' }] },
-      { id: 'scr:settings', name: 'Settings', states: [{ id: 'st:settings:plain' }, { id: 'st:settings:dialog-open', name: 'dialog open' }] },
+      {
+        id: 'scr:settings',
+        name: 'Settings',
+        states: [{ id: 'st:settings:plain' }, { id: 'st:settings:dialog-open', name: 'dialog open' }],
+      },
     ],
     edges: [{ from: 'st:home', to: 'st:settings:plain', via: { kind: 'press', element: { element_id: known('el:nav', 0.9, 'match') } } }],
     start: known('scr:home', 1, 'map'),
@@ -259,7 +297,9 @@ describe('a plan to check a lead, and the map', () => {
   });
 
   it('a state belongs to one screen, and a screen is in the map once', () => {
-    expect(ok(MapSnapshotV2, { ...map, screens: [...map.screens, { id: 'scr:other', name: 'Other', states: [{ id: 'st:home' }] }] })).toBe(false);
+    expect(ok(MapSnapshotV2, { ...map, screens: [...map.screens, { id: 'scr:other', name: 'Other', states: [{ id: 'st:home' }] }] })).toBe(
+      false,
+    );
     expect(ok(MapSnapshotV2, { ...map, screens: [...map.screens, map.screens[0]] })).toBe(false);
   });
 
@@ -278,10 +318,32 @@ describe('a plan to check a lead, and the map', () => {
       expect(fieldProblems(schema)).toEqual([]);
     });
 
+    it('a verdict and a judgement keep the unknown they were given, cause and all', () => {
+      const reason = { ...unknown('evidence_missing'), cause: infraUnknown({ service: 'vision', kind: 'timeout' }, 'no answer in 30 s') };
+      const sent = verdict('could_not_check', attempts({ result: 'unknown', ...reason }), { reason });
+      expect(Verdict.parse(sent)).toEqual(sent);
+    });
+
     it.each([
       ['ElementRefV2', ElementRefV2, { element_id: known('el:save', 0.9, 'match') }],
-      ['Verdict', Verdict, verdict('could_not_check', attempts(unknownJudgement), { reason: unknown('diverged') })],
-      ['Targets', Targets, known([{ id: 't:1', screen_id: 'scr:a', state_id: 'st:a', element: { element_id: known('el:save', 0.9, 'match') }, label: 'Save', why: { type: 'untried' } }], 1, 'coverage')],
+      [
+        'Targets',
+        Targets,
+        known(
+          [
+            {
+              id: 't:1',
+              screen_id: 'scr:a',
+              state_id: 'st:a',
+              element: { element_id: known('el:save', 0.9, 'match') },
+              label: 'Save',
+              why: { type: 'untried' },
+            },
+          ],
+          1,
+          'coverage',
+        ),
+      ],
       ['VerifyPlanV2', VerifyPlanV2, plan],
       ['MapSnapshotV2', MapSnapshotV2, map],
     ] as const)('%s hands every unknown through as it is', (_, schema, sample) => {
