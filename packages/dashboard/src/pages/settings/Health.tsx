@@ -4,7 +4,7 @@ import type { HealthCheck } from '@roverqa/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { useM, useNow, useQ } from '../../data/hooks.js';
-import { checkedAgo, healthTone } from '../../data/settings-view.js';
+import { checkedAgo, checkSource, healthTone, usedBy } from '../../data/settings-view.js';
 import { CopyButton, Dot, Section, SettingsPage } from './common.js';
 import { SecretsCard } from './Secrets.js';
 import { VisionEndpointCard } from './Vision.js';
@@ -70,7 +70,13 @@ function SystemHealth({ checks }: { checks: ReturnType<typeof useRunChecks> }) {
       {r && !r.checks.length && <Empty>No checks have run yet. Press “Test all”.</Empty>}
       <div className="health-list">
         {r?.checks.map((c) => (
-          <HealthRow key={c.id} c={c} testing={checks.target === c.id || checks.target === 'all'} onTest={() => checks.run(c.id)} />
+          <HealthRow
+            key={c.id}
+            c={c}
+            now={now}
+            testing={checks.target === c.id || checks.target === 'all'}
+            onTest={() => checks.run(c.id)}
+          />
         ))}
       </div>
       <ErrorNote error={checks.error} />
@@ -78,15 +84,22 @@ function SystemHealth({ checks }: { checks: ReturnType<typeof useRunChecks> }) {
   );
 }
 
-export function HealthRow({ c, testing, onTest }: { c: HealthCheck; testing: boolean; onTest: () => void }) {
+export function HealthRow({ c, now, testing, onTest }: { c: HealthCheck; now: number; testing: boolean; onTest: () => void }) {
   const tone = healthTone(c.status);
   const bad = c.status === 'warn' || c.status === 'fail';
+  // Target app rows: who checked the app (a host, an agent, control) and the projects on it.
+  const about = [checkSource(c, now), usedBy(c)].filter(Boolean).join(' · ');
   return (
     <div className="health-row" data-testid="health-row" data-status={c.status}>
       <Dot tone={tone} />
       <div className="health-main">
         <div className="health-name">{c.name}</div>
         <div className={`health-detail ${bad ? `c-${tone}` : 'secondary'}`}>{c.detail}</div>
+        {about && (
+          <div className="health-source meta" data-testid="health-source">
+            {about}
+          </div>
+        )}
         {c.fix && c.status !== 'ok' && (
           <div className={`fix ${tone}`}>
             <code>Fix: {c.fix}</code>

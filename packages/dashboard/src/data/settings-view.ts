@@ -1,6 +1,7 @@
 // Pure view models for the Settings section: health rows, secrets, vision test results, hosts and the Add host
 // checklist. No React here, so everything is unit-tested directly.
 import {
+  type HealthCheck,
   type HealthStatus,
   type Host,
   type HostSlot,
@@ -38,6 +39,25 @@ export function checkedAgo(iso: string | null | undefined, now: number): string 
   const t = toMs(iso);
   if (t == null) return 'not checked yet';
   return `checked ${fmtSpan(Math.max(0, now - t))} ago`;
+}
+
+/** Who checked a target app row and when: "checked by host gpu-box, 12 s ago"; null for a row without a source. */
+export function checkSource(c: Pick<HealthCheck, 'source'>, now: number): string | null {
+  const s = c.source;
+  const t = toMs(s?.at);
+  if (!s || t == null) return null;
+  const ago = `${fmtSpan(Math.max(0, now - t))} ago`;
+  if (s.by === 'host') return `checked by host ${s.name ?? '?'}, ${ago}`;
+  if (s.by === 'agent') return `reported by agent ${s.name ?? '?'} at job start, ${ago}`;
+  return `checked by control, ${ago}`;
+}
+
+/** "used by TaskBoard" / "used by 3 projects: Shop, Admin, Docs"; null without projects. */
+export function usedBy(c: Pick<HealthCheck, 'used_by'>): string | null {
+  const list = c.used_by ?? [];
+  if (!list.length) return null;
+  const names = list.map((p) => p.name).join(', ');
+  return list.length === 1 ? `used by ${names}` : `used by ${list.length} projects: ${names}`;
 }
 
 // ------------------------------------------------------------------ secrets

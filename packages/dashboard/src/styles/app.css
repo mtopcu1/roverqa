@@ -2259,6 +2259,10 @@ button.finding-row.selected {
   font-size: var(--size-meta-lg);
   margin-top: 2px;
 }
+.health-source {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
 .health-metric {
   padding-top: 4px;
   white-space: nowrap;
