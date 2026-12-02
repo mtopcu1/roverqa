@@ -55,7 +55,7 @@ Raw records are append-only; derived ones are rebuilt by a map recompute ([archi
 | Agent session end (`AgentSession.end_reason`) | `context_cutoff`, `job_end`, `stopped`, `crashed`, `disconnected` |
 | Finding (`FindingStatus`) | See the state machine in [findings.md](findings.md#state-machine) (`FINDING_TRANSITIONS`) |
 | Host (`HostStatus`) | `pending`, `online`, `degraded`, `offline`, `revoked` ([hosts.md](hosts.md#host-status)) |
-| Pick (`PickKind`) | `shortlist`, `random`, `override`, `free` ([steering.md](steering.md#picks)) |
+| Pick (`PickKind`) | `assigned`, `random`, `free` ([steering.md](steering.md#assignments)) |
 | Step tool (`StepTool`) | `look`, `act`, `route_to`, `scroll`, `verify` |
 | Severity | `S1` (worst) to `S4` |
 

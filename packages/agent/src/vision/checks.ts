@@ -92,11 +92,7 @@ export async function checkSameView(vision: VisionCaller, composite: Buffer): Pr
 }
 
 /** A change symptom's question on the before|after composite (`sideBySide(before, after)`). */
-export async function checkChangeSymptom(
-  vision: VisionCaller,
-  composite: Buffer,
-  question: string,
-): Promise<SymptomAnswer> {
+export async function checkChangeSymptom(vision: VisionCaller, composite: Buffer, question: string): Promise<SymptomAnswer> {
   const r = answered(await vision.call(composite, changePrompt(question), { json: true, maxTokens: 220 }));
   const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
   return {

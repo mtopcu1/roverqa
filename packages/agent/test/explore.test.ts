@@ -387,6 +387,7 @@ describe('assignment flow (spec §21.2)', () => {
     score: 0.9,
     reason: 'untried, high confidence, visited once',
     random: false,
+    // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
     then: null,
   };
   const next = {

@@ -76,6 +76,7 @@ const steerItem = (s: MapScreen, key: string, area: string, score: number, why =
     score,
     reason: why,
     random: false,
+    // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
     then: null,
   },
   source: 'untried',

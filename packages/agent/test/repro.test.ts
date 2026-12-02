@@ -949,7 +949,7 @@ describe('suspect gate: symptom kinds', () => {
     expect(g.symptom.calls).toHaveLength(3);
   });
 
-  it('regression: a change symptom whose act opened a view the session saw before keeps the act\'s own before frame (no earlier frame equal to the report)', async () => {
+  it("regression: a change symptom whose act opened a view the session saw before keeps the act's own before frame (no earlier frame equal to the report)", async () => {
     const history = [
       step('stp_next0001', 'click Next', list, dialog, 'scr_dialog'),
       step('stp_esc00001', 'press Escape', dialog, list),
