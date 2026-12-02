@@ -60,19 +60,19 @@ export type Judgement = z.infer<typeof Judgement>;
 // Defect key and lead
 
 export const DEFECT_ANCHOR_TYPES = ['text_pattern', 'element', 'pair', 'screen'] as const;
-const NO_STATE = 'a defect key never holds a screen state';
 
 /**
  * Which defect a lead is about: its class and what it is anchored to, plus the screen for a class that is per screen.
- * It has no place for a state: the same defect seen in two states of a screen is one defect (I11).
+ * It has no place for a state: the same defect seen in two states of a screen is one defect (I11). Unlike other
+ * records it is strict: a field it does not know, a state under any name included, is refused and not dropped, because
+ * the key of the defect is made from exactly these fields.
  */
 export const DefectKey = named(
   'DefectKey',
-  z.object({
+  z.strictObject({
     class: Code,
-    anchor: z.object({ type: z.enum(DEFECT_ANCHOR_TYPES), value: Name, state_id: never(NO_STATE) }),
+    anchor: z.strictObject({ type: z.enum(DEFECT_ANCHOR_TYPES), value: Name }),
     screen_id: ScreenId.optional(),
-    state_id: never(NO_STATE),
   }),
 );
 export type DefectKey = z.infer<typeof DefectKey>;
@@ -105,11 +105,14 @@ export const LeadV2 = named(
       report_id: ReportId.optional(),
     })
     .superRefine((lead, ctx) => {
-      const states = new Set<string>([lead.state_id, ...lead.sightings.map((s) => s.state_id)]);
-      if (states.has(lead.defect_key.anchor.value))
-        ctx.addIssue({ code: 'custom', path: ['defect_key', 'anchor', 'value'], message: NO_STATE });
-      if (lead.defect_key.screen_id !== undefined && states.has(lead.defect_key.screen_id))
-        ctx.addIssue({ code: 'custom', path: ['defect_key', 'screen_id'], message: NO_STATE });
+      if (lead.defect_key.screen_id !== undefined && lead.defect_key.screen_id !== lead.screen_id)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['defect_key', 'screen_id'],
+          message: 'the screen of the defect key is the screen of the lead',
+        });
+      if (new Set<string>([lead.state_id, ...lead.sightings.map((s) => s.state_id)]).has(lead.key))
+        ctx.addIssue({ code: 'custom', path: ['key'], message: 'the key of a defect is never a screen state' });
       if (lead.oracle === 'claim' && lead.report_id === undefined)
         ctx.addIssue({ code: 'custom', path: ['report_id'], message: 'a lead from a claim names its report' });
       if (lead.oracle !== 'claim' && lead.report_id !== undefined)
@@ -118,10 +121,15 @@ export const LeadV2 = named(
 );
 export type LeadV2 = z.infer<typeof LeadV2>;
 
-/** Two leads that are about the same defect and do not share a key. */
+/**
+ * Two leads whose keys and defect keys disagree.
+ * - `same_defect_other_key`: one defect key, two keys. The key depends on something else, such as the state.
+ * - `same_key_other_defect`: one key, two defect keys. The key leaves a part of the defect key out.
+ */
 export interface KeyProblem {
   lead_id: LeadId;
   other_lead_id: LeadId;
+  rule: 'same_defect_other_key' | 'same_key_other_defect';
   /** For people. */
   problem: string;
 }
@@ -130,21 +138,31 @@ const sameDefect = (a: DefectKey, b: DefectKey) =>
   a.class === b.class && a.anchor.type === b.anchor.type && a.anchor.value === b.anchor.value && a.screen_id === b.screen_id;
 
 /**
- * Checks that the key of a lead depends on its defect key alone (I11): leads with the same defect key, wherever they
- * were seen, must have the same key. Each lead is compared with the first lead of its defect.
+ * Checks that the key of a lead depends on its defect key and on nothing else (I11): leads with the same defect key,
+ * wherever they were seen, have the same key, and leads with another defect key have another. Each lead is compared
+ * with the first lead of its defect and the first lead of its key.
  */
 export function keyProblems(leads: readonly LeadV2[]): KeyProblem[] {
   const firsts: LeadV2[] = [];
   const problems: KeyProblem[] = [];
   for (const lead of leads) {
-    const first = firsts.find((f) => sameDefect(f.defect_key, lead.defect_key));
-    if (!first) firsts.push(lead);
-    else if (first.key !== lead.key)
+    const defect = firsts.find((f) => sameDefect(f.defect_key, lead.defect_key));
+    const keyed = firsts.find((f) => f.key === lead.key);
+    if (defect && defect.key !== lead.key)
       problems.push({
         lead_id: lead.id,
-        other_lead_id: first.id,
-        problem: `same defect key as ${first.id}, another key: ${lead.key} and ${first.key}`,
+        other_lead_id: defect.id,
+        rule: 'same_defect_other_key',
+        problem: `same defect key as ${defect.id}, another key`,
       });
+    if (keyed && !sameDefect(keyed.defect_key, lead.defect_key))
+      problems.push({
+        lead_id: lead.id,
+        other_lead_id: keyed.id,
+        rule: 'same_key_other_defect',
+        problem: `same key as ${keyed.id}, another defect key`,
+      });
+    if (!defect && !keyed) firsts.push(lead);
   }
   return problems;
 }
@@ -159,18 +177,19 @@ const VerdictResult = z.discriminatedUnion('type', [
   z.object({ type: z.literal('could_not_check'), reason: Unknown }),
 ]);
 
-/** What a verdict of each type needs from its attempts, in words; nothing when the attempts carry it. */
+/** What a verdict of each type needs from its attempts at the least, in words; nothing when the attempts carry it. */
 function unsupported(type: z.infer<typeof VerdictResult>['type'], violated: number, clear: number): string | undefined {
-  if (type === 'reproduced' && (violated === 0 || clear > 0)) return 'reproduced needs a violated attempt and no clear one';
-  if (type === 'not_reproduced' && (clear === 0 || violated > 0)) return 'not reproduced needs a clear attempt and no violated one';
-  if (type === 'flaky' && (violated === 0 || clear === 0)) return 'flaky needs a violated attempt and a clear one';
+  if (type === 'reproduced' && violated === 0) return 'reproduced needs a violated attempt';
+  if (type === 'not_reproduced' && clear === 0) return 'not reproduced needs a clear attempt';
+  if (type === 'flaky' && violated === 0) return 'flaky needs a violated attempt';
   return undefined;
 }
 
 /**
- * The result of checking a lead, with the attempts it rests on. An unknown judgement counts for neither side (I13), so
- * attempts that are all unknown, or no attempts, can only give `could_not_check`. How many attempts a side needs is
- * the checker's rule, and it is the same number for both sides.
+ * The result of checking a lead, with the attempts it rests on. An unknown judgement counts for neither side (I13):
+ * `reproduced` and `flaky` rest on at least one violated attempt, `not_reproduced` on at least one clear one, so
+ * attempts that are all unknown, or no attempts, can only give `could_not_check`. How many attempts a side needs
+ * beyond that is the checker's rule, and it is the same number for both sides.
  */
 export const Verdict = named(
   'Verdict',
@@ -219,7 +238,10 @@ export type Target = z.infer<typeof Target>;
 export const Targets = named('Targets', Known(z.array(Target)));
 export type Targets = z.infer<typeof Targets>;
 
-/** How to check one lead: steps in the shape of inputs, and the measurements wanted at them. */
+/**
+ * How to check one lead: steps in the shape of inputs, and the measurements wanted at them. `at_step` is the index of
+ * a step, from 0: the measurement is taken after that step.
+ */
 export const VerifyPlanV2 = named(
   'VerifyPlanV2',
   z
@@ -241,7 +263,10 @@ export const VerifyPlanV2 = named(
 );
 export type VerifyPlanV2 = z.infer<typeof VerifyPlanV2>;
 
-/** The map as the engine holds it: screens with their states, the edges between states, and where the app starts. */
+/**
+ * The map as the engine holds it: screens with their states, the edges between states, and where the app starts. A
+ * snapshot is whole: an edge or a start that names something the snapshot does not list is refused.
+ */
 export const MapSnapshotV2 = named(
   'MapSnapshotV2',
   z
@@ -258,7 +283,7 @@ export const MapSnapshotV2 = named(
         screens.add(screen.id);
         screen.states.forEach((state, j) => {
           if (states.has(state.id))
-            ctx.addIssue({ code: 'custom', path: ['screens', i, 'states', j, 'id'], message: 'a state belongs to one screen' });
+            ctx.addIssue({ code: 'custom', path: ['screens', i, 'states', j, 'id'], message: 'a state is in the map once, in one screen' });
           states.add(state.id);
         });
       });

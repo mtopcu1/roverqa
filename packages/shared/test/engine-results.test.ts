@@ -66,41 +66,45 @@ describe('a defect key cannot hold a screen state, and a verdict cannot be repro
       expect(ok(DefectKey, { ...defectKey, anchor: { type, value: 'x' } })).toBe(true);
   });
 
-  it('there is no place in a defect key for a state: not as a field, not as an anchor', () => {
+  it('there is no place in a defect key for a state: not as a field under any name, not as an anchor', () => {
     expect(ok(DefectKey, { ...defectKey, state_id: 'st:1' })).toBe(false);
+    expect(ok(DefectKey, { ...defectKey, state: 'st:1' })).toBe(false);
     expect(ok(DefectKey, { ...defectKey, anchor: { type: 'state', value: 'st:1' } })).toBe(false);
     expect(ok(DefectKey, { ...defectKey, anchor: { type: 'element', value: 'el:save', state_id: 'st:1' } })).toBe(false);
-    expect(Object.keys(DefectKey.shape).sort()).toEqual(['anchor', 'class', 'screen_id', 'state_id']);
+    expect(ok(DefectKey, { ...defectKey, anchor: { type: 'element', value: 'el:save', overlay: 'dialog' } })).toBe(false);
+    expect(ok(LeadV2, lead({ defect_key: { ...defectKey, state_id: 'st:settings:dialog-open' } }))).toBe(false);
   });
 
-  it('a lead whose defect key names the state it was seen in is refused', () => {
+  it('the screen of a defect key is the screen of its lead, and the key of a lead is never one of its states', () => {
     expect(ok(LeadV2, lead())).toBe(true);
-    expect(ok(LeadV2, lead({ defect_key: { ...defectKey, anchor: { type: 'screen', value: 'st:settings:dialog-open' } } }))).toBe(false);
-    expect(ok(LeadV2, lead({ defect_key: { ...defectKey, screen_id: 'st:settings:dialog-open' } }))).toBe(false);
-    const elsewhere = { input_id: inputId, state_id: 'st:settings:plain' };
-    expect(
-      ok(LeadV2, lead({ sightings: [elsewhere], defect_key: { ...defectKey, anchor: { type: 'element', value: 'st:settings:plain' } } })),
-    ).toBe(false);
+    expect(ok(LeadV2, lead({ defect_key: { ...defectKey, screen_id: 'scr:other' } }))).toBe(false);
+    expect(ok(LeadV2, lead({ key: 'st:settings:dialog-open' }))).toBe(false);
+    expect(ok(LeadV2, lead({ key: 'st:settings:plain', sightings: [{ input_id: inputId, state_id: 'st:settings:plain' }] }))).toBe(false);
+    // ids are opaque: a screen and its only state may share an id, and a text anchor may read like one
+    const same = { screen_id: 'settings', state_id: 'settings', sightings: [] };
+    expect(ok(LeadV2, lead({ ...same, defect_key: { ...defectKey, screen_id: 'settings' } }))).toBe(true);
+    expect(ok(LeadV2, lead({ ...same, defect_key: { class: 'text_overflow', anchor: { type: 'text_pattern', value: 'settings' } } }))).toBe(
+      true,
+    );
   });
 
-  it('the same defect seen in two states has one key; two keys for one defect key are a problem', () => {
+  it('the same defect seen in two states has one key; a key that follows the state, or leaves a part of the defect key out, is a problem', () => {
     const a = LeadV2.parse(lead());
     const b = LeadV2.parse(lead({ id: 'lead:2', state_id: 'st:settings:plain', sightings: [] }));
     expect(keyProblems([a, b])).toEqual([]);
     const c = LeadV2.parse(lead({ id: 'lead:3', state_id: 'st:settings:plain', key: 'k:other' }));
     expect(keyProblems([a, c])).toEqual([
-      { lead_id: 'lead:3', other_lead_id: 'lead:1', problem: expect.stringMatching(/same defect key/) },
+      { lead_id: 'lead:3', other_lead_id: 'lead:1', rule: 'same_defect_other_key', problem: expect.stringMatching(/same defect key/) },
     ]);
-    const reordered = LeadV2.parse(
-      lead({
-        id: 'lead:4',
-        defect_key: { screen_id: 'scr:settings', anchor: { value: 'el:save', type: 'element' }, class: 'text_overflow' },
-        key: 'k:other',
-      }),
-    );
-    expect(keyProblems([a, reordered])).toHaveLength(1);
-    const different = LeadV2.parse(lead({ id: 'lead:5', defect_key: { ...defectKey, class: 'low_contrast' }, key: 'k:other' }));
-    expect(keyProblems([a, different])).toEqual([]);
+    const reordered = { screen_id: 'scr:settings', anchor: { value: 'el:save', type: 'element' }, class: 'text_overflow' };
+    expect(keyProblems([a, LeadV2.parse(lead({ id: 'lead:4', defect_key: reordered, key: 'k:other' }))]).map((p) => p.rule)).toEqual([
+      'same_defect_other_key',
+    ]);
+    const otherClass = { ...defectKey, class: 'low_contrast' };
+    expect(keyProblems([a, LeadV2.parse(lead({ id: 'lead:5', defect_key: otherClass, key: 'k:other' }))])).toEqual([]);
+    expect(keyProblems([a, LeadV2.parse(lead({ id: 'lead:6', defect_key: otherClass }))]).map((p) => p.rule)).toEqual([
+      'same_key_other_defect',
+    ]);
   });
 
   it('attempts that are all unknown give neither reproduced nor not reproduced nor flaky', () => {
@@ -121,14 +125,14 @@ describe('a defect key cannot hold a screen state, and a verdict cannot be repro
     expect(ok(Verdict, verdict('reproduced', attempts(clear, unknownJudgement)))).toBe(false);
   });
 
-  it('reproduced has no clear attempt, not reproduced has no violated one, flaky has both', () => {
-    expect(ok(Verdict, verdict('reproduced', attempts(violated, violated)))).toBe(true);
-    expect(ok(Verdict, verdict('reproduced', attempts(violated, clear)))).toBe(false);
-    expect(ok(Verdict, verdict('not_reproduced', attempts(clear, clear)))).toBe(true);
-    expect(ok(Verdict, verdict('not_reproduced', attempts(clear, violated)))).toBe(false);
+  it('reproduced and flaky rest on a violated attempt, not reproduced on a clear one; how many more is the rule of the checker', () => {
+    expect(ok(Verdict, verdict('reproduced', attempts(violated, violated, clear)))).toBe(true);
+    expect(ok(Verdict, verdict('not_reproduced', attempts(clear, clear, violated)))).toBe(true);
     expect(ok(Verdict, verdict('flaky', attempts(violated, clear, unknownJudgement)))).toBe(true);
-    expect(ok(Verdict, verdict('flaky', attempts(violated, violated)))).toBe(false);
-    expect(ok(Verdict, verdict('flaky', attempts(clear)))).toBe(false);
+    expect(ok(Verdict, verdict('flaky', attempts(violated, unknownJudgement, unknownJudgement)))).toBe(true);
+    expect(ok(Verdict, verdict('flaky', attempts(clear, clear)))).toBe(false);
+    expect(ok(Verdict, verdict('reproduced', attempts(clear, clear)))).toBe(false);
+    expect(ok(Verdict, verdict('not_reproduced', attempts(violated, violated)))).toBe(false);
   });
 
   it('could not check always says why, as an unknown', () => {
