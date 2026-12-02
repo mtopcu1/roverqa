@@ -75,15 +75,19 @@ export type InputReaction = z.infer<typeof InputReaction>;
 
 /** A measured reaction. Only a span without agent work is accepted, by the type and again when it runs. */
 export function measuredReaction(span: { ms: number; includes_agent_work: false }): InputReaction {
-  const loose: ClockedSpan = span;
-  if (loose.includes_agent_work) throw new RangeError('a time that includes agent work is at most, not measured');
+  const flag: unknown = span.includes_agent_work;
+  if (flag !== false) throw new RangeError('only a time known to be free of agent work is measured; this one is at most');
   return Measured.parse({ type: 'measured', ms: span.ms });
 }
 
-/** The reaction a clocked span stands for: measured when the app alone took the time, at most otherwise (I7). */
+/**
+ * The reaction a clocked span stands for: measured when the app alone took the time, at most otherwise (I7). A span
+ * that does not say whether agent work is in it is at most.
+ */
 export function reactionFrom(span: ClockedSpan): InputReaction {
-  if (span.includes_agent_work) return { type: 'at_most', ms: span.ms };
-  return measuredReaction({ ms: span.ms, includes_agent_work: false });
+  const flag: unknown = span.includes_agent_work;
+  if (flag === false) return measuredReaction({ ms: span.ms, includes_agent_work: false });
+  return InputReaction.parse({ type: 'at_most', ms: span.ms });
 }
 
 /** The earliest the reaction can have come, in ms. Nothing for one nobody watched. */
@@ -188,7 +192,10 @@ export type Act = z.infer<typeof Act>;
 // ---------------------------------------------------------------------------------------------------------------------
 // Gap and rejected
 
-/** Says that the stream broke after input `after_seq` (-1: before the first input) and why. */
+/**
+ * Says that the stream broke after input `after_seq` and why. `after_seq` is the last input that was sent before the
+ * break (-1: none was), not the last one that was lost.
+ */
 export const Gap = named('Gap', z.object({ stream: StreamId, after_seq: z.number().int().min(-1), ...why }).superRefine(unknownRules));
 export type Gap = z.infer<typeof Gap>;
 
@@ -222,7 +229,7 @@ export const Measurement = named(
     instrument: z.enum(MEASUREMENT_INSTRUMENTS),
     question: Text,
     frames: z.array(FrameHash).min(1),
-    answer: Known(z.union([z.enum(['yes', 'no']), z.object({ value: z.union([z.number(), z.string().max(RECORD_TEXT_MAX)]) })])),
+    answer: Known(z.union([z.enum(['yes', 'no']), z.object({ value: z.union([z.number(), Text]) })])),
   }),
 );
 export type Measurement = z.infer<typeof Measurement>;
@@ -246,19 +253,27 @@ export type Report = z.infer<typeof Report>;
  */
 export const AttemptEnd = named(
   'AttemptEnd',
-  z.object({
-    attempt_id: AttemptId,
-    plan_id: PlanId,
-    stream: StreamId,
-    steps: z.array(z.object({ step: Seq, input_ids: z.array(InputId), located: Known(z.boolean()) })),
-    ended: z.discriminatedUnion('type', [
-      z.object({ type: z.literal('completed') }),
-      z.object({ type: z.literal('stopped_at'), step: Seq, ...why }).superRefine(unknownRules),
-    ]),
-    measurements: z.array(Measurement),
-    /** Never sent. Declared so that an attempt that claims an outcome is refused instead of read without it. */
-    outcome: z.never({ error: 'an attempt end carries no outcome' }).optional(),
-  }),
+  z
+    .object({
+      attempt_id: AttemptId,
+      plan_id: PlanId,
+      stream: StreamId,
+      steps: z.array(z.object({ step: Seq, input_ids: z.array(InputId), located: Known(z.boolean()) })),
+      ended: z.discriminatedUnion('type', [
+        z.object({ type: z.literal('completed') }),
+        z.object({ type: z.literal('stopped_at'), step: Seq, ...why }).superRefine(unknownRules),
+      ]),
+      measurements: z.array(Measurement),
+      /** Never sent. Declared so that an attempt that claims an outcome is refused instead of read without it. */
+      outcome: z.never({ error: 'an attempt end carries no outcome' }).optional(),
+    })
+    .superRefine((end, ctx) => {
+      const steps = end.steps.map((s) => s.step);
+      if (new Set(steps).size !== steps.length)
+        ctx.addIssue({ code: 'custom', path: ['steps'], message: 'a step is in an attempt end once' });
+      if (end.ended.type === 'stopped_at' && !steps.includes(end.ended.step))
+        ctx.addIssue({ code: 'custom', path: ['ended', 'step'], message: 'the attempt has no such step' });
+    }),
 );
 export type AttemptEnd = z.infer<typeof AttemptEnd>;
 
@@ -290,6 +305,10 @@ export interface StreamState {
   gap: boolean;
   /** The attempt in this stream has ended. */
   ended: boolean;
+  /** The inputs no act has closed yet. An act is written after its last input, so it may come in a later batch. */
+  open: { seq: number; act_id: ActId }[];
+  /** The acts that have closed. An input that names one of them comes too late. */
+  closed_acts: ActId[];
 }
 
 /**
@@ -299,7 +318,7 @@ export interface StreamState {
  * - `frame_break`: an input does not start on the frame the one before ended on, and no gap record says so.
  * - `gap_misplaced`: a gap record names another place than the end of what was sent.
  * - `after_end`: an input follows the end of the attempt.
- * - `outside_act`: an input and the span of an act disagree.
+ * - `outside_act`: an input and the span of an act disagree, or an input names an act that has closed.
  */
 export interface StreamProblem {
   stream: StreamId;
@@ -309,7 +328,9 @@ export interface StreamProblem {
   problem: string;
 }
 
-function inputProblem(input: Input, state: StreamState, acts: readonly Act[]): Omit<StreamProblem, 'stream' | 'seq'> | undefined {
+type Found = Omit<StreamProblem, 'stream' | 'seq'>;
+
+function inputProblem(input: Input, state: StreamState): Found | undefined {
   if (state.ended) return { rule: 'after_end', problem: 'an input follows the end of the attempt' };
   if (input.seq <= state.last_seq) return { rule: 'seq_repeat', problem: `seq ${input.seq} came after seq ${state.last_seq}` };
   const next = state.last_seq + 1;
@@ -317,41 +338,64 @@ function inputProblem(input: Input, state: StreamState, acts: readonly Act[]): O
     return { rule: 'seq_hole', problem: `expected ${next}, got ${input.seq}, and no gap record explains it` };
   if (!state.gap && state.last_after !== undefined && input.frames.before !== state.last_after)
     return { rule: 'frame_break', problem: 'the before frame is not the after frame of the input before, and no gap record explains it' };
-  const own = acts.find((act) => act.id === input.act_id);
-  const inSpan = (act: Act) => act.stream === input.stream && act.first_seq <= input.seq && input.seq <= act.last_seq;
-  if (own && !inSpan(own)) return { rule: 'outside_act', problem: `the input names act ${own.id} and is not in its span` };
-  const other = acts.find((act) => act.id !== input.act_id && inSpan(act));
-  if (other) return { rule: 'outside_act', problem: `the input is in the span of act ${other.id} and names another act` };
+  if (state.closed_acts.includes(input.act_id))
+    return { rule: 'outside_act', problem: `the input names act ${input.act_id}, which has closed` };
   return undefined;
+}
+
+/** Closes an act: the open inputs in its span, and no others, must name it. */
+function closeAct(act: Act, state: StreamState): StreamProblem[] {
+  const problems: StreamProblem[] = [];
+  const still: StreamState['open'] = [];
+  for (const open of state.open) {
+    const inSpan = act.first_seq <= open.seq && open.seq <= act.last_seq;
+    const names = open.act_id === act.id;
+    if (!inSpan && !names) still.push(open);
+    else if (inSpan !== names)
+      problems.push({
+        stream: act.stream,
+        seq: open.seq,
+        rule: 'outside_act',
+        problem: names
+          ? `the input names act ${act.id} and is not in its span`
+          : `the input is in the span of act ${act.id} and names another act`,
+      });
+  }
+  state.open = still;
+  state.closed_acts.push(act.id);
+  return problems;
 }
 
 /**
  * Checks the order of a batch of records, stream by stream (I5, I6), and says how far each stream has come. Pass the
- * states of the last check as `from` to go on where it stopped. A hole or a break is reported once and the stream goes on from that input; an input that
- * repeats, or follows the end, does not move its stream.
+ * states of the last check as `from` to go on where it stopped: the result is the same wherever a stream is cut into
+ * batches. A hole or a break is reported once and the stream goes on from that input; an input that repeats, or
+ * follows the end, does not move its stream. An act is checked when it arrives, after its inputs.
  */
 export function checkStreams(
   records: readonly StreamRecord[],
   from: readonly StreamState[] = [],
 ): { problems: StreamProblem[]; states: StreamState[] } {
-  const states = new Map<StreamId, StreamState>(from.map((s) => [s.stream, { ...s }]));
+  const states = new Map<StreamId, StreamState>(from.map((s) => [s.stream, { ...s, open: [...s.open], closed_acts: [...s.closed_acts] }]));
   const stateOf = (stream: StreamId): StreamState => {
-    const state = states.get(stream) ?? { stream, last_seq: -1, gap: false, ended: false };
+    const state = states.get(stream) ?? { stream, last_seq: -1, gap: false, ended: false, open: [], closed_acts: [] };
     states.set(stream, state);
     return state;
   };
-  const acts = records.flatMap((r) => (r.type === 'act' ? [r.act] : []));
   const problems: StreamProblem[] = [];
   for (const record of records) {
     if (record.type === 'input') {
       const { input } = record;
       const state = stateOf(input.stream);
-      const found = inputProblem(input, state, acts);
+      const found = inputProblem(input, state);
       if (found) problems.push({ stream: input.stream, seq: input.seq, ...found });
       if (found?.rule === 'seq_repeat' || found?.rule === 'after_end') continue;
       state.last_seq = input.seq;
       state.last_after = input.frames.after;
       state.gap = false;
+      if (found?.rule !== 'outside_act') state.open.push({ seq: input.seq, act_id: input.act_id });
+    } else if (record.type === 'act') {
+      problems.push(...closeAct(record.act, stateOf(record.act.stream)));
     } else if (record.type === 'gap') {
       const { gap } = record;
       const state = stateOf(gap.stream);
