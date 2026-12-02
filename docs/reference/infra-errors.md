@@ -62,6 +62,11 @@ stateDiagram-v2
 | The run | Doesn't end while held, so it can be resumed |
 | Health | The `queue` row fails and names the held runs |
 
+The hold lifts in one of two ways:
+
+- **Resume**: `POST /runs/{run_id}/resume` (the Resume button on the run). Clears the hold and queues the run's `blocked` jobs again.
+- **Automatically**: while a run is held, control runs the preflight of its endpoint every few minutes (or waits for the refusal's `retry_at`). Once it passes, the run resumes as if Resume was pressed.
+
 ## Budget preflight
 
 Before a run starts, control checks the balance of every vision endpoint the run may use (the project's insight endpoint and its fallbacks).
@@ -74,6 +79,8 @@ Before a run starts, control checks the balance of every vision endpoint the run
 | The provider reports no balance, or didn't answer | `unknown` | Starts |
 
 `VisionEndpoint.min_balance_usd` sets the minimum per endpoint (default 1 USD). `RunPreflight.ok` is false when any check fails.
+
+`POST /projects/{project_id}/runs/preflight` runs the checks without starting anything. `startRun` runs them too and answers `409 conflict`, with the checks as `details`, when one fails.
 
 ## Troubleshooting
 

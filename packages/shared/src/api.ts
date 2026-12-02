@@ -31,6 +31,7 @@ import { FINDING_VERIFICATION_ROUTE } from './model/finding-verification.js';
 import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
+import { RunPreflight } from './model/infra.js';
 import {
   Derivation,
   Flow,
@@ -705,6 +706,24 @@ export const API_ROUTES = [
     params: P.run,
     body: named('StopRunRequest', z.object({ reason: z.string().default('manual stop') })),
     response: Run,
+  },
+  {
+    method: 'post',
+    path: v1('/runs/{run_id}/resume'),
+    operationId: 'resumeRun',
+    summary: "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
+    tag: 'runs',
+    params: P.run,
+    response: Run,
+  },
+  {
+    method: 'post',
+    path: v1('/projects/{project_id}/runs/preflight'),
+    operationId: 'preflightRun',
+    summary: 'Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)',
+    tag: 'runs',
+    params: P.project,
+    response: RunPreflight,
   },
   {
     method: 'get',
