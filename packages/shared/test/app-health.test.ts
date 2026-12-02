@@ -8,6 +8,8 @@ import {
   HostMessage,
   InfraError,
 } from '../src/index.js';
+import { AppHealth } from '../src/model/app-health.js';
+import { fieldProblems, known, unknown, unknownProblems } from '../src/model/known.js';
 
 const ts = '2026-12-02T10:00:00.000Z';
 const frame = (type: string, payload: unknown) => ({ v: HOST_PROTOCOL_VERSION, id: 'm1', ts, type, payload });
@@ -87,5 +89,37 @@ describe('app health contract', () => {
     });
     expect(full.source?.name).toBe('gpu-box');
     expect(full.used_by).toHaveLength(1);
+  });
+});
+
+describe('the health of an app instance says who checked what, and may be unknown', () => {
+  const health = {
+    app_instance: 'net:http://app.test:3000',
+    check: 'reachable',
+    result: known('healthy', 1, 'host'),
+    at: '2026-12-01T10:00:00.000Z',
+    reporter: 'host',
+  };
+
+  it('carries the reporter and the check', () => {
+    expect(AppHealth.safeParse(health).success).toBe(true);
+    expect(
+      AppHealth.safeParse({ ...health, check: 'start_screen', reporter: 'agent', result: known('unhealthy', 0.9, 'vision') }).success,
+    ).toBe(true);
+    for (const key of ['reporter', 'check', 'result', 'at', 'app_instance']) {
+      const rest: Record<string, unknown> = { ...health };
+      delete rest[key];
+      expect(AppHealth.safeParse(rest).success, key).toBe(false);
+    }
+    expect(AppHealth.safeParse({ ...health, reporter: 'control' }).success).toBe(false);
+    expect(AppHealth.safeParse({ ...health, check: 'login' }).success).toBe(false);
+  });
+
+  it('a check that could not run is unknown, never healthy or unhealthy by default', () => {
+    expect(AppHealth.safeParse({ ...health, result: 'healthy' }).success).toBe(false);
+    expect(AppHealth.safeParse({ ...health, result: known('ok', 1, 'host') }).success).toBe(false);
+    expect(AppHealth.safeParse({ ...health, result: unknown('not_watched') }).success).toBe(true);
+    expect(unknownProblems(AppHealth, health)).toEqual([]);
+    expect(fieldProblems(AppHealth)).toEqual([]);
   });
 });
