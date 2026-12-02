@@ -236,7 +236,7 @@ export class ProjectRulesets {
     if (cached && now - cached.at < SHIPPED_TTL_MS) return { rules: cached.rules, error: null };
     try {
       const rank = (g: string) => {
-        const i = RULE_GROUPS.findIndex((x) => x === g);
+        const i = RULE_GROUPS.indexOf(g);
         return i < 0 ? RULE_GROUPS.length : i;
       };
       // Stable: within a group, the engine's order.

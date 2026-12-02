@@ -16,6 +16,7 @@ const target = (id: string, label: string | null = null): ShortlistTarget => ({
   score: 1,
   reason: 'untried: never pressed',
   random: false,
+  // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
   then: null,
 });
 
@@ -64,6 +65,7 @@ describe('AssignmentLoop', () => {
   });
 
   it('pair follow-up: a target owing a follow-up is executed by the follow-up alone (its first half was just done)', async () => {
+    // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
     const { loop, calls } = control([{ ...target('t1', 'Sign in'), then: 'back' }, target('t2', 'Import')]);
     await loop.assign(here.screenId);
     expect(loop.refusal('go back', here)).toBeNull();
