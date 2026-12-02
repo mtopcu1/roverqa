@@ -26,7 +26,6 @@ import { ActionCoverage, actionKindsOf, type BrowserAction, browserActionOf, per
 import { ExplorationLedger, matchElement } from '../explore/checklist.js';
 import { actionOutcome, classifyChange, pixelDiff } from '../explore/diff.js';
 import { checkSingleGoal } from '../explore/goals.js';
-import { MissionTracker } from '../explore/mission.js';
 
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import type { Expectation } from '../explore/verify.js';
@@ -42,7 +41,8 @@ import { identityKey, projectKeyContext } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import { ActPipeline, type ActRun, type ActTimeouts, type CheapCheck } from './act.js';
 import { type ControlLink, discoveryFacts } from './link.js';
-import { type LastObservation, type ObserveResult, Observer } from './observer.js';
+import { MissionCheck } from './mission-check.js';
+import { emptyDescription, type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { type Here, SteeringLoop } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
 import { SuspectFlow, SuspectReporter } from './suspects.js';
@@ -50,24 +50,6 @@ import { SuspectFlow, SuspectReporter } from './suspects.js';
 type Location = McpToolOutput<'look'>['location'];
 type ScreenView = McpToolOutput<'look'>;
 type AtCapture = Step['screen_at_capture'];
-
-function emptyDescription(): ScreenDescription {
-  return {
-    app_area: 'unknown',
-    screen_kind: 'other',
-    title: null,
-    nav_selected: null,
-    overlay: null,
-    regions: [],
-    primary_controls: [],
-    anomalies: [],
-    scrollable: { vertical: false, horizontal: false },
-    more_content: { below: false, right: false },
-    elements: [],
-    counters: [],
-    occlusions: [],
-  };
-}
 
 /** Hover pre-checks per screen arrival (each costs one locate call). */
 export const HOVER_PROBES_PER_SCREEN = 3;
@@ -105,7 +87,7 @@ export interface SessionContext {
   credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
-  /** The mission's goal (mission mode): its checklist is tracked and checked at done(). */
+  /** The mission's goal (mission mode): its checklist is checked at done() (mission-check.ts). */
   missionGoal?: string | null;
   cost: VisionCostPolicy;
   /** `grace_ms` missing = no grace period (the second click follows the first after-screenshot at once). */
@@ -138,10 +120,7 @@ export class SessionHost {
   private stopRequested = false;
   /** Set when the brain called done(). */
   doneResult: McpToolInput<'done'> | null = null;
-  /** The mission's checklist from its goal (explore/mission.ts); empty outside mission mode. */
-  readonly mission: MissionTracker;
-  /** done() already sent the brain back once for the mission's missing checks. */
-  private missionChecksAsked = false;
+  readonly mission: MissionCheck;
   /** Tool calls handled (for the continuation loop's idle detection and the heartbeat). */
   toolCalls = 0;
   private busy: Promise<unknown> = Promise.resolve();
@@ -172,7 +151,7 @@ export class SessionHost {
     private readonly now: () => number = Date.now,
   ) {
     this.steps = new StepRecorder(ctx);
-    this.mission = new MissionTracker(ctx.mode === 'mission' ? ctx.missionGoal : null);
+    this.mission = new MissionCheck(ctx, (name) => this.count(name));
     this.observer = new Observer({
       ctx,
       vision,
@@ -333,41 +312,8 @@ export class SessionHost {
       case 'done':
         // Mission mode only: discovery ends on its timespan or a stop, never because the brain feels done.
         if (this.ctx.mode !== 'mission') return { acknowledged: false };
-        return this.done(args as McpToolInput<'done'>);
+        return this.mission.done(args as McpToolInput<'done'>, (r) => (this.doneResult = r));
     }
-  }
-
-  /**
-   * The mission's end. A mission declared completed while checks its goal asks for are missing is sent back once with
-   * them: do them, or call done() again and say why. Whatever is still missing then goes into the summary, so the
-   * job's result says what wasn't checked instead of passing over it.
-   */
-  private done(a: McpToolInput<'done'>): McpToolOutput<'done'> {
-    const missing = this.mission.missing().map((c) => c.text);
-    if (missing.length && a.outcome === 'completed' && !this.missionChecksAsked) {
-      this.missionChecksAsked = true;
-      this.count('mission.checks_missing');
-      return { acknowledged: false, missing_checks: missing };
-    }
-    if (missing.length) this.count('mission.ended_with_missing_checks');
-    this.doneResult = missing.length ? { ...a, summary: `${a.summary} [mission checks not done: ${missing.join('; ')}]` } : a;
-    return { acknowledged: true };
-  }
-
-  /** What the mission checklist reads from the screen the session is on now. */
-  private noteMissionScreen(): void {
-    const o = this.observer.last;
-    if (!o || !this.mission.checks.length) return;
-    const d = o.description;
-    this.mission.noteScreen({
-      name: o.location.name,
-      area: d.app_area,
-      title: d.title,
-      nav: d.nav_selected,
-      overlay: d.overlay,
-      regions: d.regions,
-      controls: d.primary_controls,
-    });
   }
 
   /**
@@ -524,7 +470,7 @@ export class SessionHost {
         error: null,
       },
     );
-    this.noteMissionScreen();
+    this.mission.note(this.observer.last);
     return this.view(o, draft.seq);
   }
 
@@ -638,8 +584,10 @@ export class SessionHost {
       result,
     );
     this.actPipeline.fact(draft.id, r, { instruction, browser }, before, outcomeClass, [prevObs?.id, o?.observation.id]);
-    if (tool === 'act') this.mission.noteAct(instruction, r.outcome.status !== 'failed' && outcomeClass !== 'inert');
-    this.noteMissionScreen();
+    this.mission.note(
+      this.observer.last,
+      tool === 'act' ? { instruction, ok: r.outcome.status !== 'failed' && outcomeClass !== 'inert' } : undefined,
+    );
     this.recordAct(draft.id, instruction, r, before, verification, prevObs, o?.location.screen_id ?? run.cheapCheck?.screenId ?? null);
     this.steering.renewClaim();
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
@@ -1027,7 +975,7 @@ export class SessionHost {
         after: { png: shot.png, ref: shot.ref },
         screenId: o.location.screen_id,
       });
-    this.noteMissionScreen();
+    this.mission.note(this.observer.last);
     return this.view(o, draft.seq);
   }
 
