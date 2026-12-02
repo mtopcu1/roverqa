@@ -3,7 +3,7 @@
 //   first start: POST /host/join {join_token} → host credential, kept in <state dir>/credential.json (0600)
 //   then: WebSocket OUT to control (never listens) → host.hello → host.welcome {config, keep_job_ids}
 //   agents.start → one fresh container per job (agent token + control URL as env) → agents.started
-//   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers}
+//   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers, warm}
 //   a job container that exited → agent.exited, then removed once control answered after it (exits.ts)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
@@ -649,7 +649,13 @@ export class Supervisor {
       this.log('info', 'agent container exited', { job_id: e.job_id, exit_code: e.exit_code });
     }
     if (snap.docker.reachable) void this.warm.sync(snap.containers, listedAt);
-    if (!this.send('host.status', { resources: snap.resources, docker: snap.docker, containers: this.unreported(snap.containers) })) return;
+    const status = {
+      resources: snap.resources,
+      docker: snap.docker,
+      containers: this.unreported(snap.containers),
+      warm: this.warm.status(),
+    };
+    if (!this.send('host.status', status)) return;
     // Remove only what control confirmed. A container Docker can't remove now is retried with the next status.
     await this.exits.removeConfirmed(
       (cid) => this.o.docker.remove(cid),

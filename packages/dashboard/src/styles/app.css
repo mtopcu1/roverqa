@@ -770,7 +770,8 @@ main:focus-visible {
   min-height: 0;
 }
 
-.overview-left {
+.overview-left,
+.overview-side {
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -801,6 +802,49 @@ main:focus-visible {
 
 .bar.warn > span {
   background: var(--status-warn);
+}
+
+/* Overview › Engine cost: one line per part (where it runs, per confirmed bug, total), then leads per layer. */
+.cost-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cost-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.cost-label {
+  font-weight: 600;
+}
+
+.cost-per {
+  font-size: var(--size-body);
+}
+
+.cost-leads {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-default);
+}
+
+.cost-layer {
+  display: grid;
+  grid-template-columns: 110px minmax(0, 1fr) 32px;
+  align-items: center;
+  gap: 10px;
+}
+
+.cost-layer > .secondary {
+  text-align: right;
 }
 
 .finding-item {

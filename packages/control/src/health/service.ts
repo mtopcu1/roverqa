@@ -4,6 +4,7 @@
 import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import { secretName } from '../credentials/refs.js';
+import type { EngineCheck } from '../engine/client.js';
 import type { EventBus } from '../events.js';
 import { checkQueue, type QueueHolds } from '../runs/queue-hold.js';
 import type { RawStore } from '../store/raw.js';
@@ -27,11 +28,13 @@ import {
   type VisionFacts,
   type VisionPaidProbe,
 } from './checks.js';
-import { checkEngine, type EngineCheckDeps } from './checks-engine.js';
+import { checkCapabilities, checkContract, checkEngine, checkPerception, type EngineCheckDeps } from './checks-engine.js';
+import { checkWarmPool, hasWarmPoolRow, type WarmPoolDeps } from './checks-warm.js';
 
 /** What the health checks read: every check's deps, the engine row's included. */
 export type HealthDeps = CheckDeps &
-  EngineCheckDeps & {
+  EngineCheckDeps &
+  WarmPoolDeps & {
     /** Runs whose queue is held after a budget or auth refusal: the Queue row (runs/queue-hold.ts). */
     holds?: Pick<QueueHolds, 'held'>;
   };
@@ -296,11 +299,26 @@ export class HealthService {
         .filter((p) => p.github)
         .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
       { id: 'embedder', kind: 'embedder', name: 'Embedder', run: () => checkEmbedder(this.d) },
-      ...(this.d.holds ? [{ id: 'queue', kind: 'queue' as const, name: 'Queue', run: () => checkQueue(this.d.holds!) }] : []),
-      // A disabled engine has no row: an install without one looks exactly as before.
-      ...(this.d.engine?.().enabled
-        ? [{ id: 'engine', kind: 'engine' as const, name: 'Engine', run: async () => checkEngine(this.d) }]
+      ...(hasWarmPoolRow(this.d)
+        ? [{ id: 'hosts:warm', kind: 'hosts' as const, name: 'Warm pool', run: () => checkWarmPool(this.d) }]
         : []),
+      ...(this.d.holds ? [{ id: 'queue', kind: 'queue' as const, name: 'Queue', run: () => checkQueue(this.d.holds!) }] : []),
+      // A disabled engine has no rows: an install without one looks exactly as before.
+      ...(this.d.engine?.().enabled ? this.engineDefs() : []),
+    ];
+  }
+
+  /** The engine row and its parts' rows. They share one probe: a run (or a row's Test) asks the engine once. */
+  private engineDefs(): CheckDef[] {
+    const probe = this.d.engineCheck;
+    let shared: Promise<EngineCheck> | null = null;
+    const d: EngineCheckDeps = probe ? { ...this.d, engineCheck: () => (shared ??= probe()) } : this.d;
+    // Each row calls its check by name: the docs generator reads the function from `run`.
+    return [
+      { id: 'engine', kind: 'engine', name: 'Engine', run: () => checkEngine(d) },
+      { id: 'engine:perception', kind: 'engine', name: 'Engine · perception', run: () => checkPerception(d) },
+      { id: 'engine:contract', kind: 'engine', name: 'Engine · contract', run: () => checkContract(d) },
+      { id: 'engine:capabilities', kind: 'engine', name: 'Engine · capabilities', run: () => checkCapabilities(d) },
     ];
   }
 

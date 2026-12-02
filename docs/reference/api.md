@@ -84,6 +84,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `DELETE` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `deleteCredential` | Delete a credential |
 | `PUT` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `putCredential` | Set a test credential value (write-only) |
 | `GET` | `/api/v1/projects/{project_id}/elements/{element_id}` | session or API token | `getElement` | One element: identity and where each part comes from, uses, similar elements, learned patterns, deviations |
+| `GET` | `/api/v1/projects/{project_id}/engine-cost` | session or API token | `getEngineCost` | API spend, brain tokens and perception CPU time per confirmed bug, and leads per layer, over the last days |
 | `GET` | `/api/v1/projects/{project_id}/events` | session or API token | `streamEvents` | Live feed (Server-Sent Events). Each event data is a LiveEvent. |
 | `GET` | `/api/v1/projects/{project_id}/findings` | session or API token | `listFindings` | Findings, newest first, without their repro paths (getFinding has them) |
 | `POST` | `/api/v1/projects/{project_id}/findings/{finding_id}/priority` | session or API token | `setFindingPriority` | Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow |

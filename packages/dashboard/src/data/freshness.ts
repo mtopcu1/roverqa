@@ -8,7 +8,8 @@ import type { QueryClient } from '@tanstack/react-query';
 /** Operation ids of the routes that change something (every method but GET). */
 export type WriteOp = Extract<ApiRoute, { method: 'post' | 'put' | 'patch' | 'delete' }>['operationId'];
 
-// A finding's status moves its lead in the Leads inbox, and the sidebar counts open findings and new leads.
+// A finding's status moves its lead in the Leads inbox, the sidebar counts open findings and new leads, and the
+// Overview's Engine cost counts confirmed bugs.
 const FINDINGS = [
   'listFindings',
   'listFindingPaths',
@@ -18,6 +19,7 @@ const FINDINGS = [
   'getPipeline',
   'listLeads',
   'getNavCounts',
+  'getEngineCost',
 ] as const;
 const HEALTH = ['getHealthSummary', 'getHealthChecks'] as const;
 const HOSTS = ['listHosts', 'getHost', 'listAgents', ...HEALTH] as const;
@@ -109,7 +111,7 @@ export const LIVE_AFFECTS: Record<LiveEventType, readonly OperationId[]> = {
   'finding.updated': AFFECTS.findingAction,
   'agent.updated': AFFECTS.commandAgent,
   'map.updated': AFFECTS.recomputeMap,
-  'usage.recorded': ['getUsageSummary', 'listUsageRecords'],
+  'usage.recorded': ['getUsageSummary', 'listUsageRecords', 'getEngineCost'],
   'health.updated': ['getHealthChecks'],
   'usage.cap': ['getUsageCaps', 'listUsageCapEvents'],
   'pipeline.updated': [],

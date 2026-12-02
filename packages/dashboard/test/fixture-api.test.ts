@@ -62,6 +62,7 @@ const GETS: { [O in OperationId]?: CallArgs<O> } = {
   listWarnings: { params: { project_id: P } },
   listLeads: { params: { project_id: P }, query: { status: 'new', sort: 'newest' } },
   getNavCounts: { params: { project_id: P } },
+  getEngineCost: { params: { project_id: P }, query: { days: 7 } },
   getProjectRuleset: { params: { project_id: P } },
   listFindingPaths: { params: { project_id: P } },
   getFinding: { params: { finding_id: 'fnd_tb0001' } },

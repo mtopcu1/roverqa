@@ -3872,6 +3872,59 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/engine-cost": {
+      "get": {
+        "operationId": "getEngineCost",
+        "summary": "API spend, brain tokens and perception CPU time per confirmed bug, and leads per layer, over the last days",
+        "tags": [
+          "usage"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 90
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "API spend, brain tokens and perception CPU time per confirmed bug, and leads per layer, over the last days",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineCost"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/usage/records": {
       "get": {
         "operationId": "listUsageRecords",

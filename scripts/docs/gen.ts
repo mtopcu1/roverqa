@@ -229,8 +229,10 @@ function healthChecks(): string {
   const stubBus = { tap: () => () => {} };
   // An enabled engine, so its row (shown only then) is listed too.
   const engine = () => ({ enabled: true, url: 'http://engine', token_ref: 'secret:ENGINE' });
-  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings, projects and the engine; the bus and secrets are only hooked.
-  const svc = new HealthService({ settings: stubSettings, secrets: {}, engine } as any, stubStore as any, stubBus as any);
+  // A host added, so the warm pool row (shown only then) is listed too.
+  const warmPools = () => [];
+  // biome-ignore lint/suspicious/noExplicitAny: defs() only reads settings, projects, the engine and the hosts; the bus and secrets are only hooked.
+  const svc = new HealthService({ settings: stubSettings, secrets: {}, engine, warmPools } as any, stubStore as any, stubBus as any);
   const fnOf = (run: string) => run.match(/\b(check\w+)\(/)?.[1] ?? null;
   const hints = fixHints();
   const rows = svc.defs().map((d) => {

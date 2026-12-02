@@ -83,6 +83,11 @@ export class FakeEngine {
     'ruleset',
     'something_newer',
   ];
+  /** GET /health `components`; undefined = the engine reports none (an older engine). */
+  components: { name: string; status: EngineHealthState; detail: string; metric?: string | null }[] | undefined;
+  /** usage: perception CPU time and frames per project (GET /usage), over any window. */
+  usage = new Map<string, { cpu_ms: number; frames: number }>();
+  usageCalls: { project_id: string; from: string; to: string }[] = [];
   /** plan_deadline: how long a plan runs when the request leaves its deadline out. */
   planDeadlineMs = 45 * 60_000;
   /** The engine's clock, for the deadlines it sets. */
@@ -276,7 +281,14 @@ export class FakeEngine {
         engine_version: this.engineVersion,
         detail: `${this.facts.size} facts`,
         checked_at: new Date(0).toISOString(),
+        ...(this.components ? { components: this.components } : {}),
       });
+    if (path === '/usage' && this.capabilities.includes('usage')) {
+      const q = u.searchParams;
+      const call = { project_id: q.get('project_id') ?? '', from: q.get('from') ?? '', to: q.get('to') ?? '' };
+      this.usageCalls.push(call);
+      return json(200, { ...call, perception: this.usage.get(call.project_id) ?? { cpu_ms: 0, frames: 0 } });
+    }
     if (path === '/facts' && init.method === 'POST') {
       const req = IngestFactsRequest.parse(body);
       this.batches.push(req.facts.map((f) => f.id));
