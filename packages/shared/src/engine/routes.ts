@@ -56,6 +56,12 @@ export const RoundEndedRequest = named(
     /** `lost`: the job vanished (agent gone, deadline). Never read as "not reproduced". */
     job_end: z.enum(['completed', 'failed', 'cancelled', 'lost']),
     ended_at: Timestamp,
+    /**
+     * Control reads `judging` answers (it sends true only to an engine with the `round_status` capability): the engine
+     * may answer `judging` at once and judge in the background, and control polls GET /plans/{plan_id}/rounds/{strategy}.
+     * Missing or false: the engine answers when the round is judged.
+     */
+    accept_judging: z.boolean().optional(),
   }),
 );
 export type RoundEndedRequest = z.infer<typeof RoundEndedRequest>;
@@ -69,6 +75,23 @@ export const PlanNextStep = named(
   ]),
 );
 export type PlanNextStep = z.infer<typeof PlanNextStep>;
+
+/** Longest wait an engine may ask for between two polls of a round it is judging. */
+export const ENGINE_MAX_POLL_AFTER_MS = 60_000;
+
+/**
+ * Where the judging of an ended round is (the `round_status` capability): a PlanNextStep once judged, or `judging`
+ * while the engine is still at it; control asks again after `poll_after_ms`. The answer to POST /plans/{plan_id}/rounds
+ * with `accept_judging`, and to GET /plans/{plan_id}/rounds/{strategy}.
+ */
+export const RoundStatus = named(
+  'RoundStatus',
+  z.discriminatedUnion('next', [
+    ...PlanNextStep.options,
+    z.object({ next: z.literal('judging'), poll_after_ms: z.number().int().positive().max(ENGINE_MAX_POLL_AFTER_MS) }),
+  ]),
+);
+export type RoundStatus = z.infer<typeof RoundStatus>;
 
 export type { EngineRouteDef } from '../route-def.js';
 
@@ -91,6 +114,7 @@ export type EngineUsage = z.infer<typeof EngineUsage>;
 const Ok = named('EngineOk', z.object({ ok: z.literal(true) }));
 const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;
 const planParams = z.object({ plan_id: EngineId });
+const roundParams = planParams.extend({ strategy: z.coerce.number().int().nonnegative() });
 
 export const ENGINE_ROUTES = [
   {
@@ -162,7 +186,17 @@ export const ENGINE_ROUTES = [
     tag: 'engine',
     params: planParams,
     body: RoundEndedRequest,
-    response: PlanNextStep,
+    /** A PlanNextStep; `judging` only to a request with `accept_judging`. */
+    response: RoundStatus,
+  },
+  {
+    method: 'get',
+    path: e('/plans/{plan_id}/rounds/{strategy}'),
+    operationId: 'engineRoundStatus',
+    summary: 'Where the judging of an ended round is (the round_status capability)',
+    tag: 'engine',
+    params: roundParams,
+    response: RoundStatus,
   },
   {
     method: 'get',

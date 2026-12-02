@@ -1,6 +1,13 @@
 // Slow response and no reaction (docs/findings.md#slow-response-and-no-reaction): what the repro measures, when a
 // replay round confirms, and what dedupes. Self-contained so the repro pipeline in flow.ts calls in with one line each.
-import { type Finding, findingKind, type JobAssignment, type ReproResponse, type SuspectReport } from '@roverqa/shared';
+import {
+  type Finding,
+  findingKind,
+  type JobAssignment,
+  type ReproAttemptOutcome,
+  type ReproResponse,
+  type SuspectReport,
+} from '@roverqa/shared';
 
 type ResponseCheck = NonNullable<NonNullable<JobAssignment['repro']>['response_check']>;
 
@@ -39,7 +46,7 @@ export function confirmNeed(f: Pick<Finding, 'kind' | 'timing'>, policyMin: numb
 }
 
 export interface MeasuredResult {
-  outcome: 'reproduced' | 'not_reproduced' | 'inconclusive' | 'path_failed' | 'error' | null;
+  outcome: ReproAttemptOutcome | null;
   reason: string | null;
   response?: ReproResponse | null;
 }
