@@ -1,5 +1,6 @@
 // System prompt for the brain: the persona + Rover's rules + the session briefing (SPEC §6.2a). Text only.
 import type { Persona, SessionBriefing } from '@roverqa/shared';
+import { missionChecklist } from '../explore/mission.js';
 
 const RULES = `You are Rover, an AI tester using an app exactly like an end user, through tools only.
 - You never see the screen. Tools describe it as text. Trust them, but remember descriptions can miss things.
@@ -40,8 +41,20 @@ function list(title: string, items: string[], max = 25): string {
 
 export function renderBriefing(b: SessionBriefing): string {
   const parts = [`Project: ${b.project_name}. Mode: ${b.mode}.`];
-  if (b.mission_goal)
-    parts.push(`Mission: ${b.mission_goal}\nWhen the mission is finished (or blocked), call done() with a short summary.`);
+  if (b.mission_goal) {
+    const checks = missionChecklist(b.mission_goal);
+    parts.push(
+      [
+        `Mission: ${b.mission_goal}`,
+        checks.length > 1
+          ? `Mission checklist (from the goal; do every check, in this order, and look at every place it names):\n${checks.map((c) => `${c.n}. ${c.text}`).join('\n')}`
+          : '',
+        'Stay on the mission: explore only what it needs. When it is finished (or blocked), call done() with a short summary that says what each check showed. done() sends you back to any check you skipped.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    );
+  }
   if (b.handover_summary) parts.push(`Previous session summary: ${b.handover_summary}`);
   parts.push(
     list(

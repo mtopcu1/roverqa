@@ -52,6 +52,62 @@ When the expected screen or state is known (a route edge, or an element whose ou
 > [!NOTE]
 > A failed act is never a suspect. The step's `result.verification` records the check, and the findings gate reads it before any suspect is accepted.
 
+## Tries within one act
+
+One `act()` is one intent, but Midscene can need several inputs to get there. The agent watches every input separately (its own before frame and first reaction) and splits the act's fact (`packages/agent/src/hands/tries.ts`):
+
+| What happened | Fact for the try | Fact for the act |
+|---|---|---|
+| The same element pressed twice in a row, the first press changed nothing | `role: retry`, `retry_reason: no_reaction` | The second press, `signals: [repeated_input, first_input_no_reaction]` |
+| The same element pressed twice, both changed something (paging twice) | none | Both presses, `signals: [repeated_input]` |
+| A detour undone (a menu opened and closed again, a wrong dropdown dismissed) | `role: retry`, `retry_reason: undone` | The inputs after the detour |
+| The act retried with deep-locate | `role: retry`, `no_reaction` (same element) or `missed_target` (another one) | The deep-locate try |
+
+```mermaid
+flowchart LR
+  I[inputs of one act] --> M{matched to<br/>sub-steps?}
+  M -- no --> W[one fact, as before<br/>tries_unmatched]
+  M -- yes --> P[planTries]
+  P --> R[retry facts<br/>evidence only]
+  P --> A[act fact<br/>replayed]
+```
+
+Rules:
+
+1. An instruction that asks for the repetition ("click + twice", "3 times") keeps every press and raises no signal.
+2. The last input is never a retry, and an act that ends where it began keeps all its inputs: opening and dismissing was the instruction.
+3. Two presses on the same element, the second one only after the whole grace period, are reported like a second click ([findings.md](findings.md#gate)); the first-try frame is the screen before the second press.
+4. Retry facts come before the act's fact in `seq` order. A replay performs act facts only.
+
+> [!NOTE]
+> Every frame of a split act is masked like the act's own frames: credential fields typed before that input are blanked.
+
+## Mission checklist
+
+A mission's goal is split into checks (`packages/agent/src/explore/mission.ts`), from its wording only:
+
+| Clause in the goal | Check | Done when |
+|---|---|---|
+| A change ("delete the item", "rename the project") | `do` | An act with the same verb or a synonym did something (not failed, not inert) |
+| A verification ("verify…", "check that…", "it should no longer…") | `see` | A screen whose name, area, heading, open overlay, regions or controls name its place was seen after the earlier changes |
+| A verification naming several places ("gone from the list and the board") | one `see` per place | Each place seen on its own |
+
+```mermaid
+flowchart LR
+  G[mission goal] --> C[checklist<br/>in the briefing]
+  C --> T[tracked on<br/>act, look, scroll]
+  T --> D{done&#40;&#41;}
+  D -- checks missing --> B[sent back once<br/>missing_checks]
+  D -- all done --> E[mission ends]
+  B --> D
+```
+
+1. The brain gets the numbered checklist in its briefing, when the goal has more than one clause.
+2. `done(outcome: completed)` with checks missing returns `acknowledged: false` and the `missing_checks`, once. The brain does them or calls `done()` again and says why.
+3. A mission that still ends with checks missing (or is `blocked`) ends with `[mission checks not done: …]` added to its summary. Nothing is passed over silently.
+
+Counters: `mission.checks_missing` (sent back), `mission.ended_with_missing_checks`.
+
 ## Classification by trying
 
 Every act that matches an element of the screen description sends an `element.outcome` to control:
@@ -314,4 +370,6 @@ A fact's `environment.app_version` is the run's `build_id` (`POST /api/v1/runs`)
 | `action fact dropped: …` in control's log | The fact broke the contract (often a browser viewport below 320×240). The act ran as usual; fix the viewport in the project settings. |
 | Facts carry `first_look_at` on most acts | The browser port doesn't report inputs (`ActOptions.onInput`), so reactions are timed only at the first look. Check the port passes `onInput` to every device action. |
 | A replay times a response differently from discovery | Both must go through `hands/`. Check the caller doesn't call the browser port directly for the act, the first look or the grace poll. |
+| `tries_unmatched` grows | The browser port reports inputs that don't line up with Midscene's sub-steps; the act stays one fact. Check `onInput` passes the action's name. |
+| A mission keeps ending with `[mission checks not done: …]` | Read which check: a place the screens never name (rename the place in the goal to the app's own word), or a change the brain skipped. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |

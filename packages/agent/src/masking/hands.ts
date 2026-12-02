@@ -4,7 +4,7 @@
 // (an act's outcome, a thrown error, a typed-value mismatch) is masked here once. Screenshots and plan shots get typed
 // credential fields blurred by one CredentialFieldMasker, and say whether anything was blurred. SessionHost and the
 // repro runner both wrap their hands with this; wrapping twice returns the same hands.
-import { errorMessage, type ReplayAction } from '@roverqa/shared';
+import { errorMessage, type ReplayAction, type SubStep } from '@roverqa/shared';
 import type { ActOptions, ActOutcome, BrowserPort, LocateOptions } from '../hands/port.js';
 import { maskAgentText, maskOutcome, type NamedValue, substituteCredentials } from './credentials.js';
 import { CredentialFieldMasker, type MaskableCredential, type MaskResult } from './fields.js';
@@ -21,6 +21,11 @@ export type Credential = NamedValue & MaskableCredential;
 export type CredentialHands<H extends BrowserPort = BrowserPort> = H & {
   /** A viewport screenshot with typed credential fields blurred, and whether anything was blurred. */
   maskedShot(): Promise<MaskResult>;
+  /**
+   * A frame taken during an act (masked as screenshots are), masked again for every credential field the act typed
+   * before its sub-step `index` (`substeps`: the act's, as the hands reported them).
+   */
+  maskActFrame(substeps: SubStep[], index: number, png: Buffer): MaskResult;
   readonly [CREDENTIAL_HANDS]: true;
 };
 
@@ -81,6 +86,7 @@ export function credentialHands<H extends BrowserPort>(inner: H, credentials: re
   const overrides: Partial<Record<PropertyKey, unknown>> = {
     [CREDENTIAL_HANDS]: true,
     maskedShot,
+    maskActFrame: (substeps: SubStep[], index: number, png: Buffer) => masker.actFrame(substeps, index, png),
     async screenshot(): Promise<Buffer> {
       return (await maskedShot()).png;
     },
