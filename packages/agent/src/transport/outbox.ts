@@ -7,11 +7,12 @@
 import { randomBytes } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { AgentMessage, type DURABLE_AGENT_MESSAGES, errorMessage, PROTOCOL_VERSION } from '@roverqa/shared';
+import { AgentMessage, type DURABLE_AGENT_MESSAGES, errorMessage, PROTOCOL_VERSION, type RecordAgentFrame } from '@roverqa/shared';
 import { diskFullCode, writeFileDurably } from '../util/durable-file.js';
 import { ulid } from '../util/ids.js';
 
-export type DurableType = (typeof DURABLE_AGENT_MESSAGES)[number];
+/** The durable frames: those every control takes, and the record frames (sent only to a control that lists them). */
+export type DurableType = (typeof DURABLE_AGENT_MESSAGES)[number] | RecordAgentFrame;
 export type DurableFrame = Extract<AgentMessage, { seq: number }>;
 export type PayloadOf<T extends DurableType> = Extract<AgentMessage, { type: T }>['payload'];
 
@@ -164,8 +165,8 @@ export class DurableOutbox {
   }
 
   /**
-   * Append a frame's line. On a full disk a job status gets the reserve's room (the job's last word must reach
-   * control); any other frame fails with the reason, and its seq is not used.
+   * Append a frame's line. On a full disk a job status or outcome gets the reserve's room (the job's last word must
+   * reach control); any other frame fails with the reason, and its seq is not used.
    */
   private appendLine(line: string, mayUseReserve: boolean): void {
     try {
@@ -194,7 +195,8 @@ export class DurableOutbox {
       payload,
     }) as DurableFrame;
     const line = JSON.stringify(frame);
-    this.appendLine(line, type === 'job.status');
+    // How a job ended is its last word in either form.
+    this.appendLine(line, type === 'job.status' || type === 'job.outcome');
     this.state.next_seq++;
     this.frames.push({ frame, bytes: Buffer.byteLength(line) });
     this.saveState();
