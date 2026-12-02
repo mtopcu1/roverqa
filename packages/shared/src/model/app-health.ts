@@ -4,8 +4,8 @@
 // publishes what it found (`apps.health`). Agents add a failed app reach at job start as a typed infrastructure error
 // (`InfraError` with service `app`). Control's own probe is only the fallback while no host has reported.
 import { z } from 'zod';
+import { appInstanceKey } from '../app-key.js';
 import { named, Timestamp } from '../common.js';
-import { type AppMode, appInstanceKey } from '../config.js';
 
 /** How often a supervisor checks every app it watches (control may ask for another interval in `apps.watch`). */
 export const APP_HEALTH_INTERVAL_MS = 60_000;
@@ -27,7 +27,7 @@ export const HOST_FEATURE_APP_HEALTH = 'app_health';
  * Health page shows one row for it, used by both. `localhost` inside an agent container is not `localhost` on the
  * network, so the two never share a key.
  */
-export function appHealthKey(mode: AppMode | undefined, url: string): string {
+export function appHealthKey(mode: 'at_url' | 'next_to_rover' | 'inside_agent' | undefined, url: string): string {
   return `${mode === 'inside_agent' ? 'inside' : 'net'}:${appInstanceKey(url)}`;
 }
 

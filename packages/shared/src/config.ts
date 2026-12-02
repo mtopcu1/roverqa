@@ -1,6 +1,7 @@
 // Configuration schemas: control, agent, vision endpoints, brain, personas, modes, timeouts, credentials.
 // Rule: secret values never appear here. Config holds SecretRefs (`env:NAME` / `secret:name`) and credential names.
 import { z } from 'zod';
+import { appInstanceKey } from './app-key.js';
 import { CredentialName, DEFAULT_VIEWPORT, id, named, SecretRef, Timestamp, Viewport } from './common.js';
 import { DEFAULT_ENGINE_SETTINGS, EngineSettings } from './engine/settings.js';
 import { Severity } from './model/findings.js';
@@ -446,15 +447,7 @@ export function appInstances(t: TargetApp): AppInstance[] {
   ];
 }
 
-/** Key that makes two instance URLs the same app: scheme, host and port, lower case (paths ignored). */
-export function appInstanceKey(url: string): string {
-  try {
-    const u = new URL(url);
-    return `${u.protocol}//${u.host}`.toLowerCase();
-  } catch {
-    return url.trim().toLowerCase();
-  }
-}
+export { appInstanceKey };
 
 /** Problems with an instance list (duplicate ids or URLs, an instance serving nobody), for config validation. */
 export function appInstanceProblems(list: readonly AppInstance[]): string[] {
