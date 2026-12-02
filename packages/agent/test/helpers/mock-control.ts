@@ -10,6 +10,7 @@ import {
   type JobAssignment,
   OPTIONAL_AGENT_FRAMES,
   PROTOCOL_VERSION,
+  RECORD_AGENT_FRAMES,
   RPC_METHODS,
   type RpcMethod,
 } from '@roverqa/shared';
@@ -167,7 +168,7 @@ export class MockControl {
             payload: { request_id, ok: false, error: { code, message: (e as Error).message } },
           });
         }
-      } else if ((DURABLE_AGENT_MESSAGES as readonly string[]).includes(frame.type)) {
+      } else if (([...DURABLE_AGENT_MESSAGES, ...RECORD_AGENT_FRAMES] as readonly string[]).includes(frame.type)) {
         const seq = (frame as { seq: number }).seq;
         if (seq === this.rejectSeq) {
           ws.close(4006, 'protocol error');

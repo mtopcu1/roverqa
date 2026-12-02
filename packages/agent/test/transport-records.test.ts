@@ -179,7 +179,7 @@ describe('the other record frames', () => {
     const { control, client, sender } = await setup();
     await client.connect();
     const assignment = newRecordId('assignment');
-    sender.assignmentResult({ assignment_id: assignment, type: 'skipped', reason: 'other' });
+    sender.assignmentResult({ assignment_id: assignment, result: { type: 'skipped', reason_code: 'other' } });
     sender.jobOutcome({ type: 'completed' });
     await control.waitFor(() => control.stored.size === 2);
     expect([...control.stored.values()].map((f) => f.type)).toEqual(['assignment.result', 'job.outcome']);
