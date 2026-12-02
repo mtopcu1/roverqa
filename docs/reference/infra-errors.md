@@ -80,6 +80,15 @@ Before a run starts, control checks the balance of every vision endpoint the run
 
 `VisionEndpoint.min_balance_usd` sets the minimum per endpoint (default 1 USD). `RunPreflight.ok` is false when any check fails.
 
+How control reads the balance (`packages/control/src/runs/preflight.ts`), relative to the endpoint's base URL, with the endpoint's key and a 10 s timeout:
+
+| Call | Answer read | Balance |
+|---|---|---|
+| `GET /credits` | `data.total_credits`, `data.total_usage` | Credits minus usage |
+| `GET /key` (when `/credits` gives none) | `data.limit_remaining`, `data.limit` | What is left of the key's limit; none when `limit` is `null` |
+
+These are the shapes OpenRouter-style providers answer. A `402` counts as a balance of 0, and a `401` or `403` from `/key` as a refused key. Any other answer, or none, is `unknown`.
+
 `POST /projects/{project_id}/runs/preflight` runs the checks without starting anything. `startRun` runs them too and answers `409 conflict`, with the checks as `details`, when one fails.
 
 ## Troubleshooting

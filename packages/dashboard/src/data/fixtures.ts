@@ -736,6 +736,15 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       emit({ type: 'run.updated', run });
       return run;
     },
+    resumeRun: (a) => {
+      const run = find(data.runs, a.params?.run_id, 'run');
+      if (!run.queue_hold) throw new ApiRequestError(409, 'conflict', 'this run is not held');
+      run.queue_hold = null;
+      run.status = run.started_at ? 'running' : 'queued';
+      emit({ type: 'run.updated', run });
+      return run;
+    },
+    preflightRun: () => ({ ok: true, checks: [] }),
     getJob: (a) => find(data.jobs, a.params?.job_id, 'job'),
     listJobSessions: (a) => {
       const job = find(data.jobs, a.params?.job_id, 'job');
