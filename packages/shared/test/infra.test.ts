@@ -3,6 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AgentMessage,
+  API_ROUTES,
   type BudgetCheck,
   DEFAULT_ENGINE_ROUND_TIMEOUT_MS,
   ENGINE_MAX_POLL_AFTER_MS,
@@ -171,6 +172,14 @@ describe('budget preflight', () => {
     expect(preflightOk([check, { ...check, status: 'unknown' }])).toBe(true);
     expect(preflightOk([check, { ...check, status: 'fail' }])).toBe(false);
     expect(RunPreflight.parse({ ok: true, checks: [check] }).checks).toHaveLength(1);
+  });
+
+  it('serves the preflight and the resume of a held run', () => {
+    expect(API_ROUTES.find((r) => r.operationId === 'preflightRun')).toMatchObject({
+      method: 'post',
+      path: '/api/v1/projects/{project_id}/runs/preflight',
+    });
+    expect(API_ROUTES.find((r) => r.operationId === 'resumeRun')).toMatchObject({ method: 'post', path: '/api/v1/runs/{run_id}/resume' });
   });
 
   it('a vision endpoint has a minimum balance, 1 USD by default', () => {
