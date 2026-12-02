@@ -6,7 +6,7 @@
 // - Inside a try the screen before an input is the screen the input before it left. The watch took that frame.
 // - Nothing here reads an instruction: what ran is the device action's name, where it went is what the device said.
 import type { InputReaction, SubStep } from '@roverqa/shared';
-import { type InputCause, type InputDraft, noneWithin, reactedAfter } from './inputs.js';
+import { type InputCause, type InputDraft, noneWithin, notWatched, reactedAfter } from './inputs.js';
 import type { Observed, ObservedInput } from './reaction.js';
 import { NOT_INPUT } from './timed.js';
 import { matchInputs } from './tries.js';
@@ -58,9 +58,12 @@ interface Device {
   before: Buffer | null;
   firstReactionAt: number | null;
   lastChangeAt: number | null;
+  /** An input of a flow that broke before the try's own inputs: the try's clock does not start at it. */
+  lead: boolean;
 }
 
-const watchedDevice = (e: ObservedInput, step: SubStep | null, index: number): Device => ({
+const watchedDevice = (e: ObservedInput, step: SubStep | null, index: number, lead = false): Device => ({
+  lead,
   name: e.name ?? step?.action_type ?? null,
   step,
   index,
@@ -72,7 +75,7 @@ const watchedDevice = (e: ObservedInput, step: SubStep | null, index: number): D
 
 /** The device actions of a try, in order. */
 function devices(t: TryRun): Device[] {
-  const lead = (t.lead ?? []).map((e) => watchedDevice(e, null, t.from));
+  const lead = (t.lead ?? []).map((e) => watchedDevice(e, null, t.from, true));
   return [...lead, ...own(t)];
 }
 
@@ -86,7 +89,18 @@ function own(t: TryRun): Device[] {
   // Not reported by the port: the actions the dump says finished. Their moments and the frames between them are unknown.
   return t.substeps.flatMap((s, at) =>
     at >= t.from && at < t.to && s.kind === 'action' && s.status === 'finished' && s.action_type && !NOT_INPUT.has(s.action_type)
-      ? [{ name: s.action_type, step: s, index: at, inputAt: t.inputAt, before: null, firstReactionAt: null, lastChangeAt: null }]
+      ? [
+          {
+            name: s.action_type,
+            step: s,
+            index: at,
+            inputAt: t.inputAt,
+            before: null,
+            firstReactionAt: null,
+            lastChangeAt: null,
+            lead: false,
+          },
+        ]
       : [],
   );
 }
@@ -99,6 +113,12 @@ function reactionBefore(d: Device, nextAt: number, changed: boolean, rules: TryR
   if (d.firstReactionAt === null) {
     // The watch saw nothing. A screen that differs all the same changed while nobody looked: at most the time between.
     if (changed) return { first: reactedAfter(until, true), settled: reactedAfter(until, true) };
+    // No frame of the watch for this input: nobody watched it.
+    if (d.before === null)
+      return {
+        first: notWatched('no frame was taken as the input reached the page'),
+        settled: notWatched('no frame was taken as the input reached the page'),
+      };
     const none = noneWithin(Math.min(rules.graceMs, until));
     return { first: none, settled: none };
   }
@@ -122,6 +142,8 @@ export function tryInputs(t: TryRun, rules: TryRules): InputDraft[] {
     const moved = before && after ? rules.changed(before.png, after.png) : false;
     let reaction: Reaction;
     if (next) reaction = reactionBefore(d, next.inputAt, moved, rules);
+    // The try's own times count from its own last input: an input of the broken flow before it has its own clock.
+    else if (d.lead) reaction = reactionBefore(d, t.inputAt + t.watchedMs, moved, rules);
     else if (before && !moved && t.last.first.type === 'at_most') {
       // The screen is as it was before this input: what the act saw change was the work of an earlier input.
       const none = noneWithin(t.watchedMs);

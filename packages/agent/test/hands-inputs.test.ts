@@ -474,7 +474,9 @@ describe('a screen that changes again while the agent reads its plan screenshots
     const [input] = inputsOf(records);
     expect(input?.frames.after).toBe(hashOf(ticked(2)));
     expect(input?.reaction.first.type).toBe('measured');
+    // The bound is the look that showed the screen at rest (7 s after the input), not the first rest the watch saw.
     expect(input?.reaction.settled.type).toBe('at_most');
+    expect(input?.reaction.settled.type === 'at_most' && input.reaction.settled.ms).toBeGreaterThanOrEqual(5_000);
   });
 });
 

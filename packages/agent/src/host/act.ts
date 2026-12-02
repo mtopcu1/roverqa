@@ -570,7 +570,9 @@ export class ActPipeline {
     if (s.result === 'not_settled') return { first, settled: noneWithin(s.settledMs) };
     // Only with no work of the agent between the watch and the settle wait: the screen can change again while the
     // agent reads its plan screenshots, and nobody looks then.
-    return { first, settled: reactedAfter(s.settledMs, !(watched && close)) };
+    if (watched && close) return { first, settled: reactedAfter(s.settledMs, false) };
+    // Otherwise the bound is the look that showed the screen at rest, not the last change the watch saw.
+    return { first, settled: reactedAfter(Math.max(s.settledMs, r.afterAt - r.zero), true) };
   }
 
   /**
