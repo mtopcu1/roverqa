@@ -201,7 +201,9 @@ describe('a vision outage during a replay', () => {
 
 describe('a replay that follows the plan to its end', () => {
   it('leaves one input per step on one stream without holes, and the attempt end is the last record', async () => {
-    const { run, link, hands } = replay(plan([press('Menu button'), press('Edit button'), { kind: 'key', target: {}, value: { key: 'Escape', masked: false } }]));
+    const { run, link, hands } = replay(
+      plan([press('Menu button'), press('Edit button'), { kind: 'key', target: {}, value: { key: 'Escape', masked: false } }]),
+    );
     const r = await run.run();
     const rs = records(link);
     const inputs = inputsOf(rs);
@@ -316,7 +318,10 @@ describe('the measurements a plan asks for', () => {
 
   it('a measurement at a step the replay never reached is not taken', async () => {
     const { run, link, vision } = replay(
-      plan([press('Archive button'), press('Menu button')], [{ instrument: 'vision_question', question: 'Is the list shown?', at_step: 1 }]),
+      plan(
+        [press('Archive button'), press('Menu button')],
+        [{ instrument: 'vision_question', question: 'Is the list shown?', at_step: 1 }],
+      ),
     );
     await run.run();
     expect(vision.calls).toBe(0);
