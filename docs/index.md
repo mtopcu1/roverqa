@@ -63,6 +63,15 @@ flowchart LR
 | [security/verify-a-release.md](security/verify-a-release.md) | Admins | Check that a release's images, source archive and SBOM were signed by the release workflow |
 | [../SPEC.md](../SPEC.md) | Contributors | The full product spec |
 
+## Proposals
+
+Specs and plans for work that is not built yet. They describe what is proposed, not what `main` does.
+
+| Doc | For | Answers |
+|---|---|---|
+| [specs/mcp-server.md](specs/mcp-server.md) | Maintainers, contributors | What would an MCP server for coding agents do (tools, personas, asking the user, usage warnings), and what does control need for it? |
+| [superpowers/plans/mcp-server.md](superpowers/plans/mcp-server.md) | Contributors, coding agents | In which tasks, with which tests first, would it be built? |
+
 ## Writing docs
 
 [STYLE.md](STYLE.md): how every doc here is written.
