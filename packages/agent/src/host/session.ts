@@ -31,7 +31,7 @@ import { checkSingleGoal } from '../explore/goals.js';
 import { preferenceToggleOf, SetupChain } from '../explore/setup-chain.js';
 import type { Expectation } from '../explore/verify.js';
 import { describeActions } from '../hands/dump.js';
-import { type BrowserPort, SharedHands } from '../hands/index.js';
+import { type BrowserPort, type InputCause, SharedHands } from '../hands/index.js';
 import { hammingDistance, padRect, perceptualHash } from '../image/png.js';
 import { maskAppText } from '../masking/credentials.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
@@ -46,6 +46,7 @@ import { type ControlLink, discoveryFacts } from './link.js';
 import { MissionCheck } from './mission-check.js';
 import { emptyDescription, type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { actStatus, neverActed, stepResult } from './refused.js';
+import { SessionInputs } from './session-inputs.js';
 import { AssignmentLoop, type Here } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
 import { SuspectFlow, SuspectReporter } from './suspects.js';
@@ -67,6 +68,8 @@ export interface ActRunOptions {
   replay?: Record<string, unknown>[] | null;
   /** Intermediate route stop: confirm the predicted screen with one yes/no vision question instead of describe. */
   cheapCheck?: { screenId: string; name: string } | null;
+  /** Why the act's device actions run, when not because the brain asked (a hop of a known route). */
+  cause?: InputCause;
 }
 
 export class StopRequested extends Error {
@@ -87,6 +90,8 @@ export interface SessionContext {
   buildId: string | null;
   visionEndpointId: string | null;
   visionModel: string;
+  /** The app instance the session runs on, as control names it. Absent: the session writes no stream of records. */
+  appInstance?: string;
   credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
@@ -189,6 +194,17 @@ export class SessionHost {
       sleep: (ms) => this.sleep(ms),
       putBlob: (sha256, png, mime) => this.link.putBlob(sha256, png, mime),
     });
+    this.inputs = new SessionInputs({
+      jobId: ctx.jobId,
+      appInstance: ctx.appInstance ?? null,
+      link,
+      viewport: () => this.hands.viewport,
+      look: () => this.peek(),
+      store: (shot) => this.store(shot),
+      mask: (text) => this.maskText(text),
+      now: () => this.now(),
+      ...(ctx.log ? { log: ctx.log } : {}),
+    });
     this.actPipeline = new ActPipeline({
       hands: this.hands,
       vision,
@@ -201,9 +217,13 @@ export class SessionHost {
       steps: this.steps,
       planShots: (draft, mapped, refHash, offset) => this.observer.planShots(draft, mapped, refHash, offset),
       facts: discoveryFacts(this.link, ctx),
+      ...(this.inputs.recorder ? { records: this.inputs.recorder } : {}),
       ...(ctx.log ? { log: ctx.log } : {}),
     });
   }
+
+  /** The session's stream of records: every device action leaves an input on it. */
+  private readonly inputs: SessionInputs;
 
   /** Performs an act, times the app's response, retries an act that changed nothing, and checks the outcome. */
   private readonly actPipeline: ActPipeline;
@@ -544,7 +564,8 @@ export class SessionHost {
     if (admitted.loginCheck) this.steps.usage(draft, 'symptom_check', admitted.loginCheck.tokens, admitted.loginCheck.ms);
     const before = await this.actPipeline.before();
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
-    const r = await this.actPipeline.run(draft, { instruction, browser, replay: run.replay ?? null }, before);
+    const said = { thought: this.brainThought, ...(run.cause ? { cause: run.cause } : {}) };
+    const r = await this.actPipeline.run(draft, { instruction, browser, replay: run.replay ?? null, ...said }, before);
     this.steps.saw(r.after);
     const landing = await this.land(draft, r, tool, predictedScreenId, run.cheapCheck ?? null);
     const o = landing.kind === 'observed' ? landing.o : null;
@@ -870,10 +891,14 @@ export class SessionHost {
   async scroll(direction: McpToolInput<'scroll'>['direction'], amount: McpToolInput<'scroll'>['amount']): Promise<ScreenView> {
     const draft = this.beginStep();
     const prior = this.steps.lastShot;
-    const t0 = Date.now();
-    await this.hands.scroll(direction, amount);
-    const actMs = Date.now() - t0;
-    const shot = await this.capture();
+    const said = { instruction: `scroll ${direction} ${amount}`, thought: this.brainThought };
+    let [t0, actMs] = [Date.now(), 0];
+    const perform = async () => {
+      t0 = Date.now();
+      await this.hands.scroll(direction, amount);
+      actMs = Date.now() - t0;
+    };
+    const shot = await this.inputs.direct(said, { type: 'brain' }, { device: 'Scroll', perform }, () => this.capture());
     this.steps.saw(shot);
     const vertical = direction === 'up' && amount === 'to_end' ? 0 : null;
     const horizontal = direction === 'left' && amount === 'to_end' ? 0 : null;
@@ -971,6 +996,7 @@ export class SessionHost {
       const last = await this.act(hop.action, 'route_to', hop.to_screen_id, {
         expect: { kind: 'screen', screenId: hop.to_screen_id, name },
         replay: hop.replay.length ? hop.replay : null,
+        cause: { type: 'route', edge: hop.transition_id },
         // vision_cost.skip_on_route_prediction off: every stop is described, never confirmed by the yes/no shortcut.
         cheapCheck: final || !this.ctx.cost.skip_on_route_prediction ? null : { screenId: hop.to_screen_id, name },
       });
@@ -1101,11 +1127,7 @@ export class SessionHost {
         .locate(`${e.label} (${e.type.replace('_', ' ')})${e.region ? ` in the ${e.region}` : ''}`)
         .catch(() => null);
       if (!loc) continue;
-      await this.hands.parkPointer();
-      const before = await this.hands.screenshot();
-      await this.hands.hoverAt(loc.center);
-      const after = await this.hands.screenshot();
-      await this.hands.parkPointer();
+      const { before, during: after } = await this.inputs.hoverProbe(e.label, loc.center, this.hands);
       const region = padRect(loc.rect, 48, this.hands.viewport);
       const feedback = classifyChange(pixelDiff(before, after, region)) !== 'none';
       const raised: InteractivityConfidence = feedback ? (e.confidence === 'low' ? 'medium' : 'high') : e.confidence;

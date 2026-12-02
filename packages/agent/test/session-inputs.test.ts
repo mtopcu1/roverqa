@@ -137,7 +137,10 @@ describe('every device action during a mission appears as an input', () => {
     const sortRect = { left: 200, top: 60, width: 16, height: 16 };
     hands.locations = [{ match: 'sort arrow', rect: sortRect }];
     hands.hoverShots = [
-      { rect: sortRect, shot: solidPng(320, 180, [240, 240, 240], [{ rect: { left: 190, top: 50, width: 40, height: 36 }, rgb: [0, 0, 255] }]) },
+      {
+        rect: sortRect,
+        shot: solidPng(320, 180, [240, 240, 240], [{ rect: { left: 190, top: 50, width: 40, height: 36 }, rgb: [0, 0, 255] }]),
+      },
     ];
     await host.call('look', {});
     await host.call('act', { instruction: 'click the Archive button' });
@@ -177,7 +180,10 @@ describe('every device action during a mission appears as an input', () => {
     const sortRect = { left: 200, top: 60, width: 16, height: 16 };
     hands.locations = [{ match: 'sort arrow', rect: sortRect }];
     hands.hoverShots = [
-      { rect: sortRect, shot: solidPng(320, 180, [240, 240, 240], [{ rect: { left: 190, top: 50, width: 40, height: 36 }, rgb: [0, 0, 255] }]) },
+      {
+        rect: sortRect,
+        shot: solidPng(320, 180, [240, 240, 240], [{ rect: { left: 190, top: 50, width: 40, height: 36 }, rgb: [0, 0, 255] }]),
+      },
     ];
     await host.call('look', {});
     await host.call('checklist', {});
@@ -199,7 +205,13 @@ describe('every device action during a mission appears as an input', () => {
     const { host, link } = make([{ devices: [action('Tap', 'Tasks')], after: SCREENS.detail }], {
       'memory.route': () => ({
         path: [
-          { transition_id: 'trn_test0001', from_screen_id: 'scr_mock0001', to_screen_id: 'scr_mock0002', action: 'tap "Tasks"', replay: [] },
+          {
+            transition_id: 'trn_test0001',
+            from_screen_id: 'scr_mock0001',
+            to_screen_id: 'scr_mock0002',
+            action: 'tap "Tasks"',
+            replay: [],
+          },
         ],
         from_start: false,
       }),
