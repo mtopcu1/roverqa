@@ -4,10 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { CheckedRun, RUN_CHECKERS, Run, runChecker } from '../src/model/runs.js';
 
 const run = {
-  id: 'run_01JABCDEFGHJKMNPQRSTVWXYZ0',
-  project_id: 'proj_01JABCDEFGHJKMNPQRSTVWXYZ0',
+  id: 'run_0001',
+  project_id: 'prj_0001',
   status: 'running',
-  fleet: [{ persona_id: 'pers_01JABCDEFGHJKMNPQRSTVWXYZ0', count: 1 }],
+  fleet: [{ persona_id: 'per_0001', count: 1, mode: { kind: 'discovery', end: { kind: 'manual' } } }],
   build_id: null,
   changelog: null,
   created_at: '2026-12-01T10:00:00.000Z',

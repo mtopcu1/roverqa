@@ -5,6 +5,8 @@ import { ImageRef, id, named, Point, Rect, Timestamp, TokenUsage, Viewport } fro
 import { FleetEntry, Mode } from '../config.js';
 import { ActVerification, ReproLayer } from './findings.js';
 import { InfraError, RunPreflight, RunQueueHold } from './infra.js';
+import { JobOutcome } from './job-outcome.js';
+import { type Known, known, unknown } from './known.js';
 
 export const Agent = named(
   'Agent',
@@ -202,6 +204,11 @@ export const RunMetrics = named(
 );
 export type RunMetrics = z.infer<typeof RunMetrics>;
 
+/** Who checks what a run sees: an engine behind the engine contract, or the checks built into control. */
+export const RUN_CHECKERS = ['engine', 'builtin'] as const;
+export const RunChecker = named('RunChecker', z.enum(RUN_CHECKERS));
+export type RunChecker = z.infer<typeof RunChecker>;
+
 /** A run = one fleet launch on one build. It owns one job per agent slot. */
 export const Run = named(
   'Run',
@@ -235,9 +242,23 @@ export const Run = named(
     queue_hold: RunQueueHold.nullable().optional(),
     /** Live steering metrics; control fills it on `GET /runs/{run_id}`. Absent in lists. */
     steering: RunSteeringMetrics.optional(),
+    /**
+     * Who checks this run. Exactly one, set when the run starts and never changed. Missing only on runs from before
+     * the field existed: read it with `runChecker`, which says unknown for those.
+     */
+    checker: RunChecker.optional(),
   }),
 );
 export type Run = z.infer<typeof Run>;
+
+/** A run as control writes it from this version on: the checker is always there. */
+export const CheckedRun = named('CheckedRun', Run.required({ checker: true }));
+export type CheckedRun = z.infer<typeof CheckedRun>;
+
+/** The checker of a run. Unknown for a run from before the field existed; nothing is assumed for it. */
+export function runChecker(run: Pick<Run, 'checker'>): Known<RunChecker> {
+  return run.checker === undefined ? unknown('not_tracked') : known(run.checker, 1, 'run');
+}
 
 export const JobKind = named('JobKind', z.enum(['mission', 'discovery', 'repro']));
 export type JobKind = z.infer<typeof JobKind>;
@@ -302,6 +323,8 @@ export const Job = named(
     output_tail: z.string().nullable().optional(),
     /** A `blocked` job: the refusal that stopped it. null or missing otherwise. */
     infra_error: InfraError.nullable().optional(),
+    /** How the job ended, beside `status`, `outcome_summary` and `infra_error`. Missing while it runs and on older jobs. */
+    outcome: JobOutcome.optional(),
   }),
 );
 export type Job = z.infer<typeof Job>;
