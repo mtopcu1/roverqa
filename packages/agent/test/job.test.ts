@@ -229,7 +229,7 @@ describe('job runner against a mock control', () => {
       expect(r.detail).toContain(claudeBin);
       expect(r.detail).toContain('docs/quickstart.md#add-the-claude-cli-to-the-agent-image');
       expect(r.detail).toContain('ROVERQA_CLAUDE_BIN');
-      expect(sent.map((f) => f.type)).toEqual(['job.status']);
+      expect(sent.map((f) => f.type)).toEqual(['job.status', 'job.outcome']);
       expect(sent[0]!.payload).toMatchObject({ status: 'failed', detail: r.detail });
     }
     expect(browsers).toBe(0);
@@ -532,7 +532,7 @@ describe('job stop with a browser that never closes', () => {
     const r = await done;
     expect(r.status).toBe('cancelled');
     expect(Date.now() - stoppedAt).toBeLessThan(3000);
-    expect(sent.at(-1)).toMatchObject({ type: 'job.status', payload: { status: 'cancelled' } });
+    expect(sent.filter((f) => f.type === 'job.status').at(-1)).toMatchObject({ payload: { status: 'cancelled' } });
     expect(logs.join('\n')).toMatch(/browser did not close within 0\.3 s/);
   }, 20_000);
 });
@@ -568,7 +568,7 @@ describe('job setup failures', () => {
     const r = await runner.run();
     expect(r).toMatchObject({ status: 'failed', sessions: 0, steps: 0 });
     expect(r.detail).toMatch(/^job setup failed: ENOTDIR/);
-    expect(sent.at(-1)).toEqual({ type: 'job.status', payload: { job_id: a.job.id, status: 'failed', detail: r.detail } });
+    expect(sent.at(-2)).toEqual({ type: 'job.status', payload: { job_id: a.job.id, status: 'failed', detail: r.detail } });
   });
 });
 
