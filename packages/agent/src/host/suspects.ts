@@ -2,20 +2,34 @@
 // report (a gated report from the brain, a report the gate couldn't check, a slow response Rover measured itself)
 // only say what they found. Credential values in any text the report carries (the brain's words, the gate's vision
 // answers) are replaced by their `{{cred:name}}` references before the frame leaves the agent (spec §10).
+//
+// Every report also travels as a `Report` record on the session's stream (docs/reference/engine-contract.md): what
+// the agent said, and the answers to its own checks as measurements. The agent decides nothing there: the record is
+// sent whatever the checks answered, and a check that was unclear or could not run is a measurement with an unknown answer.
 import {
   type ActVerification,
   errorMessage,
   type FindingKind,
   type FindingTiming,
+  type ImageRef,
+  type InputId,
+  known,
   type McpToolInput,
   type McpToolOutput,
+  type Measurement,
+  newRecordId,
+  RECORD_TEXT_MAX,
+  Report,
   type ResponseTiming,
+  type StreamId,
+  type StreamRecord,
   type SuspectReport,
   type VisionCostPolicy,
 } from '@roverqa/shared';
 import { maskAgentText, maskAppText, maskNullable, type NamedValue } from '../masking/credentials.js';
 import { runSuspectGate } from '../repro/gate.js';
 import { newId, nowIso } from '../util/ids.js';
+import { measurement, readAnswer, unreadAnswer } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
 import type { ControlLink } from './link.js';
 import type { Shot, StepAt, StepRecorder } from './steps.js';
@@ -79,6 +93,14 @@ export class SuspectReporter {
   }
 }
 
+/** The session's stream of records, as a report needs it. */
+export interface ReportStream {
+  readonly stream: StreamId;
+  /** The last input written to the stream; null when it has none yet. */
+  lastInputId(): InputId | null;
+  send(record: StreamRecord): void;
+}
+
 type GateResult = Awaited<ReturnType<typeof runSuspectGate>>;
 type ReportInput = McpToolInput<'report_suspect'>;
 type ReportOutput = McpToolOutput<'report_suspect'>;
@@ -100,6 +122,8 @@ export interface SuspectFlowDeps {
   maskText(text: string): string;
   /** Control's duplicate hint for a sent finding (none when control can't answer). */
   dedupeHint(findingId: string): Promise<ReportOutput['possible_duplicate']>;
+  /** Where the reports go as records. Absent: the session writes no stream. */
+  reports?: ReportStream;
 }
 
 /** A first visible change slower than the threshold, measured on one act. */
@@ -147,6 +171,20 @@ export class SuspectFlow {
     for (const shot of [before, image, changed]) this.d.store(shot);
     const timing: FindingTiming = { element: what, screen_name: screen, discovery: response };
     this.titles.push(`Slow response: ${what}`.slice(0, 120));
+    this.record(
+      {
+        what: `The first visible change came ${ms} ms after "${what}".`,
+        expected: `The screen reacts within ${response.slow_response_ms} ms.`,
+      },
+      [
+        measurement(
+          'timing',
+          'How many ms after the input did the agent first see the screen changed?',
+          [before.ref, changed.ref],
+          known({ value: ms }, 1, 'timing'),
+        ),
+      ],
+    );
     this.d.reporter.send({
       step_id: stepId,
       screen_id: s.screen.id,
@@ -186,8 +224,12 @@ export class SuspectFlow {
     try {
       g = await this.gate(a, at);
     } catch (e) {
+      // The check could not run: its one question still travels, with the reason it has no answer.
+      this.d.store(at.shot);
+      this.record({ what: a.actual, expected: a.expected }, [this.asked(a.symptom_check, [at.shot.ref], unreadAnswer(e))]);
       return this.reportUngated(a, findingId, at, errorMessage(e));
     }
+    this.record({ what: a.actual, expected: a.expected }, this.measurements(g));
     // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
     const moved = g.triggerStepId && g.triggerStepId !== at.stepId ? g.triggerStepId : null;
     this.noteGate(g, at.shot);
@@ -210,6 +252,50 @@ export class SuspectFlow {
     });
     const possibleDuplicate = await this.d.dedupeHint(findingId);
     return this.reply(findingId, g, possibleDuplicate);
+  }
+
+  /** The gate's vision calls as measurements: each question, the frames it was asked of, and its answer. */
+  private measurements(g: GateResult): Measurement[] {
+    return g.symptom.calls.flatMap((c) => {
+      if (!c.asked) return [];
+      for (const f of c.asked.frames) this.d.store(f);
+      return [
+        this.asked(
+          c.asked.question,
+          c.asked.frames.map((f) => f.ref),
+          readAnswer(c),
+        ),
+      ];
+    });
+  }
+
+  /** One vision question as a measurement, with credential values masked in its texts. */
+  private asked(question: string, frames: readonly ImageRef[], answer: Measurement['answer']): Measurement {
+    return measurement('vision_question', question, frames, answer, (t) => this.d.reporter.mask(t));
+  }
+
+  /**
+   * What the agent said it saw, as a record on the session's stream, at the stream's last input. Sent whatever the
+   * measurements say. A report that is not a valid record (no input to name yet) is sent on as it is, rejected.
+   */
+  private record(said: { what: string; expected: string }, measurements: Measurement[]): void {
+    const s = this.d.reports;
+    if (!s) return;
+    const fit = (t: string) => this.d.reporter.mask(t).slice(0, RECORD_TEXT_MAX);
+    const candidate = {
+      id: newRecordId('report'),
+      stream: s.stream,
+      at_input: s.lastInputId(),
+      said: { what: fit(said.what), expected: fit(said.expected) },
+      measurements,
+    };
+    const parsed = Report.safeParse(candidate);
+    if (parsed.success) {
+      s.send({ type: 'report', report: parsed.data });
+      return;
+    }
+    const reason = parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    s.send({ type: 'rejected', rejected: { stream: s.stream, kind: 'report', reason: reason.slice(0, RECORD_TEXT_MAX), raw: candidate } });
   }
 
   /** Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification. */

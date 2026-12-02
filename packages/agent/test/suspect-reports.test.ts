@@ -176,7 +176,7 @@ describe('a slow first reaction the agent measured itself', () => {
       verification: { outcome: 'local', verified: true, method: 'pixel', note: null, retried: false },
       instruction: 'click Save',
       screen: { key: 'detail', id: 'scr_test0001', name: 'Detail' },
-      response: { reaction: 'slow', response_ms: 4200, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000, second_click: false },
+      response: { reaction: 'within_grace', response_ms: 4200, grace_used: true, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 },
       before: quiet,
       quiet: null,
       changed: shot,
