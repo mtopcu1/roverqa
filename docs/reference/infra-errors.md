@@ -1,6 +1,6 @@
 # Infrastructure errors
 
-Reference for contributors and coding agents. What happens when a model service Rover depends on (the vision endpoint or the brain) refuses or doesn't answer. User-facing fixes: [troubleshooting.md](../troubleshooting.md).
+Reference for contributors and coding agents. What happens when a model service Rover depends on (the vision endpoint or the brain) refuses or doesn't answer, or the target app doesn't answer at job start. User-facing fixes: [troubleshooting.md](../troubleshooting.md).
 
 Code: `packages/shared/src/model/infra.ts`.
 
@@ -22,11 +22,11 @@ A refusal by a model service says nothing about the app under test. So it is nev
 
 | Field | Meaning |
 |---|---|
-| `service` | `vision` (Rover's own calls and the hands' locate and planning) or `brain` |
+| `service` | `vision` (Rover's own calls and the hands' locate and planning), `brain`, or `app` (the [target app at job start](#the-target-app-at-job-start)) |
 | `kind` | See the table below |
 | `http_status` | What the service answered; `null` for a timeout, a network error or a CLI error |
 | `provider_message` | What the provider said, masked, at most 500 characters |
-| `endpoint` | The vision endpoint id, or the brain model; `null` when unknown |
+| `endpoint` | The vision endpoint id, the brain model, or the app's URL; `null` when unknown |
 | `retry_at` | When the refusal lifts, when the provider said so (a usage limit's reset); else `null` |
 | `at` | When it happened |
 
@@ -67,6 +67,18 @@ The hold lifts in one of two ways:
 - **Resume**: `POST /runs/{run_id}/resume` (the Resume button on the run). Clears the hold and queues the run's `blocked` jobs again.
 - **Automatically**: while a run is held, control runs the preflight of its endpoint every few minutes (or waits for the refusal's `retry_at`). Once it passes, the run resumes as if Resume was pressed.
 
+## The target app at job start
+
+The agent loads the app's URL before a job's first session, with a 15 s timeout (`APP_REACH_TIMEOUT_MS`, `packages/agent/src/app-reach.ts`). A reset URL that doesn't answer counts the same. Rover then didn't test the app, so the job doesn't report a finding about a dead app.
+
+| What happened | `kind` | The job |
+|---|---|---|
+| Connection refused, DNS, reset | `network` | `blocked`: `app network: …` |
+| No answer within 15 s | `timeout` | `blocked`: `app timeout: …` |
+| The app answered, even with an error status | (none) | Goes on to the reset and the session |
+
+An app error never holds the run's queue: other jobs may reach the app from another host. Control adds the failure to the app's row on **Settings → Health** ([app health](hosts.md#app-health)).
+
 ## Budget preflight
 
 Before a run starts, control checks the balance of every vision endpoint the run may use (the project's insight endpoint and its fallbacks).
@@ -98,4 +110,5 @@ These are the shapes OpenRouter-style providers answer. A `402` counts as a bala
 | Job `blocked`: `vision budget (402): …` | Top up the provider account, then resume the run. |
 | Job `blocked`: `vision auth (401): …` | Fix the endpoint's API key secret (Settings → Secrets), then resume the run. |
 | Job `blocked`: `brain budget: …` | The Claude usage limit is reached. Wait for its reset, then resume the run. |
+| Job `blocked`: `app network: …` or `app timeout: …` | The agent couldn't reach the target app. Check **Settings → Health → Target app**, start the app or fix its URL, then start the run again. |
 | Job `blocked`: `vision rate limit (429): …` or `vision server (503): …` | The provider is busy or down. Set a fallback endpoint, or start the run again later. |

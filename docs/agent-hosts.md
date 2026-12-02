@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-30
+reviewed: 2026-12-02
 ---
 
 # Agent hosts
@@ -170,6 +170,8 @@ You should see `joined control` (first start only) and `connected to control`. W
 
 **Settings → Health → Hosts** turns `ok` once every host you added is **online**. It names each host that isn't, with the reason and the fix from the host menu.
 
+Each host also checks the target app from where its agents run, every minute and when a job starts. Within a minute, each **Target app** row on **Settings → Health** reads "checked by host <HOST_NAME>, N s ago". `<HOST_NAME>` is the name on **Settings → Agents & hosts**. How the check works: [app health](reference/hosts.md#app-health).
+
 ## Day-to-day
 
 Each host row in **Settings → Agents & hosts** has a menu:
@@ -278,6 +280,7 @@ A Mac or a Windows PC with Docker Desktop can be an agent host. Set Docker Deskt
 | Jobs fail with `control rejected the agent: missing or invalid agent token` | The per-job token was refused. Check that the host's clock and control's clock agree (`date -u` on both), then start the job again. |
 | Jobs fail with "never connected" after 3 minutes | The agents can't reach control on `ROVERQA_CONTROL_URL`. Set `ROVERQA_AGENT_NETWORK` if control runs in a Docker network on this host, or `ROVERQA_AGENT_CONTROL_URL` if agents need another URL. Doctor checks the same URL. |
 | Health: Hosts `fail` or `warn`: `<HOST>: the supervisor is not connected` | The host can't reach control or its container stopped. On that machine: `docker ps` and `docker logs roverqa-host`. The Agents row then points at the same host. |
+| Health: Target app `not reachable from <HOST> (…)` | That host can't reach the app from its agent network. Run `curl -i <APP_URL>` on that host from a container on the agent network ([app health](reference/hosts.md#app-health)). |
 | Health: Agents `warn`, late heartbeat, fix `docker logs … roverqa-agent-<JOB_ID>` | Run that command on the agent's host: the agent container is named after its job. |
 | Host stays **offline** | `docker logs roverqa-host`. The host must reach `<CONTROL_URL>`, including WebSockets (allow `Upgrade` on any proxy in between). When control turns the host away, control's log has `host rejected` with the reason. |
 | `client version 1.43 is too old` | The supervisor image predates Docker 29 support. Rebuild `roverqa/host` from a current checkout. |

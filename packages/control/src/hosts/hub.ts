@@ -8,6 +8,7 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
   CloseCode,
+  HOST_FEATURE_APP_HEALTH,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
   HostControlMessage,
@@ -19,6 +20,7 @@ import {
   SUPPORTED_HOST_PROTOCOL_VERSIONS,
 } from '@roverqa/shared';
 import { type WebSocket, WebSocketServer } from 'ws';
+import type { AppHealthBook } from '../health/app-health.js';
 import type { Clock } from '../util/clock.js';
 import { ulid } from '../util/ids.js';
 import { closeConn, errorText, markClosed, type TransportConn, upgradeAt } from '../ws/transport.js';
@@ -31,12 +33,16 @@ export interface HostHubDeps {
   heartbeatMs: () => number;
   helloTimeoutMs?: number;
   log?: Logger;
+  /** Target-app health: the apps the hosts watch, and where their reports go (health/app-health.ts). */
+  apps?: AppHealthBook;
 }
 
 interface Conn extends TransportConn {
   hostId: string;
   hello: boolean;
   lastSeen: number;
+  /** The supervisor checks apps (it listed HOST_FEATURE_APP_HEALTH). */
+  checksApps: boolean;
 }
 
 export class HostHub implements HostLink {
@@ -49,6 +55,19 @@ export class HostHub implements HostLink {
 
   constructor(private d: HostHubDeps) {
     d.hosts.link = this;
+    if (d.apps)
+      d.apps.link = {
+        watch: (targets, interval_ms) => {
+          for (const c of this.appWatchers()) this.sendTo(c, 'apps.watch', { targets, interval_ms });
+        },
+        check: (request_id, keys) => this.appWatchers().filter((c) => this.sendTo(c, 'apps.check', { request_id, keys })).length,
+        watchers: () => this.appWatchers().length,
+      };
+  }
+
+  /** Connected supervisors that check apps. */
+  private appWatchers(): Conn[] {
+    return [...this.conns.values()].filter((c) => c.checksApps);
   }
 
   private log(level: LogLevel, msg: string, extra?: Record<string, unknown>) {
@@ -100,7 +119,15 @@ export class HostHub implements HostLink {
   }
 
   private onConnection(ws: WebSocket, secret: string | null): void {
-    const c: Conn = { ws, hostId: '', hello: false, lastSeen: this.d.clock.now().getTime(), helloTimer: null, closed: false };
+    const c: Conn = {
+      ws,
+      hostId: '',
+      hello: false,
+      lastSeen: this.d.clock.now().getTime(),
+      helloTimer: null,
+      closed: false,
+      checksApps: false,
+    };
     this.all.add(c);
     ws.on('close', () => this.onClose(c));
     ws.on('error', () => {});
@@ -168,6 +195,9 @@ export class HostHub implements HostLink {
       case 'doctor.result':
         hosts.onDoctorResult(c.hostId, msg.payload.request_id, msg.payload.report);
         return;
+      case 'apps.health':
+        this.d.apps?.hostReport(c.hostId, this.hostName(c.hostId), msg.payload.request_id, msg.payload.results);
+        return;
       case 'update.result':
         hosts.onUpdateResult(c.hostId, msg.payload);
         return;
@@ -206,6 +236,16 @@ export class HostHub implements HostLink {
     });
     this.log('info', 'host connected', { host_id: c.hostId, hostname: h.hostname, version: h.supervisor_version });
     this.d.hosts.afterWelcome(c.hostId);
+    c.checksApps = !!h.features?.includes(HOST_FEATURE_APP_HEALTH);
+    if (c.checksApps && this.d.apps) this.sendTo(c, 'apps.watch', { targets: this.d.apps.watching(), interval_ms: this.d.apps.intervalMs });
+  }
+
+  private hostName(hostId: string): string {
+    try {
+      return this.d.hosts.get(hostId).name;
+    } catch {
+      return hostId;
+    }
   }
 
   /** Close every supervisor whose last frame is older than MISSED_HEARTBEATS_OFFLINE intervals. */

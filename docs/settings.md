@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-12-01
+reviewed: 2026-12-02
 ---
 
 # Settings and secrets
@@ -14,7 +14,7 @@ Everything is in the dashboard under **Settings**:
 
 | Section | What you set there |
 |---|---|
-| **Health** | Nothing: a live check of every dependency, each with a copyable fix |
+| **Health** | Nothing: a live check of every dependency, each with a copyable fix. Each row says who checked it and when. The hosts check the target app from where the agents run: one **Target app** row per app, used by every project that tests it |
 | **Secrets** | Claude token, vision API key, GitHub token or GitHub App key. Write-only: a value is never shown again |
 | **Vision models** | Vision endpoints: base URL, model, family, API key (a secret), max parallel, context. See [vision-model-setup.md](vision-model-setup.md) |
 | **Brain (Claude)** | Claude model (`claude --model`), the setup token's secret, when a session hands over (tokens) and how headless sessions keep going. **Test Claude CLI** tests the CLI and the token. The agent image has no Claude CLI: [add it](quickstart.md#add-the-claude-cli-to-the-agent-image) |
@@ -229,6 +229,8 @@ You should see each secret with a masked `hint` (`••••<last 4>`) and `us
 | **Settings → Ruleset**: `The engine doesn't take ruleset settings yet` | Upgrade the engine to one that lists the `ruleset` capability. The settings are kept and sent once it does. |
 | **Test on last run** can't be chosen: `No run with sessions yet` | Launch a run first; the rule is tried on the last run's actions. |
 | `409 secret … is still used by …` | Change the config that uses it first, or delete with `?force=true`. |
+| Health: Target app `unknown`: `no host checked it yet` | Fine: control can't reach the app itself, and no host has checked it yet. A host checks it within a minute; with no host, add one ([agent-hosts.md](agent-hosts.md)). |
+| Health: Target app `fail`: `not reachable from <HOST> (…)` | The host's agents can't reach the app. Start the app or fix its URL under **Settings → Target app** ([app health](reference/hosts.md#app-health)). |
 | Health: Claude token `unknown`: `no claude CLI on control` | Fine: agents validate the token at job start. If a job then fails on the token, the row turns `fail`. |
 | Health: Claude token `fail`: `job … failed … Claude token missing or invalid` | The token expired or was revoked. Run `claude setup-token` again and replace the secret. The row clears when you save the secret again (even with the same value) or the next job makes a step. |
 | Job fails with `Claude token missing or invalid`, control's log has `agent: claude: …` auth errors, or Live feed shows `claude exited with code 1` | The token expired. Run `claude setup-token` again and replace the secret. The next job picks it up. |

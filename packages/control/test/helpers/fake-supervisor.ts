@@ -22,6 +22,8 @@ export class FakeSupervisor {
     private url: string,
     private credential: string,
     private helloHostId: string,
+    /** `host.hello` features (e.g. app_health); none by default, like an older supervisor. */
+    private features?: string[],
   ) {}
 
   /** Open the socket and say hello; resolves with host.welcome or host.reject. */
@@ -64,6 +66,7 @@ export class FakeSupervisor {
       },
       docker: dockerOk,
       containers: [],
+      ...(this.features ? { features: this.features } : {}),
     });
     return reply;
   }

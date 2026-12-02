@@ -3,8 +3,10 @@
 // A configured reset that fails stops the job: never run a session on a dirty app.
 import { execFile } from 'node:child_process';
 import type { AppAssignment } from '@roverqa/shared';
+import { appUnreachable } from './app-reach.js';
 import { APP_RESET_TIMEOUT_MS } from './timeouts.js';
 import { nowIso } from './util/ids.js';
+import { InfraFailure } from './vision/infra.js';
 
 export type ResetFn = (reset: AppAssignment['reset']) => Promise<void>;
 
@@ -30,7 +32,8 @@ export async function defaultResetApp(reset: AppAssignment['reset'], timeoutMs =
       if (res.status === 405) res = await fetch(reset.url, { signal });
       if (!res.ok) throw new Error(`app reset ${reset.url} answered ${res.status}`);
     } catch (e) {
-      if (signal.aborted) throw new Error(`app reset ${reset.url}: no answer within ${timeoutMs / 1000} s`);
+      if (signal.aborted)
+        throw Object.assign(new Error(`app reset ${reset.url}: no answer within ${timeoutMs / 1000} s`), { name: 'TimeoutError' });
       throw e;
     }
   } else if (reset.command) {
@@ -57,7 +60,10 @@ export async function freshStart(
     await Promise.race([
       reset(app.reset),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`)), timeoutMs);
+        timer = setTimeout(
+          () => reject(Object.assign(new Error(`no answer within ${Math.round(timeoutMs / 1000)} s`), { name: 'TimeoutError' })),
+          timeoutMs,
+        );
         timer.unref?.();
       }),
     ]);
@@ -65,7 +71,11 @@ export async function freshStart(
     const what = app.reset.url ?? `command \`${app.reset.command}\``;
     const err = e as Error & { cause?: { code?: string } };
     const why = (err.cause?.code ?? err.message ?? String(e)).replace(/\s+/g, ' ').trim();
-    throw new AppResetError(`app reset failed (${what}: ${why.slice(0, 200)}); the session did not start`);
+    // A reset URL that nothing answers: the app is unreachable from here, a typed app error (the job ends blocked).
+    const infra = app.reset.url ? appUnreachable(app.reset.url, e) : null;
+    throw new AppResetError(`app reset failed (${what}: ${why.slice(0, 200)}); the session did not start`, {
+      cause: infra ? new InfraFailure(infra, { cause: e }) : e,
+    });
   } finally {
     clearTimeout(timer);
   }

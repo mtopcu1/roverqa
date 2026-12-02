@@ -440,6 +440,7 @@ describe('agent containers', () => {
     docker.add({ Labels: agentLabels(JOB_B) });
     docker.add({ Labels: { [L.kind]: 'agent', [L.host]: HOST } }); // no job label
     docker.add({ Labels: { [L.kind]: 'doctor', [L.host]: HOST } });
+    docker.add({ Labels: { [L.kind]: 'app-probe', [L.host]: HOST } });
     const other = docker.add({ Labels: { [L.kind]: 'agent', [L.host]: 'hst_someoneelse', [L.job]: JOB_B } });
     const unrelated = docker.add({ Labels: {} });
     const { ws } = await connect(undefined, [JOB_A]);
@@ -1682,5 +1683,50 @@ describe('warm containers', () => {
     const [b] = await start(s.sup, ws, 'r2', launch(JOB_B, 'rqa_tokenB'));
     expect(s.docker.find(b!.container_id!)!.Name).toBe(`/roverqa-agent-${JOB_B}`);
     expect(s.docker.find(b!.container_id!)!.Archives).toHaveLength(1);
+  });
+});
+
+describe('app health', () => {
+  const app = { key: 'net:http://app-1:8080', url: 'http://app-1:8080/health', inside_agent: false };
+
+  it('hello says the supervisor checks app health', async () => {
+    const { connect } = setup();
+    const { ws } = await connect();
+    expect(ws.of('host.hello')[0]!.payload.features).toEqual(['app_health']);
+  });
+
+  it('apps.watch checks the apps from the agent network at once and publishes apps.health', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    docker.appReach = (_url, where) => (where === 'probe' ? { status: 200, ms: 5 } : { error: 'ECONNREFUSED' });
+    const { ws } = await connect();
+    ws.deliver('apps.watch', { targets: [app], interval_ms: 60_000 });
+    await until(() => ws.of('apps.health').length > 0);
+    expect(ws.of('apps.health')[0]!.payload).toMatchObject({
+      request_id: null,
+      results: [{ key: app.key, status: 'ok', http_status: 200, via: 'probe', trigger: 'interval' }],
+    });
+    ws.deliver('apps.check', { request_id: 'chk1', keys: [app.key] });
+    await until(() => ws.of('apps.health').length > 1);
+    expect(ws.of('apps.health')[1]!.payload).toMatchObject({ request_id: 'chk1', results: [{ trigger: 'request' }] });
+    sup.stop();
+  });
+
+  it('a job of an app starting checks the app with trigger job_start', async () => {
+    const { docker, connect, sup } = setup();
+    docker.images.add(IMAGE);
+    docker.appReach = () => ({ error: 'ENOTFOUND' });
+    const { ws } = await connect();
+    ws.deliver('agents.start', {
+      request_id: 'r1',
+      image: IMAGE,
+      agents: [{ job_id: JOB_A, agent_name: 'a-1', agent_token: 'rqa_t', control_url: 'http://control:8640', env: {}, app }],
+    });
+    await sup.idle();
+    await until(() => ws.of('apps.health').length > 0);
+    expect(ws.of('apps.health')[0]!.payload.results).toMatchObject([
+      { key: app.key, status: 'error', reason: 'ENOTFOUND', trigger: 'job_start' },
+    ]);
+    sup.stop();
   });
 });

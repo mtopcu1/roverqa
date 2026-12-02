@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AgentSession, type AppAssignment, type JobAssignment } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ReachFn } from '../src/app-reach.js';
 import { AppResetError, freshStart } from '../src/app-reset.js';
 import type { ControlLink } from '../src/host/link.js';
 import { continuePrompt, JobRunner } from '../src/job.js';
@@ -51,7 +52,7 @@ function setup(
   app: AppAssignment | null,
   plan: unknown[],
   reset: (r: AppAssignment['reset']) => Promise<void>,
-  opts: { discovery?: boolean; maxMinutes?: number } = {},
+  opts: { discovery?: boolean; maxMinutes?: number; reachApp?: ReachFn } = {},
 ) {
   const dir = mkdtempSync(path.join(tmpdir(), 'fresh-'));
   const a: JobAssignment = { ...assignment(vision.url, opts.discovery ? {} : { mission: 'Open the first task' }), app };
@@ -78,6 +79,7 @@ function setup(
     },
     vision: new VisionClient(a.vision.insight),
     ...(opts.maxMinutes ? { maxMinutes: opts.maxMinutes } : {}),
+    ...(opts.reachApp ? { reachApp: opts.reachApp } : {}),
     log: process.env.DEBUG_JOB ? (m) => console.log(m) : undefined,
     env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(plan) },
   });
@@ -148,5 +150,43 @@ describe('fresh app at session start', () => {
   it('a reset that never answers fails like any other', async () => {
     await expect(freshStart(APP, () => new Promise(() => {}), 20)).rejects.toBeInstanceOf(AppResetError);
     await expect(freshStart({ ...APP, reset: { url: null, command: 'exit 3' } })).rejects.toThrow(/command `exit 3`.*did not start/);
+  });
+
+  it('a reset URL that nothing answers ends the job blocked with a typed app error', async () => {
+    const t = setup(APP, [done], async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    });
+    const r = await t.runner.run();
+    expect(r.status).toBe('blocked');
+    expect(r.infra).toMatchObject({ service: 'app', kind: 'network', endpoint: 'http://app-1:8080/__reset' });
+    expect(r.detail).toMatch(/^app reset failed \(http:\/\/app-1:8080\/__reset: ECONNREFUSED\)/);
+    const status = t.sent.filter((f) => f.type === 'job.status').at(-1)!.payload;
+    expect(status).toMatchObject({ status: 'blocked', infra_error: { service: 'app' } });
+    expect(t.sessions()).toEqual([]);
+  });
+
+  it('an app that does not answer at job start ends the job blocked before the reset', async () => {
+    const reached: string[] = [];
+    const t = setup(APP, [done], async () => {}, {
+      reachApp: async (url) => {
+        reached.push(url);
+        throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ENOTFOUND' } });
+      },
+    });
+    const r = await t.runner.run();
+    expect(reached).toEqual(['http://127.0.0.1:1/']);
+    expect(r).toMatchObject({ status: 'blocked', infra: { service: 'app', kind: 'network', endpoint: 'http://127.0.0.1:1/' } });
+    expect(t.order).toEqual([]);
+  });
+
+  it('an app that answers, whatever the status, is reached once per job', async () => {
+    let reaches = 0;
+    const t = setup(APP, [{ tools: [{ name: 'look' }], context: 180_000 }, done], async () => {}, {
+      reachApp: async () => {
+        reaches++;
+      },
+    });
+    expect((await t.runner.run()).status).toBe('completed');
+    expect(reaches).toBe(1);
   });
 });
