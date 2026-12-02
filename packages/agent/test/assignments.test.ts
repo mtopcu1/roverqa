@@ -1,0 +1,287 @@
+// Assignments by element id (host/steering.ts, docs/reference/engine-contract.md): control gives a job one target at
+// a time. The agent answers each one: executed, with the inputs it made for it, or skipped, with a reason code. The
+// element id of the target is copied onto the inputs made for it; the agent never works one out itself.
+// An act is for the assignment only when the brain says so with the act. Nothing here reads the words of an instruction.
+// Each case names the general class of behaviour it covers. Fake hands and a mocked vision stand in for the browser.
+import {
+  Assignment,
+  AssignmentResult,
+  type ElementId,
+  type Input,
+  type Known,
+  known,
+  newRecordId,
+  StreamRecord,
+  type SubStep,
+  unknown,
+} from '@roverqa/shared';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SessionHost } from '../src/host/session.js';
+import { type AssignmentPort, Assignments } from '../src/host/steering.js';
+import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
+import { VisionClient } from '../src/vision/client.js';
+import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
+import { memoryMatcher } from './helpers/mock-control.js';
+import { areaName, CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
+
+const ELEMENT = 'el_sample_archive' as ElementId;
+
+function assignment(label: string, element: Known<ElementId> = known(ELEMENT, 1, 'engine')): Assignment {
+  return Assignment.parse({
+    id: newRecordId('assignment'),
+    job_id: 'job_test0001',
+    target: { id: `target ${label}`, screen_id: 'screen-1', state_id: 'state-1', element: { element_id: element }, label, why: { type: 'untried' } },
+  });
+}
+
+/** A port that hands out `list` in order, and keeps the answers. */
+function port(list: Assignment[]): AssignmentPort & { results: AssignmentResult[]; asked: number } {
+  const p = {
+    results: [] as AssignmentResult[],
+    asked: 0,
+    next: async () => {
+      p.asked++;
+      return list.shift() ?? null;
+    },
+    result: (r: AssignmentResult) => void p.results.push(AssignmentResult.parse(r)),
+  };
+  return p;
+}
+
+const ROW = { left: 130, top: 40, width: 20, height: 20 };
+
+function action(action_type: string, prompt: string | null, extra: Partial<SubStep> = {}): SubStep {
+  return {
+    index: 0,
+    kind: 'action',
+    status: 'finished',
+    started_at: new Date().toISOString(),
+    duration_ms: 5,
+    thought: null,
+    output: null,
+    yaml_flow: null,
+    screenshot: null,
+    observation_id: null,
+    locate_prompt: prompt,
+    center: prompt ? [ROW.left + 10, ROW.top + 10] : null,
+    rect: prompt ? ROW : null,
+    action_type,
+    typed_text: null,
+    key_name: null,
+    scroll: null,
+    tokens: null,
+    error: null,
+    ...extra,
+  };
+}
+
+/** Hands whose acts make the scripted device actions and leave the scripted screen. */
+class Scripted extends FakeHands {
+  constructor(private readonly plan: { devices: SubStep[]; after: Buffer }[]) {
+    super(SCREENS.list, []);
+  }
+  override async act(instruction: string, opts?: ActOptions): Promise<ActOutcome> {
+    this.acts.push(instruction);
+    if (opts) this.actOpts.push(opts);
+    const next = this.plan.shift();
+    if (next) this.current = next.after;
+    return {
+      status: 'ok',
+      summary: 'done',
+      error: null,
+      ms: 5,
+      mapped: { substeps: next?.devices ?? [], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } },
+    };
+  }
+}
+
+let vision: MockVision;
+let area = 0;
+beforeAll(async () => {
+  vision = await new MockVision((req) => {
+    if (req.prompt.includes('STRUCTURE')) return JSON.stringify({ ...CANNED_DESCRIPTION, app_area: areaName(++area) });
+    if (req.prompt.includes('yes/no question')) return JSON.stringify({ answer: 'yes', explanation: 'it is' });
+    return 'OK';
+  }).start();
+});
+afterAll(() => vision.stop());
+
+function session(list: Assignment[], plan: { devices: SubStep[]; after: Buffer }[]) {
+  const assignments = port(list);
+  const link = new FakeLink({ 'screen.identify': memoryMatcher().identify });
+  const host = new SessionHost(
+    sessionContext({ mode: 'discovery', appInstance: 'inst_sample_1', assignments }),
+    new Scripted(plan),
+    new VisionClient(visionEndpoint(vision.url)),
+    link,
+    async () => {},
+  );
+  const records = () => (link.of('stream.record') as { record: unknown }[]).map((p) => StreamRecord.parse(p.record));
+  const inputs = (): Input[] => records().flatMap((r) => (r.type === 'input' ? [r.input] : []));
+  const acts = () => records().flatMap((r) => (r.type === 'act' ? [r.act] : []));
+  return { host, link, assignments, inputs, acts };
+}
+
+const press = (said: string) => ({ devices: [action('Tap', said)], after: SCREENS.detail });
+
+describe('an agent that does something other than its assignment', () => {
+  it('answers skipped, and its inputs carry no assignment', async () => {
+    const a = assignment('Archive');
+    const { host, assignments, inputs, acts, link } = session([a], [press('Settings link')]);
+    await host.call('look', {});
+    const out = await host.call('act', { instruction: 'click the Settings link' });
+    // The act ran: nothing is refused because of an assignment.
+    expect(out.rejected ?? null).toBeNull();
+    expect(inputs()).toHaveLength(1);
+    expect(inputs()[0]!.target).not.toHaveProperty('element_id');
+    expect(acts()[0]).not.toHaveProperty('assignment_id');
+    expect(assignments.results).toEqual([{ assignment_id: a.id, result: { type: 'skipped', reason_code: 'other', said: expect.any(String) } }]);
+    // The old way of handing out targets is not asked beside the new one.
+    expect(link.rpcCalls.filter((c) => c.method.startsWith('steer.'))).toEqual([]);
+  });
+
+  it('is not judged by its words: an instruction that names the target is still not for it', async () => {
+    const a = assignment('Archive');
+    const { host, assignments, inputs } = session([a], [press('Archive button')]);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click the Archive button' });
+    expect(inputs()[0]!.target).not.toHaveProperty('element_id');
+    expect(assignments.results[0]).toMatchObject({ result: { type: 'skipped', reason_code: 'other' } });
+  });
+});
+
+describe('an agent that carries out its assignment', () => {
+  it('copies the element id onto the input it makes for it, and answers executed with that input', async () => {
+    const a = assignment('Archive');
+    const next = assignment('Export');
+    const { host, assignments, inputs, acts } = session([a, next], [press('Archive button')]);
+    await host.call('look', {});
+    const out = await host.call('act', { instruction: 'click the Archive button', for_assignment: true });
+    const [input] = inputs();
+    expect(input!.target.element_id).toEqual(a.target.element.element_id);
+    expect(acts()[0]!.assignment_id).toBe(a.id);
+    expect(assignments.results).toEqual([{ assignment_id: a.id, result: { type: 'executed', input_ids: [input!.id] } }]);
+    // The next target comes with the act's answer.
+    expect(out.assignment).toMatchObject({ kind: 'assigned', status: 'new', element: { label: 'Export' } });
+  });
+
+  it('an element id the engine does not know stays unknown on the input, with its reason', async () => {
+    const a = assignment('Archive', unknown('not_tracked', 'the element was never matched'));
+    const { host, inputs } = session([a], [press('Archive button')]);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click the Archive button', for_assignment: true });
+    expect(inputs()[0]!.target.element_id).toMatchObject({ known: false, reason: 'not_tracked' });
+  });
+
+  it('with several inputs on places of the screen cannot tell which one was on the element: the id is unknown on each', async () => {
+    const a = assignment('Title');
+    const { host, assignments, inputs } = session(
+      [a],
+      [{ devices: [action('Input', 'Title field', { typed_text: 'abc' }), action('Tap', 'Save button')], after: SCREENS.detail }],
+    );
+    await host.call('look', {});
+    await host.call('act', { instruction: 'type abc into Title and click Save', for_assignment: true });
+    const made = inputs();
+    expect(made).toHaveLength(2);
+    for (const i of made) expect(i.target.element_id).toMatchObject({ known: false, reason: 'ambiguous' });
+    expect(assignments.results[0]).toMatchObject({ result: { type: 'executed', input_ids: made.map((i) => i.id) } });
+  });
+
+  it('an input that is on no place of the screen (a key) carries no element id', async () => {
+    const a = assignment('Archive');
+    const { host, inputs } = session(
+      [a],
+      [{ devices: [action('Tap', 'Archive button'), action('KeyboardPress', null, { key_name: 'Enter' })], after: SCREENS.detail }],
+    );
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click Archive and press Enter', for_assignment: true });
+    const [tap, key] = inputs();
+    expect(tap!.target.element_id).toEqual(a.target.element.element_id);
+    expect(key!.target).not.toHaveProperty('element_id');
+  });
+
+  it('an act for the assignment that made no input leaves the assignment open', async () => {
+    const a = assignment('Archive');
+    const { host, assignments } = session([a], [{ devices: [], after: SCREENS.list }]);
+    await host.call('look', {});
+    const out = await host.call('act', { instruction: 'click the Archive button', for_assignment: true });
+    expect(assignments.results).toEqual([]);
+    expect(out.assignment).toMatchObject({ status: 'pending', element: { label: 'Archive' } });
+  });
+});
+
+describe('a skip of the brain', () => {
+  it('is answered as skipped with its words, and the next assignment is taken', async () => {
+    const a = assignment('Archive');
+    const next = assignment('Export');
+    const { host, assignments } = session([a, next], [press('Settings link')]);
+    await host.call('look', {});
+    await host.call('act', { instruction: 'click the Settings link' });
+    expect(assignments.results).toHaveLength(1);
+    const out = await host.call('skip_target', { reason: 'the Export button is not on the screen' });
+    expect(out.skipped).toBe(true);
+    expect(assignments.results[1]).toEqual({
+      assignment_id: next.id,
+      result: { type: 'skipped', reason_code: 'other', said: 'the Export button is not on the screen' },
+    });
+  });
+});
+
+describe('the assignments of a job (Assignments)', () => {
+  it('every assignment gets exactly one answer, and none is asked for while one is open', async () => {
+    const [a, b] = [assignment('Archive'), assignment('Export')];
+    const p = port([a, b]);
+    const as = new Assignments(p, () => {});
+    await as.take();
+    await as.take();
+    expect(p.asked).toBe(1);
+    const input = newRecordId('input');
+    await as.acted(true, [input]);
+    await as.acted(false, [newRecordId('input')]);
+    await as.acted(false, [newRecordId('input')]);
+    expect(p.results.map((r) => [r.assignment_id, r.result.type])).toEqual([
+      [a.id, 'executed'],
+      [b.id, 'skipped'],
+    ]);
+  });
+
+  it('the ids to copy are given only for an act the brain said is for the assignment', async () => {
+    const a = assignment('Archive');
+    const as = new Assignments(port([a]), () => {});
+    expect(as.ids(true)).toBeNull();
+    await as.take();
+    expect(as.ids(false)).toBeNull();
+    expect(as.ids(true)).toEqual({ assignmentId: a.id, elementId: a.target.element.element_id });
+  });
+
+  it('an act that made no input answers nothing: the agent did not do something else', async () => {
+    const p = port([assignment('Archive')]);
+    const as = new Assignments(p, () => {});
+    await as.take();
+    await as.acted(false, []);
+    expect(p.results).toEqual([]);
+  });
+
+  it('a source that fails leaves the agent without an assignment, and it is asked again later', async () => {
+    const a = assignment('Archive');
+    let down = true;
+    const failed: unknown[] = [];
+    const as = new Assignments(
+      {
+        next: async () => {
+          if (down) throw new Error('control unreachable');
+          return a;
+        },
+        result: () => {},
+      },
+      (e) => void failed.push(e),
+    );
+    await as.take();
+    expect(as.view()).toBeNull();
+    expect(failed).toHaveLength(1);
+    down = false;
+    await as.take();
+    expect(as.view()).toMatchObject({ kind: 'assigned', status: 'new', element: { label: 'Archive' } });
+    expect(as.view()?.status).toBe('pending');
+  });
+});
