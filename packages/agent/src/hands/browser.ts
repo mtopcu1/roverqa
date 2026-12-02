@@ -3,12 +3,13 @@
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
-import type { Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
+import type { InfraError, Persona, Rect, SubStep, Timeouts, VisionCostPolicy, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { pngSize } from '../image/png.js';
 import { JobSecrets } from '../util/secrets.js';
 import type { VisionCaller } from '../vision/client.js';
+import { field, InfraFailure } from '../vision/infra.js';
 import { deepLocate, needsDeepLocate } from './deep-locate.js';
 import { type MidsceneExecutionLike, mapExecutions } from './dump.js';
 import type { ActOptions, ActOutcome, BrowserPort, LocateOptions, ScrollAmount, ScrollDirection, VisionCallStats } from './port.js';
@@ -143,6 +144,8 @@ export class BrowserHands implements BrowserPort {
   private typedMismatches: string[] = [];
   /** The window size. Readers keep a reference to this object, so a resize updates it in place. */
   private readonly size: { width: number; height: number };
+  /** Midscene's last model call, when the service refused it (vision-guard.ts); null after an answer. */
+  private lastRefusal: InfraError | null = null;
 
   constructor(private readonly opts: BrowserHandsOptions) {
     this.size = { width: opts.persona.viewport.width, height: opts.persona.viewport.height };
@@ -193,13 +196,38 @@ export class BrowserHands implements BrowserPort {
       replanningCycleLimit: this.opts.timeouts.act_replan_limit,
       waitAfterAction: this.opts.timeouts.settle_ms,
       modelConfig: midsceneModelConfig(this.opts.vision.insight, this.opts.vision.locate, this.opts.secrets),
-      createOpenAIClient: async (openai: unknown) => guardOpenAIClient(openai as never, stats),
+      createOpenAIClient: async (openai: unknown) =>
+        guardOpenAIClient(openai as never, stats, {
+          source: { service: 'vision', endpoint: this.endpointOf(openai) },
+          onCall: (refusal) => {
+            this.lastRefusal = refusal;
+          },
+        }),
       // Shrink factor is the inverse of the policy scale; 1 = full resolution (decision R8).
       screenshotShrinkFactor: Math.max(1, 1 / this.opts.vision.cost.screenshot_scale),
     } as never);
     this.installPngScreenshots();
     this.installNavigationGuard();
     this.installDeepLocate();
+  }
+
+  /** The vision endpoint a Midscene client talks to: the locate endpoint when it has its base URL, else insight. */
+  private endpointOf(client: unknown): string {
+    const base = field(client, 'baseURL');
+    const { insight, locate } = this.opts.vision;
+    const same = (a: unknown, b: string) => typeof a === 'string' && a.replace(/\/$/, '') === b.replace(/\/$/, '');
+    return locate && same(base, locate.base_url) && !same(base, insight.base_url) ? locate.id : insight.id;
+  }
+
+  /**
+   * The refusal that ended a failed Midscene call, reported to the job's outage guard once (a budget or auth refusal
+   * ends the job there); null when the failure was not the service's.
+   */
+  private refusal(): InfraError | null {
+    const r = this.lastRefusal;
+    this.lastRefusal = null;
+    if (r) this.opts.visionCaller.recordModelCall?.(r);
+    return r;
   }
 
   /** The input hook of the act in progress, before a device action reaches the page. A failing hook never stops the act. */
@@ -316,6 +344,9 @@ export class BrowserHands implements BrowserPort {
     let status: ActOutcome['status'] = 'ok';
     let summary: string | null = null;
     let error: string | null = null;
+    let infra: InfraError | null = null;
+    this.lastRefusal = null;
+    const calls = this.visionStats.calls;
     const ac = new AbortController();
     let timer: NodeJS.Timeout | undefined;
     this.forceDeepLocate = !!opts.deepLocate;
@@ -332,9 +363,12 @@ export class BrowserHands implements BrowserPort {
         }),
       ]);
       summary = r == null ? null : String(typeof r === 'object' ? JSON.stringify(r) : r).slice(0, 500) || null;
+      // The service answered: a run of failed calls is over.
+      if (this.visionStats.calls > calls) this.opts.visionCaller.recordModelCall?.(null);
     } catch (e) {
       status = 'failed';
       error = errorMessage(e).slice(0, 500);
+      infra = this.refusal();
     } finally {
       if (timer) clearTimeout(timer);
       this.forceDeepLocate = false;
@@ -346,7 +380,7 @@ export class BrowserHands implements BrowserPort {
     const lastPlan = [...mapped.substeps].reverse().find((s) => s.kind === 'plan' && s.output);
     if (!summary && lastPlan?.output) summary = lastPlan.output;
     // Raw: the credential hands around these (masking/hands.ts) turn values back into references.
-    return { status, summary, error, mapped, ms: Date.now() - t0 };
+    return { status, summary, error, mapped, ms: Date.now() - t0, ...(infra ? { infra } : {}) };
   }
 
   act(instruction: string, opts: ActOptions): Promise<ActOutcome> {
@@ -392,11 +426,15 @@ export class BrowserHands implements BrowserPort {
 
   async locate(prompt: string, opts: LocateOptions = {}): Promise<{ center: [number, number]; rect: Rect } | null> {
     let at: { center: [number, number]; rect: Rect };
+    this.lastRefusal = null;
     try {
       const r = (await this.agent.aiLocate(prompt)) as { center?: [number, number]; rect?: Rect } | undefined;
       if (!r?.center || !r.rect) return null;
       at = { center: [Math.round(r.center[0]), Math.round(r.center[1])], rect: r.rect };
-    } catch {
+    } catch (e) {
+      // A refused model call is not "not found": the caller must not read it as a missing element or a broken path.
+      const refused = this.refusal();
+      if (refused) throw new InfraFailure(refused, { cause: e });
       return null;
     }
     // A small target gets the cropped second pass, as an act's pointer action does (installDeepLocate).

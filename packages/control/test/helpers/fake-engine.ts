@@ -107,6 +107,18 @@ export class FakeEngine {
     | ((planId: string, round: RoundEndedRequest) => { next: 'run_strategy'; strategy: number } | { next: 'done'; report: VerifyReport })
     | null = null;
   reports = new Map<string, VerifyReport>();
+  /**
+   * `round_status`: a round sent with `accept_judging` answers `judging`, and its status GET answers the next step on
+   * the `judgingPolls`-th poll (0: the POST answers it at once). `pollAfterMs`: the wait each `judging` asks for.
+   */
+  judgingPolls = 0;
+  pollAfterMs = 2_000;
+  private judging = new Map<
+    string,
+    { polls: number; next: { next: 'run_strategy'; strategy: number } | { next: 'done'; report: VerifyReport } }
+  >();
+  /** Requests to paths matching `failOn` answer only after this long (real time); an abort still cuts them off. */
+  slowMs = 0;
   /** Facts the engine refuses as invalid (the whole batch gets bad_request). */
   refuseFact: (f: ActionFact) => boolean = () => false;
   /**
@@ -215,6 +227,16 @@ export class FakeEngine {
     const body = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     this.requests.push({ method: init.method ?? 'GET', path: path + u.search, headers, body });
 
+    if (this.slowMs && this.failOn.test(path)) {
+      const ms = this.slowMs;
+      await new Promise<void>((resolve, reject) => {
+        const t = setTimeout(resolve, ms);
+        init.signal?.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(new DOMException('aborted', 'AbortError'));
+        });
+      });
+    }
     if (this.failOn.test(path) && this.failures.length) {
       const f = this.failures.shift()!;
       if (f === 'network') throw new TypeError('fetch failed: ECONNREFUSED');
@@ -288,6 +310,15 @@ export class FakeEngine {
       this.plans.set(plan.id, { req, plan, attempts: [], rounds: [] });
       return json(201, plan);
     }
+    const polled = /^\/plans\/([^/]+)\/rounds\/(\d+)$/.exec(path);
+    if (polled && init.method === 'GET') {
+      const key = `${decodeURIComponent(polled[1]!)}/${polled[2]}`;
+      const j = this.judging.get(key);
+      if (!j) return json(404, { error: { code: 'not_found', message: 'no such round' } });
+      if (--j.polls > 0) return json(200, { next: 'judging', poll_after_ms: this.pollAfterMs });
+      this.judging.delete(key);
+      return json(200, j.next);
+    }
     const m = /^\/plans\/([^/]+)\/(attempts|rounds|report)$/.exec(path);
     if (m) {
       const p = this.plans.get(decodeURIComponent(m[1]!));
@@ -302,6 +333,10 @@ export class FakeEngine {
         const next = this.nextFor?.(p.plan.id, r);
         if (!next) return json(409, { error: { code: 'conflict', message: 'no next step scripted' } });
         if (next.next === 'done') this.reports.set(p.plan.id, next.report);
+        if (r.accept_judging && this.capabilities.includes('round_status') && this.judgingPolls > 0) {
+          this.judging.set(`${p.plan.id}/${r.strategy}`, { polls: this.judgingPolls, next });
+          return json(200, { next: 'judging', poll_after_ms: this.pollAfterMs });
+        }
         return json(200, next);
       }
       const rep = this.reports.get(p.plan.id);

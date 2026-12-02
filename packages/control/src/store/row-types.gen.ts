@@ -346,6 +346,7 @@ export interface TableRows {
     priority: number;
     stop_requested_at: string | null;
     output_tail: string | null;
+    infra_error_json: string | null;
   };
   observation_hints: {
     observation_id: string;
@@ -437,6 +438,7 @@ export interface TableRows {
     purpose: string;
     reason: string | null;
     response_json: string | null;
+    infra_error_json: string | null;
   };
   repro_layer_jobs: {
     job_id: string;
@@ -471,6 +473,7 @@ export interface TableRows {
     report_json: string | null;
     file_issues: number | null;
     stop_reason: string | null;
+    queue_hold_json: string | null;
   };
   schema_migrations: {
     name: string;

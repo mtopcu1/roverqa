@@ -2000,6 +2000,90 @@
         }
       }
     },
+    "/api/v1/runs/{run_id}/resume": {
+      "post": {
+        "operationId": "resumeRun",
+        "summary": "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "run_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^run_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Run"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{project_id}/runs/preflight": {
+      "post": {
+        "operationId": "preflightRun",
+        "summary": "Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)",
+        "tags": [
+          "runs"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunPreflight"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/runs/{run_id}/metrics": {
       "get": {
         "operationId": "getRunMetrics",

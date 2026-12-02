@@ -1,8 +1,9 @@
 // OpenAI-compatible vision client for Rover's own calls (describe, symptom check, grey zone, deep-locate).
 // Vision cost rule 2: every call is stateless and carries exactly ONE image. There is no conversation history.
-import type { VisionEndpoint } from '@roverqa/shared';
+import type { InfraError, VisionEndpoint } from '@roverqa/shared';
 import { firstJson } from '../util/json.js';
 import { JobSecrets } from '../util/secrets.js';
+import { InfraFailure, infraError, infraFromHttp, infraFromThrown } from './infra.js';
 
 export interface VisionCallOptions {
   temperature?: number;
@@ -27,6 +28,11 @@ export interface VisionCaller {
   readonly endpoint: VisionEndpoint;
   /** One stateless call with exactly one image. */
   call(image: Buffer, prompt: string, opts?: VisionCallOptions): Promise<VisionCallResult>;
+  /**
+   * A model call made without `call` (the hands' own, by Midscene): null for an answer, else the refusal. The job's
+   * outage guard counts it (vision/outage.ts); other callers ignore it.
+   */
+  recordModelCall?(refusal: InfraError | null): void;
 }
 
 /** Counts the images in an OpenAI chat request body. Used to enforce the one-image rule everywhere. */
@@ -96,25 +102,50 @@ export class VisionClient implements VisionCaller {
         body: JSON.stringify(body),
         signal,
       });
-    let res = await send();
-    for (const wait of VISION_RETRY_WAITS_MS) {
-      if (!TRANSIENT.has(res.status) || signal.aborted) break;
-      const after = Number(res.headers.get('retry-after'));
-      await res.text().catch(() => '');
-      await this.sleep(after > 0 && after <= 10 ? after * 1000 : wait);
-      res = await send();
+    const src = { service: 'vision', endpoint: this.endpoint.id } as const;
+    try {
+      let res = await send();
+      for (const wait of VISION_RETRY_WAITS_MS) {
+        if (!TRANSIENT.has(res.status) || signal.aborted) break;
+        const after = Number(res.headers.get('retry-after'));
+        await res.text().catch(() => '');
+        await this.sleep(after > 0 && after <= 10 ? after * 1000 : wait);
+        res = await send();
+      }
+      if (!res.ok) {
+        const text = await res.text();
+        const message = `vision endpoint ${res.status}: ${text.slice(0, 300)}`;
+        const infra = infraFromHttp(src, res.status, text);
+        throw infra ? new InfraFailure(infra, { cause: new Error(message) }) : new Error(message);
+      }
+      return this.answer(await res.json(), t0, src);
+    } catch (e) {
+      // Our own stop says nothing about the endpoint; anything else that is the service's doing is typed.
+      if (e instanceof InfraFailure || opts.signal?.aborted) throw e;
+      const infra = infraFromThrown(src, e);
+      throw infra ? new InfraFailure(infra, { cause: e }) : e;
     }
-    if (!res.ok) throw new Error(`vision endpoint ${res.status}: ${(await res.text()).slice(0, 300)}`);
-    const j = (await res.json()) as {
+  }
+
+  private answer(body: unknown, t0: number, src: { service: 'vision'; endpoint: string }): VisionCallResult {
+    const j = body as {
       model?: string;
+      error?: { message?: string; code?: number | string } | string;
       choices?: {
         message?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null };
         finish_reason?: string | null;
       }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
-    // A 200 without a choice is an error, not an empty answer (an empty answer would read as "unclear" at best).
-    if (!j.choices?.length) throw new Error('vision endpoint answered without a choice (empty choices)');
+    // A 200 without a choice is an error, not an empty answer (an empty answer would read as "unclear" at best). Some
+    // gateways answer a refusal this way, with an `error` object and its real status as `code`.
+    if (!j.choices?.length) {
+      const said = typeof j.error === 'string' ? j.error : j.error?.message;
+      const code = typeof j.error === 'object' ? Number(j.error?.code) : Number.NaN;
+      const refused =
+        Number.isInteger(code) && code >= 400 && code <= 599 ? infraFromHttp(src, code, JSON.stringify({ error: j.error })) : null;
+      throw new InfraFailure(refused ?? infraError(src, 'server', said || 'answered without a choice (empty choices)'));
+    }
     const choice = j.choices[0]!;
     const msg = choice.message ?? {};
     return {

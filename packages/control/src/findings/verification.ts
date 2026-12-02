@@ -8,6 +8,7 @@
 // hold one across an await). An engine in another process keeps a local record of its verifications here (state and
 // verdict, as ReproLayers does in repro_layer_jobs) and syncs it in the background; it reads the map only through
 // the `map` it is given (map/provider.ts).
+
 import type {
   Finding,
   FindingsPolicy,
@@ -19,6 +20,7 @@ import type {
   VerifyAssignment,
   VerifyAttempt,
 } from '@roverqa/shared';
+import { isTerminalJobStatus } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { JobQueue } from '../runs/job-queue.js';
@@ -33,8 +35,6 @@ import { responseCheck } from './timing.js';
 import { type VerificationReport, verificationReport } from './verification-report.js';
 
 export type ReproPlan = NonNullable<JobAssignment['repro']>;
-
-const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 
 /** What control asks of a verification engine. Every call is synchronous and atomic: a throw leaves nothing behind. */
 export interface VerificationEngine {
@@ -179,7 +179,7 @@ export class LayeredVerification implements VerificationEngine {
       'SELECT job_id, finding_id FROM repro_layer_jobs WHERE done = 0 ORDER BY created_at',
     ).filter((r) => {
       const status = this.d.jobs.status(r.job_id);
-      return status !== null && TERMINAL_JOB.has(status);
+      return status !== null && isTerminalJobStatus(status);
     });
   }
 

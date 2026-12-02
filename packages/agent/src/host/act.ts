@@ -240,7 +240,8 @@ export class ActPipeline {
     // Act-outcome check, part 1 (spec §22): nothing visible changed within the grace period, whatever Midscene said.
     // Retry once with deep-locate (crop + re-locate every target): R1's false positives were clicks that missed
     // small row links.
-    if (r.change === 'none') await this.retry(draft, r, req.instruction, before);
+    // Not after a refused model call: the retry would be refused too, and the act never reached the page.
+    if (r.change === 'none' && !r.outcome.infra) await this.retry(draft, r, req.instruction, before);
     return this.settled(r, deepBefore, req);
   }
 

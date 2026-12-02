@@ -20,6 +20,7 @@
 // Every candidate is a hypothesis in the finding's log (ReproAnalysis.hypotheses), replayed as an ordinary repro
 // job. Layers 2 and 3 need the brain, which runs on agents: they are repro jobs whose assignment carries a
 // ReproAnalysisRequest, answered by a `repro.analysis` message. `repro_layer_jobs` maps those jobs back.
+
 import type {
   AnalysisStep,
   Finding,
@@ -38,7 +39,7 @@ import type {
   Step,
   SymptomKind,
 } from '@roverqa/shared';
-import { reproLayerState, stageName } from '@roverqa/shared';
+import { isTerminalJobStatus, reproLayerState, stageName } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -484,7 +485,6 @@ interface LayerJobRow {
   created_at: string;
 }
 
-const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 const NEXT: Record<ReproAnalysis['stage'] & string, 'recorded' | 'inferred' | null> = {
   direct: 'recorded',
   recorded: 'inferred',
@@ -948,7 +948,7 @@ export class ReproLayers {
   private handleJob(job: Job): Finding | null {
     const row = this.layerJob(job.id);
     if (!row) return null;
-    if (!TERMINAL_JOB.has(job.status) || row.done) return this.f.get(row.finding_id);
+    if (!isTerminalJobStatus(job.status) || row.done) return this.f.get(row.finding_id);
     this.markDone(row.job_id);
     const f = this.f.get(row.finding_id);
     const a = f.repro_analysis;

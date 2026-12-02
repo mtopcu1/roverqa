@@ -6,6 +6,7 @@ import {
   type AgentSession,
   boundedMs,
   errorMessage,
+  type InfraError,
   type JobAssignment,
   MAX_STOP_GRACE_MS,
   MCP_TOOL_NAMES,
@@ -32,6 +33,7 @@ import { JobSecrets } from './util/secrets.js';
 import { jobUsageScope, usageRecord } from './util/usage.js';
 import { isVerifyJob, runVerifyJob } from './verify/index.js';
 import type { VisionCaller } from './vision/client.js';
+import { infraError, infraOf } from './vision/infra.js';
 import { VisionOutageGuard } from './vision/outage.js';
 
 export interface JobRunnerDeps {
@@ -64,8 +66,11 @@ export interface JobRunnerDeps {
 }
 
 export interface JobResult {
-  status: 'completed' | 'failed' | 'cancelled';
+  /** `blocked`: a model service refused or didn't answer (`infra`), so the job could not go on. Never `completed`. */
+  status: 'completed' | 'failed' | 'cancelled' | 'blocked';
   detail: string | null;
+  /** Status `blocked`: the refusal. */
+  infra?: InfraError | null;
   sessions: number;
   brain: BrainRunResult | null;
   steps: number;
@@ -99,6 +104,25 @@ export function brainErrorDetail(error: string, steps = 0): string {
   if (steps > 0)
     return `the brain stopped after ${steps} step${steps === 1 ? '' : 's'}: claude failed 3 times in a row (claude said: "${said}")`;
   return `the brain made no move (claude said: "${said}")`;
+}
+
+/**
+ * A brain error as a typed refusal (docs/reference/infra-errors.md), or null when it is none (a crash, a bad answer).
+ * A usage limit is a budget refusal with its reset time; an auth error, a missing or invalid token; a rate limit or an
+ * overload, a rate limit.
+ */
+export function brainInfra(error: string, model: string | null): InfraError | null {
+  const said = error.trim().slice(0, 300);
+  const kind = brainErrorKind(said);
+  const src = { service: 'brain', endpoint: model } as const;
+  if (kind === 'usage_limit') {
+    // nosemgrep: regex_dos -- constant, bounded \d{9,11}, input sliced to 300 chars
+    const reset = Number(/\|(\d{9,11})\b/.exec(said)?.[1]);
+    return { ...infraError(src, 'budget', said), retry_at: Number.isFinite(reset) ? new Date(reset * 1000).toISOString() : null };
+  }
+  if (kind === 'auth' || /oauth/i.test(said)) return infraError(src, 'auth', said, /\b401\b/.test(said) ? 401 : null);
+  if (kind === 'rate_limit') return infraError(src, 'rate_limit', said, /\b429\b/.test(said) ? 429 : null);
+  return null;
 }
 
 /** Deadline from the job's mode (SPEC §8): mission timeout or discovery duration. */
@@ -144,7 +168,8 @@ export class JobRunner {
 
   constructor(private readonly d: JobRunnerDeps) {
     // A repro's brain attempt is handed the repro job's guard: it counts on, and an outage stops the outer job.
-    this.vision = VisionOutageGuard.once(d.vision, (reason) => {
+    this.vision = VisionOutageGuard.once(d.vision, (reason, infra) => {
+      if (!this.failure) this.blockedBy = infra;
       this.failure ??= reason;
       this.log(`job ends: ${reason}`);
       this.stop(d.assignment.timeouts.stop_grace_ms);
@@ -152,8 +177,10 @@ export class JobRunner {
     this.jobId = d.assignment.job.id;
   }
 
-  /** Set when the job is ended from inside (repeated vision failures): the job fails with this detail. */
+  /** Set when the job is ended from inside (a vision refusal or outage): the job ends with this detail. */
   private failure: string | null = null;
+  /** The refusal behind `failure`: the job ends `blocked` with it instead of `failed`. */
+  private blockedBy: InfraError | null = null;
   /** Warnings for control's log, with this job's id; rate-limited so a failing loop can't flood control. */
   private readonly toControl = rateLimited((line) => this.d.link.sendLog?.('warn', line, this.jobId));
 
@@ -178,6 +205,30 @@ export class JobRunner {
       this.graceOver(grace);
     }, grace);
     t.unref?.();
+  }
+
+  /** How a job that ran to its end ends: blocked by a refusal, failed, cancelled or completed, and why. */
+  private ending(brain: BrainRunResult | null, steps: number): Pick<JobResult, 'status' | 'detail'> & { infra: InfraError | null } {
+    const a = this.d.assignment;
+    const end = brain?.endReason;
+    const model = a.persona.brain_model ?? a.brain.model;
+    const ended = (infra: InfraError | null, detail: string) => ({
+      status: infra ? ('blocked' as const) : ('failed' as const),
+      detail,
+      infra,
+    });
+    if (this.failure) return ended(this.blockedBy, this.failure);
+    if (this.stopped || end === 'stopped') return { status: 'cancelled', detail: 'stopped', infra: null };
+    if (end === 'error')
+      return ended(
+        brain?.error ? brainInfra(brain.error, model) : null,
+        brain?.error ? brainErrorDetail(brain.error, steps) : 'brain failed',
+      );
+    // claude answered every turn with an error and never called a tool (no token: "Not logged in"). Not a finished
+    // exploration: end the job and say why, instead of reporting it completed with nothing done.
+    if (steps === 0 && brain?.toolCalls === 0 && brain.error) return ended(brainInfra(brain.error, model), brainErrorDetail(brain.error));
+    const done = this.host?.doneResult;
+    return { status: 'completed', detail: done ? `${done.outcome}: ${done.summary}` : (end ?? null), infra: null };
   }
 
   /** A repro attempt's brain runner: stopped with this job, and forgotten when it ends. */
@@ -260,6 +311,7 @@ export class JobRunner {
     let steps = 0;
     let status: JobResult['status'] = 'completed';
     let detail: string | null = null;
+    let infra: InfraError | null = null;
     const start = new Date();
     const deadline = jobDeadline(a, start, this.d.maxMinutes ?? null);
     try {
@@ -284,26 +336,10 @@ export class JobRunner {
         if (r.brain.endReason !== 'context_cutoff' || this.stopped) break;
         handover = r.brain.lastText;
       }
-      const end = brainResult?.endReason;
-      if (this.failure) {
-        status = 'failed';
-        detail = this.failure;
-      } else if (this.stopped || end === 'stopped') {
-        status = 'cancelled';
-        detail = 'stopped';
-      } else if (end === 'error') {
-        status = 'failed';
-        detail = brainResult?.error ? brainErrorDetail(brainResult.error, steps) : 'brain failed';
-      } else if (steps === 0 && brainResult?.toolCalls === 0 && brainResult.error) {
-        // claude answered every turn with an error and never called a tool (no token: "Not logged in"). Not a
-        // finished exploration: fail the job and say why, instead of reporting it completed with nothing done.
-        status = 'failed';
-        detail = brainErrorDetail(brainResult.error);
-      } else {
-        detail = this.host?.doneResult ? `${this.host.doneResult.outcome}: ${this.host.doneResult.summary}` : (end ?? null);
-      }
+      ({ status, detail, infra } = this.ending(brainResult, steps));
     } catch (e) {
-      status = 'failed';
+      infra = infraOf(e);
+      status = infra ? 'blocked' : 'failed';
       detail = errorMessage(e).slice(0, 500);
       this.log(`job failed: ${detail}`);
     } finally {
@@ -315,11 +351,12 @@ export class JobRunner {
       await bridge.close();
       if (!this.d.workDir) rmSync(work, { recursive: true, force: true });
     }
-    link.sendDurable('job.status', { job_id: a.job.id, status, detail });
+    link.sendDurable('job.status', { job_id: a.job.id, status, detail, ...(infra ? { infra_error: infra } : {}) });
     const doneCall = this.host?.doneResult;
     return {
       status,
       detail,
+      ...(infra ? { infra } : {}),
       sessions,
       brain: brainResult,
       steps,

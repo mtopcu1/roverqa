@@ -53,6 +53,8 @@ import { Memory } from './memory/memory.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
 import { AppInstances } from './runs/app-instances.js';
 import { RunsJobQueue } from './runs/job-queue.js';
+import { Preflight } from './runs/preflight.js';
+import { AUTO_RESUME_EVERY_MS } from './runs/queue-hold.js';
 import { Runs } from './runs/runs.js';
 import { SettingsStore } from './settings.js';
 import { RawStore } from './store/raw.js';
@@ -161,6 +163,8 @@ export class Control {
   readonly usage: Usage;
   readonly caps: UsageCapService;
   readonly runs: Runs;
+  /** Budget checks of a project's vision endpoints before a run (runs/preflight.ts). */
+  readonly preflight: Preflight;
   /** App instances: one job per instance at a time (runs/app-instances.ts). */
   readonly appInstances: AppInstances;
   readonly runMetrics: RunMetricsStore;
@@ -253,7 +257,16 @@ export class Control {
     this.findings = new Findings(this.db, this.clock, this.bus, this.mapProvider);
     this.usage = new Usage(this.db, this.store, this.bus, this.settings);
     this.caps = new UsageCapService(this.db, this.clock, this.settings, this.bus, this.log);
-    this.runs = new Runs(this.db, this.clock, this.bus, this.store, this.settings, this.secrets, this.mapProvider, this.periodic);
+    const fetchFn: FetchFn = opts.fetch ?? ((url, init) => fetch(url, init));
+    this.preflight = new Preflight({
+      store: this.store,
+      settings: this.settings,
+      secrets: this.secrets,
+      clock: this.clock,
+      fetch: fetchFn,
+    });
+    const runsDeps = [this.settings, this.secrets, this.mapProvider, this.periodic, this.preflight] as const;
+    this.runs = new Runs(this.db, this.clock, this.bus, this.store, ...runsDeps);
     this.appInstances = new AppInstances({
       db: this.db,
       store: this.store,
@@ -360,7 +373,19 @@ export class Control {
     this.codeDiscovery = new CodeDiscovery(this.settings, this.store);
     // Run and job lifecycle lines (run started / job failed / job requeued / run ended).
     logLifecycle(this.bus, this.log, (runId) => this.store.jobsOfRun(runId).length);
-    this.healthDeps = {
+    this.healthDeps = this.newHealthDeps(opts, env, dataDir);
+    this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
+    // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
+    this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
+    // The Queue row follows a hold at once instead of at the next periodic run.
+    this.runs.holds.onChange = () => void this.health.run('queue', false).catch(() => {});
+    this.assertWired();
+    this.dirLock?.ready();
+  }
+
+  /** What the health checks read and call: the checks' one seam (tests inject fetch and the token validator). */
+  private newHealthDeps(opts: ControlOptions, env: NodeJS.ProcessEnv, dataDir: string): HealthDeps {
+    return {
       db: this.db,
       clock: this.clock,
       settings: this.settings,
@@ -379,12 +404,8 @@ export class Control {
       githubTokens: this.githubTokens,
       engine: () => this.config.engine,
       engineCheck: () => this.engine.check(),
+      holds: this.runs.holds,
     };
-    this.health = new HealthService(this.healthDeps, this.store, this.bus, this.log);
-    // New jobs go to a vision endpoint's fallback while it fails its health check (VisionEndpoint.fallback_endpoint_id).
-    this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
-    this.assertWired();
-    this.dirLock?.ready();
   }
 
   /** The engine client over control's config and secrets (calls fail with `disabled` while the engine is off). */
@@ -474,6 +495,7 @@ export class Control {
     // A task that throws is logged and shown on the Control health row; it never stops control (util/periodic.ts).
     const heartbeatMs = this.settings.get().timeouts.heartbeat_ms;
     this.every('runs.tick', 5_000, () => this.runs.tick());
+    this.every('runs.auto_resume', AUTO_RESUME_EVERY_MS, () => this.runs.holds.autoResume());
     // Run metrics snapshot of active runs every few minutes (spec §23).
     this.every('run_metrics.snapshot', 60_000, () => this.runMetrics.snapshotActive());
     this.every('agents.heartbeats', heartbeatMs, () => this.hub.checkHeartbeats());

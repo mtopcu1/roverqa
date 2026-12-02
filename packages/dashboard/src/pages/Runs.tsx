@@ -1,7 +1,8 @@
-import type { Run } from '@roverqa/shared';
+import type { Job, Run } from '@roverqa/shared';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { useOpenLaunch } from '../components/launch/open.js';
+import { RunHold } from '../components/RunHold.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
 import { StepDetail, StepList } from '../components/StepViewer.js';
 import { Badge, Card, chipToggle, Empty, isNotFound, ListMore, NotFound, PageHead, QueryState, RowLink, Table } from '../components/ui.js';
@@ -161,6 +162,11 @@ function NoRuns({ hasProject, onLaunch }: { hasProject: boolean; onLaunch: () =>
   );
 }
 
+// Why jobs failed or were blocked (no Claude token, a refused model call): their outcome says what to do next, so show it,
+// not only on hover.
+const endedBadly = (jobs: readonly Job[] | undefined) =>
+  (jobs ?? []).filter((j) => (j.status === 'failed' || j.status === 'blocked') && j.outcome_summary);
+
 function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; sessionParam: string | null; stepParam: string | null }) {
   const projectId = useProjectId();
   const now = useNow(1000);
@@ -202,8 +208,7 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
   const run = detail.data?.run;
   const step = steps[pos] ?? null;
   const title = run && runs.data ? `Run ${runTag(run, runs.data.items, runs.data.page.total)}`.trim() : 'Session replay';
-  // Why jobs failed (e.g. no Claude token): their outcome says what to do next, so show it, not only on hover.
-  const failedJobs = (detail.data?.jobs ?? []).filter((j) => j.status === 'failed' && j.outcome_summary);
+  const failedJobs = endedBadly(detail.data?.jobs);
 
   if (runId && isNotFound(detail.error))
     return (
@@ -235,6 +240,7 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
           </Link>
         }
       />
+      <RunHold run={run} />
       {failedJobs.length > 0 && (
         <div className="notice danger" role="alert" style={{ marginBottom: 16 }}>
           {[...new Set(failedJobs.map((j) => j.outcome_summary))].map((m) => (

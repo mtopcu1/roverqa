@@ -1,6 +1,6 @@
 // The browser port: the raw browser behind one interface (BrowserHands on the web, fakes in tests). The hands
 // (hands/hands.ts) own everything on top of it that the explorer and the replayer must do the same way.
-import type { Rect } from '@roverqa/shared';
+import type { InfraError, Rect } from '@roverqa/shared';
 import type { MappedSubSteps } from './dump.js';
 
 export type ScrollDirection = 'up' | 'down' | 'left' | 'right';
@@ -12,6 +12,11 @@ export interface ActOutcome {
   error: string | null;
   mapped: MappedSubSteps;
   ms: number;
+  /**
+   * Set when the act failed because the vision service refused or didn't answer (docs/reference/infra-errors.md): not
+   * the app's doing, and not a broken path. Missing otherwise.
+   */
+  infra?: InfraError | null;
 }
 
 export interface ActOptions {
@@ -59,7 +64,10 @@ export interface BrowserPort {
    * Falls back to nothing; the caller decides what to do when it fails.
    */
   replay(entries: Record<string, unknown>[], opts: ActOptions): Promise<ActOutcome>;
-  /** Locate one element by description (one vision call; a second, cropped one with `deep`). Null when not found. */
+  /**
+   * Locate one element by description (one vision call; a second, cropped one with `deep`). Null when not found;
+   * throws an InfraFailure (vision/infra.ts) when the vision service refused, which is not "not found".
+   */
   locate(prompt: string, opts?: LocateOptions): Promise<{ center: [number, number]; rect: Rect } | null>;
   /** Move the pointer onto a point (hover pre-check, spec §21.4). */
   hoverAt(point: [number, number]): Promise<void>;

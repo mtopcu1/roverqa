@@ -37,6 +37,7 @@ import { healthHandlers } from '../health/http.js';
 import { hostHandlers } from '../hosts/handlers.js';
 import { defaultPersonas } from '../projects/default-personas.js';
 import { personaStats } from '../projects/persona-stats.js';
+import { preflightRefusal } from '../runs/preflight.js';
 import { findingsFromRows } from '../store/findings.js';
 import { all, one, type RowOf, runFromRow, sessionFromRow, stepFromRow, usageFromRow } from '../store/rows.js';
 import { capHandlers } from '../usage/http.js';
@@ -361,7 +362,13 @@ export const handlers: Handlers = {
     ]);
     return paginate(ctl, `SELECT * FROM runs${w.sql} ORDER BY created_at DESC, id DESC`, w.args, query, runFromRow);
   },
-  startRun: (ctl, { params, body }) => ctl.runs.startRun(params.project_id, body),
+  startRun: async (ctl, { params, body }) => {
+    // The budget preflight refuses a run whose vision endpoints are out of credits or refuse the key (409).
+    const pre = await ctl.preflight.project(params.project_id);
+    if (!pre.ok) throw new ControlError('conflict', preflightRefusal(pre), pre.checks);
+    return ctl.runs.startRun(params.project_id, body);
+  },
+  preflightRun: (ctl, { params }) => ctl.preflight.project(params.project_id),
   splitChangelog: (ctl, { params, body }) => {
     projectExists(ctl, params.project_id);
     return splitChangelog(body.changelog);
@@ -372,6 +379,7 @@ export const handlers: Handlers = {
     sessions: ctl.store.sessionsOfRun(params.run_id),
   }),
   stopRun: (ctl, { params, body }) => ctl.runs.stopRun(params.run_id, body.reason),
+  resumeRun: (ctl, { params }) => ctl.runs.holds.resume(params.run_id),
   getJob: (ctl, { params }) => ({ ...ctl.store.job(params.job_id), output_tail: ctl.store.jobOutputTail(params.job_id) }),
   listJobSessions: (ctl, { params }) => {
     ctl.store.job(params.job_id);

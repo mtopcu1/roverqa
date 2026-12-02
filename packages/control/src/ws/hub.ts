@@ -544,7 +544,7 @@ export class AgentHub implements AgentLink {
         this.log('warn', 'agent rejected job', { agent_id: agentId, job_id: msg.payload.job_id, reason: msg.payload.reason });
         return runs.onJobRejected(agentId, msg.payload.job_id, msg.payload.reason);
       case 'job.status':
-        return runs.onJobStatus(agentId, msg.payload.job_id, msg.payload.status, msg.payload.detail);
+        return runs.onJobStatus(agentId, msg.payload.job_id, msg.payload.status, msg.payload.detail, msg.payload.infra_error ?? null);
       case 'session.started':
         return runs.onSessionStarted(msg.payload.session);
       case 'session.ended':

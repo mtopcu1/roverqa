@@ -23,7 +23,7 @@ import type {
   ReproAttempt,
   VerifyAttempt,
 } from '@roverqa/shared';
-import { errorMessage } from '@roverqa/shared';
+import { errorMessage, isTerminalJobStatus } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
 import type { EventBus } from '../events.js';
@@ -37,6 +37,7 @@ import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
+import { TERMINAL_JOB_SQL } from '../util/job-status.js';
 import { CLUSTER_STATUSES, DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
 import type { Findings, FindingsFlow } from './findings.js';
 import { issueContext } from './issue-context.js';
@@ -73,7 +74,6 @@ export interface FlowDeps {
   log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
-const TERMINAL_JOB = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as const;
 /** reconcile leaves a finding alone this long after its last change (a verification may still be starting). */
 export const RECONCILE_GRACE_MS = 10 * 60_000;
@@ -370,7 +370,7 @@ export class FindingsPipeline implements FindingsFlow {
       await this.applyVerdict(f.id);
       return;
     }
-    if (!TERMINAL_JOB.has(job.status)) return;
+    if (!isTerminalJobStatus(job.status)) return;
     await this.conclude(f.id, job);
   }
 
@@ -687,7 +687,7 @@ export class FindingsPipeline implements FindingsFlow {
       `SELECT f.id, f.updated_at FROM findings f
        WHERE f.status IN ('repro_queued', 'repro_running') AND f.pending_verdict_json IS NULL
          AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.finding_id = f.id AND j.kind = 'repro'
-                         AND j.status NOT IN ('completed', 'failed', 'cancelled'))`,
+                         AND j.status NOT IN ${TERMINAL_JOB_SQL})`,
     );
     for (const r of orphans) {
       if (Date.parse(r.updated_at) > cutoff) continue;
@@ -712,11 +712,7 @@ export class FindingsPipeline implements FindingsFlow {
   }
 
   private liveReproJob(findingId: string): boolean {
-    return !!one(
-      this.d.db,
-      "SELECT 1 FROM jobs WHERE finding_id = ? AND kind = 'repro' AND status NOT IN ('completed', 'failed', 'cancelled')",
-      findingId,
-    );
+    return !!one(this.d.db, `SELECT 1 FROM jobs WHERE finding_id = ? AND kind = 'repro' AND status NOT IN ${TERMINAL_JOB_SQL}`, findingId);
   }
 
   /** Retry policy (decision F3): retry flaky/not_reproduced after the wait, drop after the policy's rounds. */

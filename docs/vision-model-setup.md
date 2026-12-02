@@ -77,6 +77,8 @@ No GPU needed. OpenRouter serves many vision models behind one key.
 > [!NOTE]
 > Hosted endpoints reserve credit by each call's `max_tokens`. Rover sets a cap on every call (2048 output tokens for Midscene, less for its own checks), so calls don't fail for an "unlimited" reservation.
 
+Before each run, Rover reads the key's balance. The Launch sheet warns below the endpoint's **Minimum balance** (default 1 USD, in **Settings → Vision models**), and refuses the run at or below 0 ([budget preflight](reference/infra-errors.md#budget-preflight)).
+
 > [!WARNING]
 > Screenshots of the app under test leave your network. Use test data and test accounts only.
 
@@ -131,7 +133,7 @@ You should see your model's id in the list. Then open **Settings → Health** in
 | Health: `context length not reported` | Ollama doesn't report it. Set `OLLAMA_CONTEXT_LENGTH=32768`; the row stays `warn` (can't verify). |
 | `401 Missing Authentication header` | The key didn't reach the agent. Check the secret `ROVERQA_VISION_API_KEY` exists and the endpoint's **API key** points at it. |
 | **Test connection**: `the server refused the API key (401)` | The endpoint got the key and refused it. For an **API key** `secret:<NAME>`, replace the secret `<NAME>` in **Settings → Secrets**. For `env:<NAME>`, set `<NAME>` in control's environment and restart control. |
-| `402 … requires more credits, or fewer max_tokens` | Top up the account. Rover already caps each call, so the balance is (nearly) empty. |
+| `402 … requires more credits, or fewer max_tokens`; the job is `blocked` and the run says **Queue held** | Top up the account. Rover already caps each call, so the balance is (nearly) empty. The run resumes by itself once a balance check passes, or press **Resume** ([circuit breaker](reference/infra-errors.md#circuit-breaker)). |
 | `429 … temporarily rate-limited upstream` | OpenRouter's shared pool is busy. For fleets, add your own provider key on OpenRouter (BYOK), or set a **Fallback endpoint**. |
 | Health: Vision `chat call failed: <STATUS> <MESSAGE>` | The provider's own message follows the status; the row's fix says what to do for that status (429 rate limit, 404 model id, 5xx provider error). |
 | Job fails: `vision endpoint <NAME> failing: <STATUS> …` | The endpoint failed 5 times in a row, so the agent stopped the job instead of running to its deadline. A repro job fails the same way, instead of ending with every attempt inconclusive. Fix the cause in the status (the rows above), check the `Vision · <NAME>` row in **Settings → Health**, or set a fallback endpoint. Control's log has each failure as `agent: tool … failed` with the job id. |

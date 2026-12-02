@@ -6,6 +6,7 @@
 import {
   type Finding,
   type FindingPriorityRequest,
+  isTerminalJobStatus,
   type Job,
   type LiveEvent,
   type Pipeline,
@@ -30,7 +31,6 @@ import { ControlError, notFound } from '../util/errors.js';
 
 const OPEN = ['queued', 'assigned', 'starting', 'running', 'paused', 'stopping'] as const;
 const OPEN_SQL = `(${OPEN.map((s) => `'${s}'`).join(', ')})`;
-const TERMINAL = new Set<Job['status']>(['completed', 'failed', 'cancelled']);
 /** Finding statuses control works on without an agent: triage (known limits, dedupe) right after a report or repro. */
 const CONTROL_SIDE = new Set<Finding['status']>(['suspect', 'reproduced']);
 /** Statuses that mean the finding is in the repro pipeline even when no job is open (a retry not queued yet). */
@@ -186,7 +186,7 @@ export class PipelineView {
     }
     const of = this.d.attempts();
     const p = this.progress.get(job.id);
-    const started = !TERMINAL.has(job.status) && job.status !== 'queued' && job.status !== 'assigned';
+    const started = !isTerminalJobStatus(job.status) && job.status !== 'queued' && job.status !== 'assigned';
     const attempt = started ? { index: Math.min((p ? p.attempt : done) + 1, p?.attempts ?? of), of: p?.attempts ?? of } : null;
     const step =
       started && p && p.step !== null && p.steps > 0
@@ -291,7 +291,7 @@ export class PipelineView {
   /** The agent's latest progress on a repro job (hub, `repro.progress`). */
   onProgress(p: ReproProgress): void {
     const job = one<{ project_id: string; status: Job['status'] }>(this.d.db, 'SELECT project_id, status FROM jobs WHERE id = ?', p.job_id);
-    if (!job || TERMINAL.has(job.status)) return;
+    if (!job || isTerminalJobStatus(job.status)) return;
     this.progress.set(p.job_id, p);
     this.schedule(job.project_id);
   }
@@ -303,7 +303,7 @@ export class PipelineView {
 
   private onEvent(projectId: string | null, e: LiveEvent): void {
     if (e.type === 'job.updated') {
-      if (TERMINAL.has(e.job.status)) this.progress.delete(e.job.id);
+      if (isTerminalJobStatus(e.job.status)) this.progress.delete(e.job.id);
       this.schedule(e.job.project_id);
     } else if (e.type === 'finding.updated' && projectId) this.schedule(projectId);
   }
