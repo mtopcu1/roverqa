@@ -1,6 +1,7 @@
 import type { Job, Run } from '@roverqa/shared';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useStepEffects } from '../components/effects/StepEffect.js';
 import { useOpenLaunch } from '../components/launch/open.js';
 import { RunHold } from '../components/RunHold.js';
 import { RunMetricsTable } from '../components/RunMetrics.js';
@@ -177,6 +178,7 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
   const sessions = detail.data?.sessions ?? [];
   const sessionId = sessionParam ?? sessions[0]?.id ?? null;
   const steps = [...(useSessionSteps(sessionId).data ?? [])].sort((a, b) => a.seq - b.seq);
+  const effects = useStepEffects(sessionId);
   const [pos, setPos] = useState(0);
   const [sub, setSub] = useState<number | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -310,9 +312,10 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
         <Empty>This run has no sessions yet.</Empty>
       ) : (
         <div className="feed-grid">
-          <StepDetail step={step} subIndex={sub} />
+          <StepDetail step={step} subIndex={sub} effect={step ? effects.get(step.id) : undefined} />
           <StepList
             steps={steps.slice(0, pos + 1)}
+            effects={effects}
             selectedId={step?.id ?? null}
             subIndex={sub}
             now={now}

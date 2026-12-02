@@ -944,6 +944,19 @@ main:focus-visible {
   margin-top: 12px;
 }
 
+/* What the vision model saw: a long chip (an anomaly) wraps inside the card instead of running past it. */
+.kv-row > .chips {
+  min-width: 0;
+}
+
+.kv-row .chip.static {
+  height: auto;
+  min-height: 26px;
+  padding-block: 3px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .kv-row > .k {
   font-size: var(--size-meta-lg);
   color: var(--text-muted);

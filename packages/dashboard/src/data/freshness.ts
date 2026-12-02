@@ -104,7 +104,8 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
  * finding action refreshes. Adding an event to the contract without an entry here is a type error.
  */
 export const LIVE_AFFECTS: Record<LiveEventType, readonly OperationId[]> = {
-  'step.created': [],
+  // A new act's effect is read by the engine as the step lands.
+  'step.created': ['listSessionEffects'],
   'run.updated': AFFECTS.stopRun,
   // `getJob` and `listJobSessions` of the event's job only: see `applyLiveEvent`.
   'job.updated': ['getRun', 'listAgents', 'getPipeline'],
