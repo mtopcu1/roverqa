@@ -7,7 +7,7 @@
 // warm container of the project used longest ago is removed).
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { type AgentContainer, errorMessage } from '@roverqa/shared';
+import { type AgentContainer, errorMessage, type WarmPoolStatus } from '@roverqa/shared';
 import type { ContainerSummary, CreateContainer, Docker } from './docker.js';
 import { AGENT_CONTAINER_PREFIX, jobOf } from './docker-state.js';
 import { tar } from './tar.js';
@@ -499,6 +499,18 @@ export class WarmPool {
       }
     });
     this.kick();
+  }
+
+  /** What host.status reports to control (the Warm pool health row). */
+  status(): WarmPoolStatus {
+    const s = this.stats();
+    return {
+      size: this.o.perProfile,
+      ready: s.pool.ready,
+      booting: s.pool.booting,
+      warm_hit_rate: s.warm_hit_rate,
+      claim_p95_ms: s.claim_ms?.p95 ?? null,
+    };
   }
 
   stats(): WarmStats {

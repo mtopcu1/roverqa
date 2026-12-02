@@ -697,6 +697,13 @@ describe('API contract', () => {
     expect(counts).toMatchObject({ leads_new: 0, findings_open: expect.any(Number) });
   });
 
+  it('engine cost: per confirmed bug over the last days; perception says why when the engine is off', async () => {
+    const cost = await op('getEngineCost', `/api/v1/projects/${P}/engine-cost?days=7`);
+    expect(cost).toMatchObject({ perception: null, perception_reason: expect.stringContaining('engine is off') });
+    await op('getEngineCost', `/api/v1/projects/${P}/engine-cost?days=91`, { expect: 400 });
+    await op('getEngineCost', '/api/v1/projects/prj_nope/engine-cost', { expect: 404 });
+  });
+
   it('engine views: empty and not available without an engine; unknown ids are a 404', async () => {
     const off = { available: false, unavailable: 'disabled', items: [] };
     expect(await op('listSessionEffects', '/api/v1/sessions/ses_run1a1/effects')).toEqual(off);

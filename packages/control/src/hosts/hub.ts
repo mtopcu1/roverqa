@@ -23,6 +23,7 @@ import type { Clock } from '../util/clock.js';
 import { ulid } from '../util/ids.js';
 import { closeConn, errorText, markClosed, type TransportConn, upgradeAt } from '../ws/transport.js';
 import type { HostLink, Hosts } from './hosts.js';
+import { WarmPools } from './warm-pools.js';
 
 export interface HostHubDeps {
   clock: Clock;
@@ -39,6 +40,8 @@ interface Conn extends TransportConn {
 }
 
 export class HostHub implements HostLink {
+  /** Each host's warm pool, as its last host.status reported it (the Warm pool health row). */
+  readonly warmPools = new WarmPools();
   private wss = new WebSocketServer({ noServer: true, maxPayload: 4 * 1024 * 1024 });
   private conns = new Map<string, Conn>();
   private all = new Set<Conn>();
@@ -146,6 +149,7 @@ export class HostHub implements HostLink {
       case 'host.hello':
         throw new Error('host.hello sent twice');
       case 'host.status':
+        this.warmPools.note(c.hostId, msg.payload.warm);
         hosts.onStatus(c.hostId, msg.payload);
         return;
       case 'agents.started':

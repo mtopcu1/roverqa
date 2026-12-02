@@ -242,3 +242,34 @@ test('target app lists app instances, checks one, and the Launch sheet says jobs
   await expect(page.getByTestId('launch-app-instances')).toContainText('one at a time');
   expect(errors).toEqual([]);
 });
+
+test('system health lists the engine, its parts and the warm pool, each with its own Test', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/settings/health');
+  const rows = page.getByTestId('health-checks').getByTestId('health-row');
+  for (const name of ['Engine', 'Engine · perception', 'Engine · contract', 'Engine · capabilities', 'Warm pool']) {
+    const row = rows.filter({ has: page.getByText(name, { exact: true }) });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByRole('button', { name: `Test ${name}` })).toBeVisible();
+  }
+  await expect(rows.filter({ hasText: 'Engine · perception' })).toContainText("runs on the engine's CPU");
+  await expect(rows.filter({ hasText: 'Warm pool' })).toContainText(/hit \d+ %/);
+  await page.getByRole('button', { name: 'Test Engine · contract' }).click();
+  await expect(rows.filter({ hasText: 'Engine · contract' })).toHaveAttribute('data-status', 'ok');
+  expect(errors).toEqual([]);
+});
+
+test('overview engine cost: each part per confirmed bug, where it runs, and this week’s leads by layer', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.goto('/');
+  const card = page.getByTestId('engine-cost');
+  await expect(card.getByRole('heading', { name: /Engine cost · last 7 days/ })).toBeVisible();
+  await expect(card).toContainText('Vision through the configured API');
+  await expect(card).toContainText('Perception locally on CPU');
+  await expect(card).toContainText('Brain on your Claude plan');
+  await expect(card.getByText(/per confirmed bug/).first()).toBeVisible();
+  await card.getByRole('link', { name: 'open Leads' }).click();
+  await expect(page).toHaveURL(/\/leads/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Leads' })).toBeVisible();
+  expect(errors).toEqual([]);
+});

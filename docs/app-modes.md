@@ -159,6 +159,8 @@ What "warm" means depends on where the app runs:
 
    You see one line per warm container, named `roverqa-warm-…`.
 
+3. Open **Settings → Health**. The **Warm pool** row shows each online host's pool: how many containers are ready or booting, the hit rate and how long a job waits to claim one. With `<COUNT>` 0 it says the pool is off.
+
 ### Troubleshooting warm containers
 
 | Problem | Fix |

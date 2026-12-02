@@ -448,6 +448,12 @@ describe('agent containers', () => {
     expect(ws.of('host.status')[0]!.payload.containers.map((c) => c.job_id)).toEqual([JOB_A]);
   });
 
+  it('host.status carries the warm pool: its size per project, ready and booting, and no rates before a job', async () => {
+    const { connect } = setup({ warmApps: 2 });
+    const { ws } = await connect();
+    expect(ws.of('host.status')[0]?.payload.warm).toEqual({ size: 2, ready: 0, booting: 0, warm_hit_rate: null, claim_p95_ms: null });
+  });
+
   it('agents.start pulls a missing image and starts one fresh container per job with the agent token and control URL', async () => {
     const { docker, connect, logs, sup } = setup();
     const { ws } = await connect();

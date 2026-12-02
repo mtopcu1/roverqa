@@ -285,3 +285,17 @@ export const LEAD_ROUTES = [
     response: NavCounts,
   },
 ] as const satisfies readonly RouteDef[];
+
+/** The Overview's Engine cost card (spread into API_ROUTES with the usage routes). */
+export const ENGINE_COST_ROUTES = [
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/engine-cost'),
+    operationId: 'getEngineCost',
+    summary: 'API spend, brain tokens and perception CPU time per confirmed bug, and leads per layer, over the last days',
+    tag: 'usage',
+    params: project,
+    query: z.object({ days: z.coerce.number().int().min(1).max(90).default(7) }),
+    response: EngineCost,
+  },
+] as const satisfies readonly RouteDef[];

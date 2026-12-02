@@ -404,6 +404,7 @@ export class Control {
       githubTokens: this.githubTokens,
       engine: () => this.config.engine,
       engineCheck: () => this.engine.check(),
+      warmPools: () => this.hostHub.warmPools.of(this.hosts.list()),
       holds: this.runs.holds,
     };
   }
@@ -444,6 +445,8 @@ export class Control {
   }
 
   /** Online, not draining hosts and their free slots (the Hosts health row). */
+  /** What the health checks read (HealthService). */
+
   private hostSlots(): { hosts: number; free: number } {
     const online = this.hosts.list().filter((h) => h.status === 'online' && !h.draining);
     return { hosts: online.length, free: online.reduce((n, h) => n + freeSlots(h), 0) };
