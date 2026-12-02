@@ -13,6 +13,8 @@ export interface ObservedInput<F = Buffer> {
   before: F | null;
   /** Its first visible reaction, within the grace period and before the next input; null = none seen. */
   firstReactionAt: number | null;
+  /** The last frame that differed from the one before it, before the next input; null = none. */
+  lastChangeAt?: number | null;
 }
 
 /** What the watch saw after the act's last input. */
@@ -137,6 +139,7 @@ export class ReactionWatch<F> {
       inputAt: x.inputAt,
       before: x.current?.ref ?? null,
       firstReactionAt: x.current?.firstReactionAt ?? null,
+      lastChangeAt: x.current?.lastChangeAt ?? null,
     }));
     return { inputAt: c.inputAt, inputs: this.inputs, firstReactionAt: c.firstReactionAt, lastChangeAt: c.lastChangeAt, each };
   }

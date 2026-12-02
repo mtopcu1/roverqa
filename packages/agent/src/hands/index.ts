@@ -10,10 +10,25 @@
 //
 // Callers judge (did the act do what it was meant to? is the symptom there?); the hands only perform and measure.
 
+export { type Reaction, type TryRun, tryInputs } from './act-inputs.js';
 export { baselineMsFromEnv, DEFAULT_BASELINE_MS } from './baseline.js';
 export { BrowserHands, replayEntry } from './browser.js';
 export { actionFact, type FactInput, type FactSink, factAction } from './fact.js';
 export { type ClickAgain, type ClickTarget, POINTER, SharedHands, type SharedHandsDeps } from './hands.js';
+export {
+  type DirectCall,
+  directInput,
+  type InputCause,
+  type InputDraft,
+  type InputEnvironment,
+  InputRecorder,
+  type InputRecorderOptions,
+  inputKindOf,
+  noneWithin,
+  notWatched,
+  type OpenAct,
+  reactedAfter,
+} from './inputs.js';
 export { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type LocateOptions } from './port.js';
 export { inputMoment, SETTLE_QUIET_MS, type WatchOptions, type WatchResult, waitForQuiet, watchForChange } from './probe.js';
 export { type Observed, ReactionWatch, type ReactionWatchOptions } from './reaction.js';
