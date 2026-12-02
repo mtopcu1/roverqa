@@ -266,7 +266,7 @@ describe('engine end to end (fake engine over HTTP)', () => {
 
     const leads = await ctl.engineLeads.poll();
     expect(leads.stopped).toBe(
-      'no common contract version: POST /hello: version_unsupported: no common version (the engine speaks contract 99; control speaks 1)',
+      'no common contract version: POST /hello: version_unsupported: no common version (the engine speaks contract 99; control speaks 1, 2)',
     );
     const facts = await ctl.engineFacts.flush();
     expect(facts).toMatchObject({ sent: 0, waiting: 1 });

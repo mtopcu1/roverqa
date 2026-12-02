@@ -61,7 +61,7 @@ describe('engine client: hello and versions', () => {
     await c.leads('prj_taskboard', null);
     expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
     const [hello, facts] = engine.requests;
-    expect(hello!.body).toEqual({ contract_version: 1, supported_versions: [1], control_version: '9.9.9-test' });
+    expect(hello!.body).toEqual({ contract_version: 2, supported_versions: [1, 2], control_version: '9.9.9-test' });
     expect(hello!.headers['x-roverqa-engine-contract']).toBeUndefined();
     expect(facts!.headers).toMatchObject({ authorization: 'Bearer engine-token-1', 'x-roverqa-engine-contract': '1' });
     // Capabilities a newer engine lists are dropped; known ones kept.
@@ -104,11 +104,27 @@ describe('engine client: hello and versions', () => {
   });
 
   it('no common version: no_common_version, and nothing else is sent', async () => {
-    engine.versions = [2, 3];
+    engine.versions = [3, 4];
     const e = await err(client().ingestFacts([sampleFact()]));
     expect(e.code).toBe('no_common_version');
     expect(e.transient).toBe(false);
     expect(engine.paths()).toEqual(['POST /hello']);
+  });
+
+  it('an engine that speaks both versions agrees on the new one, and the routes of the old one still serve', async () => {
+    engine.versions = [1, 2];
+    const c = client();
+    await c.ingestFacts([sampleFact()]);
+    await c.leads('prj_taskboard', null);
+    expect(c.agreed?.contract_version).toBe(2);
+    expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
+    expect(engine.requests[1]!.headers).toMatchObject({ 'x-roverqa-engine-contract': '2' });
+  });
+
+  it('an engine that lists the new version without the old one is not agreed with, and nothing else is sent', async () => {
+    engine.versions = [2];
+    await err(client().ingestFacts([sampleFact()]));
+    expect(engine.paths().filter((p) => p !== 'POST /hello')).toEqual([]);
   });
 });
 

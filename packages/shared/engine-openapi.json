@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Rover QA engine API",
-    "version": "1.0.0",
-    "description": "What an optional engine service serves to Rover QA control. Engine contract version 1; send it in the `x-roverqa-engine-contract` header after hello. Generated from @roverqa/shared zod schemas. Do not edit by hand; run `pnpm gen`.",
+    "version": "2.0.0",
+    "description": "What an optional engine service serves to Rover QA control. Engine contract version 2 (supported: 1, 2); send the negotiated one in the `x-roverqa-engine-contract` header after hello. Generated from @roverqa/shared zod schemas. Do not edit by hand; run `pnpm gen`.",
     "license": {
       "name": "AGPL-3.0-only",
       "identifier": "AGPL-3.0-only"
@@ -1328,10 +1328,341 @@
           }
         }
       }
+    },
+    "/engine/v2/records": {
+      "post": {
+        "operationId": "engineIngestRecords",
+        "summary": "Send an ordered batch of records",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Send an ordered batch of records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IngestRecordsResponse"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IngestRecordsRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v2/leads": {
+      "get": {
+        "operationId": "engineListLeadsV2",
+        "summary": "Leads raised since a cursor, with their defect keys and gates",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:[1-9]\\d?|[1-4]\\d\\d|500)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Leads raised since a cursor, with their defect keys and gates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadPageV2"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v2/leads/{lead_id}/verify": {
+      "post": {
+        "operationId": "engineVerifyLead",
+        "summary": "Plan the check of a lead",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "lead_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Plan the check of a lead",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyPlanV2"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyLeadRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v2/plans/{plan_id}/verdict": {
+      "get": {
+        "operationId": "engineGetVerdict",
+        "summary": "The verdict of a plan, unknown until its attempts are judged",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "plan_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The verdict of a plan, unknown until its attempts are judged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerdictAnswer"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v2/targets": {
+      "post": {
+        "operationId": "engineTargets",
+        "summary": "The targets left for a job: an empty list when nothing is left, unknown when the engine cannot say",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "The targets left for a job: an empty list when nothing is left, unknown when the engine cannot say",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Targets"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TargetsRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/v2/map": {
+      "get": {
+        "operationId": "engineMapSnapshotV2",
+        "summary": "A project's map: screens, their states and the edges between states",
+        "tags": [
+          "engine"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A project's map: screens, their states and the edges between states",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MapSnapshotV2"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "Act": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ActId"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/StreamId"
+          },
+          "first_seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "last_seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "said": {
+            "type": "object",
+            "properties": {
+              "instruction": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "thought": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "instruction"
+            ],
+            "additionalProperties": false
+          },
+          "assignment_id": {
+            "$ref": "#/components/schemas/AssignmentId"
+          }
+        },
+        "required": [
+          "id",
+          "stream",
+          "first_seq",
+          "last_seq",
+          "said"
+        ],
+        "additionalProperties": false
+      },
       "ActEffect": {
         "type": "object",
         "properties": {
@@ -1452,6 +1783,10 @@
           "items"
         ],
         "additionalProperties": false
+      },
+      "ActId": {
+        "type": "string",
+        "pattern": "^act_[0-9A-Za-z]{4,40}$"
       },
       "ActionFactInput": {
         "type": "object",
@@ -1804,6 +2139,256 @@
           "note"
         ],
         "additionalProperties": false
+      },
+      "AppHealth": {
+        "type": "object",
+        "properties": {
+          "app_instance": {
+            "$ref": "#/components/schemas/AppInstanceId"
+          },
+          "check": {
+            "type": "string",
+            "enum": [
+              "reachable",
+              "start_screen"
+            ]
+          },
+          "result": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "value": {
+                    "type": "string",
+                    "enum": [
+                      "healthy",
+                      "unhealthy"
+                    ]
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "reason": {
+                    "not": {}
+                  },
+                  "detail": {
+                    "not": {}
+                  },
+                  "infra": {
+                    "not": {}
+                  },
+                  "cause": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "value",
+                  "confidence",
+                  "source"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/components/schemas/Unknown"
+              }
+            ]
+          },
+          "at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "reporter": {
+            "type": "string",
+            "enum": [
+              "host",
+              "agent"
+            ]
+          }
+        },
+        "required": [
+          "app_instance",
+          "check",
+          "result",
+          "at",
+          "reporter"
+        ],
+        "additionalProperties": false
+      },
+      "AppInstanceId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 300
+      },
+      "AssignmentId": {
+        "type": "string",
+        "pattern": "^asg_[0-9A-Za-z]{4,40}$"
+      },
+      "AttemptEnd": {
+        "type": "object",
+        "properties": {
+          "attempt_id": {
+            "$ref": "#/components/schemas/AttemptId"
+          },
+          "plan_id": {
+            "$ref": "#/components/schemas/PlanId"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/StreamId"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "step": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "input_ids": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InputId"
+                  }
+                },
+                "located": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "known": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "value": {
+                          "type": "boolean"
+                        },
+                        "confidence": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "reason": {
+                          "not": {}
+                        },
+                        "detail": {
+                          "not": {}
+                        },
+                        "infra": {
+                          "not": {}
+                        },
+                        "cause": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "known",
+                        "value",
+                        "confidence",
+                        "source"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Unknown"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "step",
+                "input_ids",
+                "located"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "ended": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "completed"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "stopped_at"
+                  },
+                  "step": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "reason": {
+                    "$ref": "#/components/schemas/UnknownReason"
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "infra": {
+                    "$ref": "#/components/schemas/UnknownInfra"
+                  }
+                },
+                "required": [
+                  "type",
+                  "step",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "measurements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Measurement"
+            }
+          },
+          "outcome": {
+            "not": {}
+          }
+        },
+        "required": [
+          "attempt_id",
+          "plan_id",
+          "stream",
+          "steps",
+          "ended",
+          "measurements"
+        ],
+        "additionalProperties": false
+      },
+      "AttemptId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "BeforeState": {
         "type": "object",
@@ -2250,6 +2835,47 @@
         "type": "string",
         "pattern": "^[a-z0-9][a-z0-9_.-]{0,63}$"
       },
+      "DefectKey": {
+        "type": "object",
+        "properties": {
+          "class": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          },
+          "anchor": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text_pattern",
+                  "element",
+                  "pair",
+                  "screen"
+                ]
+              },
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              }
+            },
+            "required": [
+              "type",
+              "value"
+            ],
+            "additionalProperties": false
+          },
+          "screen_id": {
+            "$ref": "#/components/schemas/ScreenId"
+          }
+        },
+        "required": [
+          "class",
+          "anchor"
+        ],
+        "additionalProperties": false
+      },
       "Derivation": {
         "type": "object",
         "properties": {
@@ -2412,6 +3038,29 @@
           }
         ]
       },
+      "EffectSummary": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "effect"
+          },
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "required": [
+          "type",
+          "input_id",
+          "text"
+        ],
+        "additionalProperties": false
+      },
       "ElementDetail": {
         "type": "object",
         "properties": {
@@ -2525,6 +3174,10 @@
         ],
         "additionalProperties": false
       },
+      "ElementId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
       "ElementIdentity": {
         "type": "object",
         "properties": {
@@ -2630,6 +3283,63 @@
           "label",
           "type",
           "region"
+        ],
+        "additionalProperties": false
+      },
+      "ElementRefV2": {
+        "type": "object",
+        "properties": {
+          "element_id": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/ElementId"
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "reason": {
+                    "not": {}
+                  },
+                  "detail": {
+                    "not": {}
+                  },
+                  "infra": {
+                    "not": {}
+                  },
+                  "cause": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "value",
+                  "confidence",
+                  "source"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/components/schemas/Unknown"
+              }
+            ]
+          }
+        },
+        "required": [
+          "element_id"
         ],
         "additionalProperties": false
       },
@@ -4546,6 +5256,10 @@
         ],
         "additionalProperties": false
       },
+      "FrameHash": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      },
       "FreshStartMethod": {
         "anyOf": [
           {
@@ -4561,6 +5275,35 @@
             "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
           }
         ]
+      },
+      "Gap": {
+        "type": "object",
+        "properties": {
+          "stream": {
+            "$ref": "#/components/schemas/StreamId"
+          },
+          "after_seq": {
+            "type": "integer",
+            "minimum": -1,
+            "maximum": 9007199254740991
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnknownReason"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "infra": {
+            "$ref": "#/components/schemas/UnknownInfra"
+          }
+        },
+        "required": [
+          "stream",
+          "after_seq",
+          "reason"
+        ],
+        "additionalProperties": false
       },
       "IdentityKey": {
         "type": "object",
@@ -4851,6 +5594,569 @@
         ],
         "additionalProperties": false
       },
+      "IngestRecord": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "run_id": {
+            "type": "string",
+            "pattern": "^run_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "app_health": {
+            "$ref": "#/components/schemas/AppHealth"
+          },
+          "record_no": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "record": {
+            "$ref": "#/components/schemas/StreamRecord"
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id",
+          "app_health",
+          "record_no",
+          "record"
+        ],
+        "additionalProperties": false
+      },
+      "IngestRecordsRequest": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "minItems": 1,
+            "maxItems": 500,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IngestRecord"
+            }
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "additionalProperties": false
+      },
+      "IngestRecordsResponse": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "duplicates": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "start_screens": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "stream": {
+                  "$ref": "#/components/schemas/StreamId"
+                },
+                "start_screen": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "known": {
+                          "type": "boolean",
+                          "const": true
+                        },
+                        "value": {
+                          "type": "string",
+                          "enum": [
+                            "recognised",
+                            "unrecognised"
+                          ]
+                        },
+                        "confidence": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "source": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 64
+                        },
+                        "reason": {
+                          "not": {}
+                        },
+                        "detail": {
+                          "not": {}
+                        },
+                        "infra": {
+                          "not": {}
+                        },
+                        "cause": {
+                          "not": {}
+                        }
+                      },
+                      "required": [
+                        "known",
+                        "value",
+                        "confidence",
+                        "source"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "$ref": "#/components/schemas/Unknown"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "stream",
+                "start_screen"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "accepted",
+          "duplicates",
+          "start_screens"
+        ],
+        "additionalProperties": false
+      },
+      "Input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/InputId"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/StreamId"
+          },
+          "seq": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "act_id": {
+            "$ref": "#/components/schemas/ActId"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/InputKind"
+          },
+          "target": {
+            "$ref": "#/components/schemas/InputTarget"
+          },
+          "value": {
+            "$ref": "#/components/schemas/InputValue"
+          },
+          "frames": {
+            "type": "object",
+            "properties": {
+              "before": {
+                "$ref": "#/components/schemas/FrameHash"
+              },
+              "after": {
+                "$ref": "#/components/schemas/FrameHash"
+              }
+            },
+            "required": [
+              "before",
+              "after"
+            ],
+            "additionalProperties": false
+          },
+          "reaction": {
+            "type": "object",
+            "properties": {
+              "first": {
+                "$ref": "#/components/schemas/InputReaction"
+              },
+              "settled": {
+                "$ref": "#/components/schemas/InputReaction"
+              }
+            },
+            "required": [
+              "first",
+              "settled"
+            ],
+            "additionalProperties": false
+          },
+          "cause": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "brain"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "retry_of"
+                  },
+                  "input": {
+                    "$ref": "#/components/schemas/InputId"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  }
+                },
+                "required": [
+                  "type",
+                  "input",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "route"
+                  },
+                  "edge": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "type",
+                  "edge"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "probe"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "setup"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "environment": {
+            "type": "object",
+            "properties": {
+              "viewport": {
+                "type": "object",
+                "properties": {
+                  "w": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "h": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "w",
+                  "h"
+                ],
+                "additionalProperties": false
+              },
+              "theme": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "user": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "app_instance": {
+                "$ref": "#/components/schemas/AppInstanceId"
+              }
+            },
+            "required": [
+              "viewport",
+              "app_instance"
+            ],
+            "additionalProperties": false
+          },
+          "acted_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "id",
+          "stream",
+          "seq",
+          "act_id",
+          "kind",
+          "target",
+          "frames",
+          "reaction",
+          "cause",
+          "environment",
+          "acted_at"
+        ],
+        "additionalProperties": false
+      },
+      "InputId": {
+        "type": "string",
+        "pattern": "^inp_[0-9A-Za-z]{4,40}$"
+      },
+      "InputKind": {
+        "type": "string",
+        "enum": [
+          "press",
+          "type",
+          "key",
+          "scroll",
+          "hover",
+          "drag",
+          "navigate",
+          "reload",
+          "wait"
+        ]
+      },
+      "InputReaction": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "measured"
+              },
+              "ms": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "ms"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "at_most"
+              },
+              "ms": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "ms"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "none_within"
+              },
+              "ms": {
+                "type": "number",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "type",
+              "ms"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "not_watched"
+              },
+              "reason": {
+                "$ref": "#/components/schemas/UnknownReason"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "infra": {
+                "$ref": "#/components/schemas/UnknownInfra"
+              }
+            },
+            "required": [
+              "type",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "InputTarget": {
+        "type": "object",
+        "properties": {
+          "point": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "element_id": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/ElementId"
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "reason": {
+                    "not": {}
+                  },
+                  "detail": {
+                    "not": {}
+                  },
+                  "infra": {
+                    "not": {}
+                  },
+                  "cause": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "value",
+                  "confidence",
+                  "source"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/components/schemas/Unknown"
+              }
+            ]
+          },
+          "said": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        },
+        "additionalProperties": false
+      },
+      "InputValue": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "delta": {
+            "type": "object",
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "y": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "x",
+              "y"
+            ],
+            "additionalProperties": false
+          },
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "masked": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "masked"
+        ],
+        "additionalProperties": false
+      },
       "InteractivityConfidence": {
         "type": "string",
         "enum": [
@@ -4906,6 +6212,373 @@
           "role"
         ],
         "additionalProperties": false
+      },
+      "JobId": {
+        "type": "string",
+        "pattern": "^job_[0-9A-Za-z]{4,40}$"
+      },
+      "Judgement": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "string",
+                "const": "violated"
+              },
+              "measurement": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/MeasurementRef"
+                  },
+                  {
+                    "$ref": "#/components/schemas/EffectSummary"
+                  }
+                ]
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "reason_code": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+              }
+            },
+            "required": [
+              "result",
+              "measurement",
+              "confidence",
+              "reason_code"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "string",
+                "const": "clear"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "result",
+              "confidence"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "result": {
+                "type": "string",
+                "const": "unknown"
+              },
+              "known": {
+                "type": "boolean",
+                "const": false
+              },
+              "reason": {
+                "$ref": "#/components/schemas/UnknownReason"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "infra": {
+                "$ref": "#/components/schemas/UnknownInfra"
+              },
+              "cause": {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "reason": {
+                    "$ref": "#/components/schemas/UnknownReason"
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "infra": {
+                    "$ref": "#/components/schemas/UnknownInfra"
+                  },
+                  "cause": {
+                    "type": "object",
+                    "properties": {
+                      "known": {
+                        "type": "boolean",
+                        "const": false
+                      },
+                      "reason": {
+                        "$ref": "#/components/schemas/UnknownReason"
+                      },
+                      "detail": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "infra": {
+                        "$ref": "#/components/schemas/UnknownInfra"
+                      },
+                      "cause": {
+                        "type": "object",
+                        "properties": {
+                          "known": {
+                            "type": "boolean",
+                            "const": false
+                          },
+                          "reason": {
+                            "$ref": "#/components/schemas/UnknownReason"
+                          },
+                          "detail": {
+                            "type": "string",
+                            "maxLength": 500
+                          },
+                          "infra": {
+                            "$ref": "#/components/schemas/UnknownInfra"
+                          },
+                          "cause": {
+                            "type": "object",
+                            "properties": {
+                              "known": {
+                                "type": "boolean",
+                                "const": false
+                              },
+                              "reason": {
+                                "$ref": "#/components/schemas/UnknownReason"
+                              },
+                              "detail": {
+                                "type": "string",
+                                "maxLength": 500
+                              },
+                              "infra": {
+                                "$ref": "#/components/schemas/UnknownInfra"
+                              },
+                              "cause": {
+                                "type": "object",
+                                "properties": {
+                                  "known": {
+                                    "type": "boolean",
+                                    "const": false
+                                  },
+                                  "reason": {
+                                    "$ref": "#/components/schemas/UnknownReason"
+                                  },
+                                  "detail": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "infra": {
+                                    "$ref": "#/components/schemas/UnknownInfra"
+                                  },
+                                  "cause": {
+                                    "type": "object",
+                                    "properties": {
+                                      "known": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "reason": {
+                                        "$ref": "#/components/schemas/UnknownReason"
+                                      },
+                                      "detail": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      },
+                                      "infra": {
+                                        "$ref": "#/components/schemas/UnknownInfra"
+                                      },
+                                      "cause": {
+                                        "type": "object",
+                                        "properties": {
+                                          "known": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "reason": {
+                                            "$ref": "#/components/schemas/UnknownReason"
+                                          },
+                                          "detail": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
+                                          "infra": {
+                                            "$ref": "#/components/schemas/UnknownInfra"
+                                          },
+                                          "cause": {
+                                            "type": "object",
+                                            "properties": {
+                                              "known": {
+                                                "type": "boolean",
+                                                "const": false
+                                              },
+                                              "reason": {
+                                                "$ref": "#/components/schemas/UnknownReason"
+                                              },
+                                              "detail": {
+                                                "type": "string",
+                                                "maxLength": 500
+                                              },
+                                              "infra": {
+                                                "$ref": "#/components/schemas/UnknownInfra"
+                                              },
+                                              "cause": {
+                                                "not": {}
+                                              },
+                                              "value": {
+                                                "not": {}
+                                              },
+                                              "confidence": {
+                                                "not": {}
+                                              },
+                                              "source": {
+                                                "not": {}
+                                              }
+                                            },
+                                            "required": [
+                                              "known",
+                                              "reason"
+                                            ],
+                                            "additionalProperties": false
+                                          },
+                                          "value": {
+                                            "not": {}
+                                          },
+                                          "confidence": {
+                                            "not": {}
+                                          },
+                                          "source": {
+                                            "not": {}
+                                          }
+                                        },
+                                        "required": [
+                                          "known",
+                                          "reason"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "value": {
+                                        "not": {}
+                                      },
+                                      "confidence": {
+                                        "not": {}
+                                      },
+                                      "source": {
+                                        "not": {}
+                                      }
+                                    },
+                                    "required": [
+                                      "known",
+                                      "reason"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "value": {
+                                    "not": {}
+                                  },
+                                  "confidence": {
+                                    "not": {}
+                                  },
+                                  "source": {
+                                    "not": {}
+                                  }
+                                },
+                                "required": [
+                                  "known",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "value": {
+                                "not": {}
+                              },
+                              "confidence": {
+                                "not": {}
+                              },
+                              "source": {
+                                "not": {}
+                              }
+                            },
+                            "required": [
+                              "known",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "value": {
+                            "not": {}
+                          },
+                          "confidence": {
+                            "not": {}
+                          },
+                          "source": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "known",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "value": {
+                        "not": {}
+                      },
+                      "confidence": {
+                        "not": {}
+                      },
+                      "source": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "known",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "value": {
+                    "not": {}
+                  },
+                  "confidence": {
+                    "not": {}
+                  },
+                  "source": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              "value": {
+                "not": {}
+              },
+              "confidence": {
+                "not": {}
+              },
+              "source": {
+                "not": {}
+              }
+            },
+            "required": [
+              "result",
+              "known",
+              "reason"
+            ],
+            "additionalProperties": false
+          }
+        ]
       },
       "Lead": {
         "type": "object",
@@ -5100,6 +6773,10 @@
           "raised_at"
         ],
         "additionalProperties": false
+      },
+      "LeadId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "LeadInput": {
         "type": "object",
@@ -5418,6 +7095,25 @@
         ],
         "additionalProperties": false
       },
+      "LeadPageV2": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LeadV2"
+            }
+          },
+          "next_cursor": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
       "LeadStatus": {
         "anyOf": [
           {
@@ -5433,6 +7129,179 @@
             "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
           }
         ]
+      },
+      "LeadV2": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/LeadId"
+          },
+          "oracle": {
+            "type": "string",
+            "enum": [
+              "rule",
+              "history",
+              "claim"
+            ]
+          },
+          "defect_key": {
+            "$ref": "#/components/schemas/DefectKey"
+          },
+          "key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "expectation": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 300
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "id",
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "observed": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "measurement": {
+                "$ref": "#/components/schemas/MeasurementRef"
+              }
+            },
+            "required": [
+              "text"
+            ],
+            "additionalProperties": false
+          },
+          "trigger": {
+            "type": "object",
+            "properties": {
+              "input_id": {
+                "$ref": "#/components/schemas/InputId"
+              },
+              "seen_at_input_id": {
+                "$ref": "#/components/schemas/InputId"
+              },
+              "setup": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/InputId"
+                }
+              }
+            },
+            "required": [
+              "input_id",
+              "seen_at_input_id",
+              "setup"
+            ],
+            "additionalProperties": false
+          },
+          "screen_id": {
+            "$ref": "#/components/schemas/ScreenId"
+          },
+          "state_id": {
+            "$ref": "#/components/schemas/StateId"
+          },
+          "confidence": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "reason_code": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
+          },
+          "gate": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "passed"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "held"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4000
+                  }
+                },
+                "required": [
+                  "type",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "sightings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "input_id": {
+                  "$ref": "#/components/schemas/InputId"
+                },
+                "state_id": {
+                  "$ref": "#/components/schemas/StateId"
+                }
+              },
+              "required": [
+                "input_id",
+                "state_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "report_id": {
+            "$ref": "#/components/schemas/ReportId"
+          }
+        },
+        "required": [
+          "id",
+          "oracle",
+          "defect_key",
+          "key",
+          "expectation",
+          "observed",
+          "trigger",
+          "screen_id",
+          "state_id",
+          "confidence",
+          "reason_code",
+          "gate",
+          "sightings"
+        ],
+        "additionalProperties": false
       },
       "LocatedTarget": {
         "type": "object",
@@ -5462,6 +7331,142 @@
           "center",
           "rect",
           "refined"
+        ],
+        "additionalProperties": false
+      },
+      "MapSnapshotV2": {
+        "type": "object",
+        "properties": {
+          "screens": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/components/schemas/ScreenId"
+                },
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 300
+                },
+                "states": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "$ref": "#/components/schemas/StateId"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 300
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "states"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "edges": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "from": {
+                  "$ref": "#/components/schemas/StateId"
+                },
+                "to": {
+                  "$ref": "#/components/schemas/StateId"
+                },
+                "via": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "$ref": "#/components/schemas/InputKind"
+                    },
+                    "element": {
+                      "$ref": "#/components/schemas/ElementRefV2"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "required": [
+                "from",
+                "to",
+                "via"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "start": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "value": {
+                    "$ref": "#/components/schemas/ScreenId"
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "reason": {
+                    "not": {}
+                  },
+                  "detail": {
+                    "not": {}
+                  },
+                  "infra": {
+                    "not": {}
+                  },
+                  "cause": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "value",
+                  "confidence",
+                  "source"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/components/schemas/Unknown"
+              }
+            ]
+          }
+        },
+        "required": [
+          "screens",
+          "edges",
+          "start"
         ],
         "additionalProperties": false
       },
@@ -5497,6 +7502,140 @@
         "required": [
           "foreground",
           "background"
+        ],
+        "additionalProperties": false
+      },
+      "Measurement": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MeasurementId"
+          },
+          "instrument": {
+            "type": "string",
+            "enum": [
+              "vision_question",
+              "pixel_probe",
+              "timing"
+            ]
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "frames": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FrameHash"
+            }
+          },
+          "answer": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "value": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "yes",
+                          "no"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "value": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "minLength": 1,
+                                "maxLength": 4000
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ]
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "reason": {
+                    "not": {}
+                  },
+                  "detail": {
+                    "not": {}
+                  },
+                  "infra": {
+                    "not": {}
+                  },
+                  "cause": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "value",
+                  "confidence",
+                  "source"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/components/schemas/Unknown"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "instrument",
+          "question",
+          "frames",
+          "answer"
+        ],
+        "additionalProperties": false
+      },
+      "MeasurementId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
+      "MeasurementRef": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string",
+            "const": "measurement"
+          },
+          "measurement_id": {
+            "$ref": "#/components/schemas/MeasurementId"
+          }
+        },
+        "required": [
+          "type",
+          "measurement_id"
         ],
         "additionalProperties": false
       },
@@ -5537,6 +7676,10 @@
           "next_cursor"
         ],
         "additionalProperties": false
+      },
+      "PlanId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
       "Point": {
         "type": "array",
@@ -5608,6 +7751,32 @@
           "top",
           "width",
           "height"
+        ],
+        "additionalProperties": false
+      },
+      "Rejected": {
+        "type": "object",
+        "properties": {
+          "stream": {
+            "$ref": "#/components/schemas/StreamId"
+          },
+          "kind": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
+          "raw": {}
+        },
+        "required": [
+          "stream",
+          "kind",
+          "reason",
+          "raw"
         ],
         "additionalProperties": false
       },
@@ -5725,6 +7894,58 @@
           "locate_prompt"
         ],
         "additionalProperties": false
+      },
+      "Report": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/ReportId"
+          },
+          "stream": {
+            "$ref": "#/components/schemas/StreamId"
+          },
+          "at_input": {
+            "$ref": "#/components/schemas/InputId"
+          },
+          "said": {
+            "type": "object",
+            "properties": {
+              "what": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              },
+              "expected": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "what",
+              "expected"
+            ],
+            "additionalProperties": false
+          },
+          "measurements": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Measurement"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "stream",
+          "at_input",
+          "said",
+          "measurements"
+        ],
+        "additionalProperties": false
+      },
+      "ReportId": {
+        "type": "string",
+        "pattern": "^rpt_[0-9A-Za-z]{4,40}$"
       },
       "ReproStep": {
         "type": "object",
@@ -7048,6 +9269,10 @@
         ],
         "additionalProperties": false
       },
+      "ScreenId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
       "ScreenKind": {
         "type": "string",
         "enum": [
@@ -7507,6 +9732,10 @@
         ],
         "additionalProperties": false
       },
+      "StateId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
       "SteerSource": {
         "anyOf": [
           {
@@ -7530,6 +9759,116 @@
         "enum": [
           "verified",
           "likely"
+        ]
+      },
+      "StreamId": {
+        "type": "string",
+        "pattern": "^stm_[0-9A-Za-z]{4,40}$"
+      },
+      "StreamRecord": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "input"
+              },
+              "input": {
+                "$ref": "#/components/schemas/Input"
+              }
+            },
+            "required": [
+              "type",
+              "input"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "act"
+              },
+              "act": {
+                "$ref": "#/components/schemas/Act"
+              }
+            },
+            "required": [
+              "type",
+              "act"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "report"
+              },
+              "report": {
+                "$ref": "#/components/schemas/Report"
+              }
+            },
+            "required": [
+              "type",
+              "report"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "attempt_end"
+              },
+              "attempt_end": {
+                "$ref": "#/components/schemas/AttemptEnd"
+              }
+            },
+            "required": [
+              "type",
+              "attempt_end"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "gap"
+              },
+              "gap": {
+                "$ref": "#/components/schemas/Gap"
+              }
+            },
+            "required": [
+              "type",
+              "gap"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "rejected"
+              },
+              "rejected": {
+                "$ref": "#/components/schemas/Rejected"
+              }
+            },
+            "required": [
+              "type",
+              "rejected"
+            ],
+            "additionalProperties": false
+          }
         ]
       },
       "SuspectGateInput": {
@@ -7708,6 +10047,170 @@
           "change"
         ]
       },
+      "Target": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "screen_id": {
+            "$ref": "#/components/schemas/ScreenId"
+          },
+          "state_id": {
+            "$ref": "#/components/schemas/StateId"
+          },
+          "element": {
+            "$ref": "#/components/schemas/ElementRefV2"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "why": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "untried"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "pair_followup"
+                  },
+                  "of": {
+                    "$ref": "#/components/schemas/InputId"
+                  }
+                },
+                "required": [
+                  "type",
+                  "of"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "changed"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "then": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "id",
+          "screen_id",
+          "state_id",
+          "element",
+          "label",
+          "why"
+        ],
+        "additionalProperties": false
+      },
+      "Targets": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "known": {
+                "type": "boolean",
+                "const": true
+              },
+              "value": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Target"
+                }
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "reason": {
+                "not": {}
+              },
+              "detail": {
+                "not": {}
+              },
+              "infra": {
+                "not": {}
+              },
+              "cause": {
+                "not": {}
+              }
+            },
+            "required": [
+              "known",
+              "value",
+              "confidence",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "$ref": "#/components/schemas/Unknown"
+          }
+        ]
+      },
+      "TargetsRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          },
+          "job_id": {
+            "$ref": "#/components/schemas/JobId"
+          },
+          "home_area": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id",
+          "limit"
+        ],
+        "additionalProperties": false
+      },
       "Timestamp": {
         "type": "string",
         "format": "date-time",
@@ -7805,6 +10308,347 @@
         ],
         "additionalProperties": false
       },
+      "Unknown": {
+        "type": "object",
+        "properties": {
+          "known": {
+            "type": "boolean",
+            "const": false
+          },
+          "reason": {
+            "$ref": "#/components/schemas/UnknownReason"
+          },
+          "detail": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "infra": {
+            "$ref": "#/components/schemas/UnknownInfra"
+          },
+          "cause": {
+            "type": "object",
+            "properties": {
+              "known": {
+                "type": "boolean",
+                "const": false
+              },
+              "reason": {
+                "$ref": "#/components/schemas/UnknownReason"
+              },
+              "detail": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "infra": {
+                "$ref": "#/components/schemas/UnknownInfra"
+              },
+              "cause": {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": false
+                  },
+                  "reason": {
+                    "$ref": "#/components/schemas/UnknownReason"
+                  },
+                  "detail": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "infra": {
+                    "$ref": "#/components/schemas/UnknownInfra"
+                  },
+                  "cause": {
+                    "type": "object",
+                    "properties": {
+                      "known": {
+                        "type": "boolean",
+                        "const": false
+                      },
+                      "reason": {
+                        "$ref": "#/components/schemas/UnknownReason"
+                      },
+                      "detail": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "infra": {
+                        "$ref": "#/components/schemas/UnknownInfra"
+                      },
+                      "cause": {
+                        "type": "object",
+                        "properties": {
+                          "known": {
+                            "type": "boolean",
+                            "const": false
+                          },
+                          "reason": {
+                            "$ref": "#/components/schemas/UnknownReason"
+                          },
+                          "detail": {
+                            "type": "string",
+                            "maxLength": 500
+                          },
+                          "infra": {
+                            "$ref": "#/components/schemas/UnknownInfra"
+                          },
+                          "cause": {
+                            "type": "object",
+                            "properties": {
+                              "known": {
+                                "type": "boolean",
+                                "const": false
+                              },
+                              "reason": {
+                                "$ref": "#/components/schemas/UnknownReason"
+                              },
+                              "detail": {
+                                "type": "string",
+                                "maxLength": 500
+                              },
+                              "infra": {
+                                "$ref": "#/components/schemas/UnknownInfra"
+                              },
+                              "cause": {
+                                "type": "object",
+                                "properties": {
+                                  "known": {
+                                    "type": "boolean",
+                                    "const": false
+                                  },
+                                  "reason": {
+                                    "$ref": "#/components/schemas/UnknownReason"
+                                  },
+                                  "detail": {
+                                    "type": "string",
+                                    "maxLength": 500
+                                  },
+                                  "infra": {
+                                    "$ref": "#/components/schemas/UnknownInfra"
+                                  },
+                                  "cause": {
+                                    "type": "object",
+                                    "properties": {
+                                      "known": {
+                                        "type": "boolean",
+                                        "const": false
+                                      },
+                                      "reason": {
+                                        "$ref": "#/components/schemas/UnknownReason"
+                                      },
+                                      "detail": {
+                                        "type": "string",
+                                        "maxLength": 500
+                                      },
+                                      "infra": {
+                                        "$ref": "#/components/schemas/UnknownInfra"
+                                      },
+                                      "cause": {
+                                        "type": "object",
+                                        "properties": {
+                                          "known": {
+                                            "type": "boolean",
+                                            "const": false
+                                          },
+                                          "reason": {
+                                            "$ref": "#/components/schemas/UnknownReason"
+                                          },
+                                          "detail": {
+                                            "type": "string",
+                                            "maxLength": 500
+                                          },
+                                          "infra": {
+                                            "$ref": "#/components/schemas/UnknownInfra"
+                                          },
+                                          "cause": {
+                                            "not": {}
+                                          },
+                                          "value": {
+                                            "not": {}
+                                          },
+                                          "confidence": {
+                                            "not": {}
+                                          },
+                                          "source": {
+                                            "not": {}
+                                          }
+                                        },
+                                        "required": [
+                                          "known",
+                                          "reason"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      "value": {
+                                        "not": {}
+                                      },
+                                      "confidence": {
+                                        "not": {}
+                                      },
+                                      "source": {
+                                        "not": {}
+                                      }
+                                    },
+                                    "required": [
+                                      "known",
+                                      "reason"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "value": {
+                                    "not": {}
+                                  },
+                                  "confidence": {
+                                    "not": {}
+                                  },
+                                  "source": {
+                                    "not": {}
+                                  }
+                                },
+                                "required": [
+                                  "known",
+                                  "reason"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "value": {
+                                "not": {}
+                              },
+                              "confidence": {
+                                "not": {}
+                              },
+                              "source": {
+                                "not": {}
+                              }
+                            },
+                            "required": [
+                              "known",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "value": {
+                            "not": {}
+                          },
+                          "confidence": {
+                            "not": {}
+                          },
+                          "source": {
+                            "not": {}
+                          }
+                        },
+                        "required": [
+                          "known",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "value": {
+                        "not": {}
+                      },
+                      "confidence": {
+                        "not": {}
+                      },
+                      "source": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "known",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "value": {
+                    "not": {}
+                  },
+                  "confidence": {
+                    "not": {}
+                  },
+                  "source": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              "value": {
+                "not": {}
+              },
+              "confidence": {
+                "not": {}
+              },
+              "source": {
+                "not": {}
+              }
+            },
+            "required": [
+              "known",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "value": {
+            "not": {}
+          },
+          "confidence": {
+            "not": {}
+          },
+          "source": {
+            "not": {}
+          }
+        },
+        "required": [
+          "known",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "UnknownInfra": {
+        "type": "object",
+        "properties": {
+          "service": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "outage",
+              "budget",
+              "auth",
+              "timeout"
+            ]
+          }
+        },
+        "required": [
+          "service",
+          "kind"
+        ],
+        "additionalProperties": false
+      },
+      "UnknownReason": {
+        "type": "string",
+        "enum": [
+          "not_read",
+          "not_watched",
+          "not_tracked",
+          "no_prior",
+          "gap_in_stream",
+          "ambiguous",
+          "expectation_unknown",
+          "evidence_missing",
+          "diverged",
+          "infra",
+          "app_unhealthy",
+          "not_applicable"
+        ]
+      },
       "UserRuleInput": {
         "type": "object",
         "properties": {
@@ -7846,6 +10690,153 @@
           "what"
         ],
         "additionalProperties": false
+      },
+      "Verdict": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "$ref": "#/components/schemas/LeadId"
+          },
+          "verdict": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "reproduced"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "not_reproduced"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "flaky"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "type": {
+                    "type": "string",
+                    "const": "could_not_check"
+                  },
+                  "reason": {
+                    "$ref": "#/components/schemas/Unknown"
+                  }
+                },
+                "required": [
+                  "type",
+                  "reason"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attempt_id": {
+                  "$ref": "#/components/schemas/AttemptId"
+                },
+                "strategy": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "judgement": {
+                  "$ref": "#/components/schemas/Judgement"
+                }
+              },
+              "required": [
+                "attempt_id",
+                "strategy",
+                "judgement"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "lead_id",
+          "verdict",
+          "attempts"
+        ],
+        "additionalProperties": false
+      },
+      "VerdictAnswer": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "known": {
+                "type": "boolean",
+                "const": true
+              },
+              "value": {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "source": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "reason": {
+                "not": {}
+              },
+              "detail": {
+                "not": {}
+              },
+              "infra": {
+                "not": {}
+              },
+              "cause": {
+                "not": {}
+              }
+            },
+            "required": [
+              "known",
+              "value",
+              "confidence",
+              "source"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "$ref": "#/components/schemas/Unknown"
+          }
+        ]
       },
       "VerifyAttemptInput": {
         "type": "object",
@@ -8381,6 +11372,19 @@
         ],
         "additionalProperties": false
       },
+      "VerifyLeadRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
       "VerifyPlan": {
         "type": "object",
         "properties": {
@@ -8620,6 +11624,87 @@
           "conditions",
           "limits",
           "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "VerifyPlanV2": {
+        "type": "object",
+        "properties": {
+          "plan_id": {
+            "$ref": "#/components/schemas/PlanId"
+          },
+          "lead_id": {
+            "$ref": "#/components/schemas/LeadId"
+          },
+          "strategy": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "$ref": "#/components/schemas/InputKind"
+                },
+                "target": {
+                  "$ref": "#/components/schemas/InputTarget"
+                },
+                "value": {
+                  "$ref": "#/components/schemas/InputValue"
+                },
+                "expect_state": {
+                  "$ref": "#/components/schemas/StateId"
+                }
+              },
+              "required": [
+                "kind",
+                "target"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "measurements_wanted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "instrument": {
+                  "type": "string",
+                  "enum": [
+                    "vision_question",
+                    "pixel_probe",
+                    "timing"
+                  ]
+                },
+                "question": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 4000
+                },
+                "at_step": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "instrument",
+                "question",
+                "at_step"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "plan_id",
+          "lead_id",
+          "strategy",
+          "steps",
+          "measurements_wanted"
         ],
         "additionalProperties": false
       },

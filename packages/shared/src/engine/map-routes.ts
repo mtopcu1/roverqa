@@ -8,16 +8,21 @@
 // lists go into engine-openapi.json.
 import { z } from 'zod';
 import { id, named } from '../common.js';
+import { JobId } from '../ids.js';
 import { MapSnapshot } from '../model/map.js';
 import { RouteEdgeBroken, ShortlistTarget } from '../model/steering.js';
 import { RPC_METHODS } from '../protocol.js';
 import type { EngineRouteDef } from '../route-def.js';
 import { Lead } from './lead.js';
 import { EngineId, openEnum } from './open.js';
-import { ENGINE_API_PREFIX } from './service.js';
+import { MapSnapshotV2, Targets } from './results.js';
+import { ENGINE_API_PREFIX, ENGINE_API_PREFIX_V2 } from './service.js';
 
 const e = (p: string) => `${ENGINE_API_PREFIX}${p}`;
 const project = id('project');
+
+/** Most targets one call may ask for. */
+export const ENGINE_MAX_TARGETS = 100;
 
 /** The engine's map of a project: the public MapSnapshot, plus the screen most sessions start on. */
 export const EngineMapState = named(
@@ -216,5 +221,43 @@ export const ENGINE_MAP_ROUTES = [
     params: z.object({ lead_id: EngineId }),
     body: DismissLeadRequest,
     response: Lead,
+  },
+] as const satisfies readonly EngineRouteDef[];
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Contract version 2: targets and the map snapshot by id. These routes stand beside the ones above.
+
+/** What a job could try next: at most `limit` targets, near `home_area` first when one is given. */
+export const TargetsRequest = named(
+  'TargetsRequest',
+  z.object({
+    project_id: project,
+    job_id: JobId,
+    home_area: z.string().min(1).max(300).optional(),
+    limit: z.number().int().min(1).max(ENGINE_MAX_TARGETS),
+  }),
+);
+export type TargetsRequest = z.infer<typeof TargetsRequest>;
+
+const e2 = (p: string) => `${ENGINE_API_PREFIX_V2}${p}`;
+
+export const ENGINE_MAP_ROUTES_V2 = [
+  {
+    method: 'post',
+    path: e2('/targets'),
+    operationId: 'engineTargets',
+    summary: 'The targets left for a job: an empty list when nothing is left, unknown when the engine cannot say',
+    tag: 'engine',
+    body: TargetsRequest,
+    response: Targets,
+  },
+  {
+    method: 'get',
+    path: e2('/map'),
+    operationId: 'engineMapSnapshotV2',
+    summary: "A project's map: screens, their states and the edges between states",
+    tag: 'engine',
+    query: z.object({ project_id: project }),
+    response: MapSnapshotV2,
   },
 ] as const satisfies readonly EngineRouteDef[];

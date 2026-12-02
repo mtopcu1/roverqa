@@ -20,15 +20,21 @@ import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { ActionFact } from './engine/action-fact.js';
 import { Lead } from './engine/lead.js';
+import { StreamRecord } from './engine/records.js';
+import { VerifyPlanV2 } from './engine/results.js';
 import { VerifyAssignment } from './engine/verify-plan.js';
 import { VerifyAttempt } from './engine/verify-report.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
+import { AppHealth } from './model/app-health.js';
 import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
 import { InfraError } from './model/infra.js';
+import { JobOutcome } from './model/job-outcome.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
 import {
+  Assignment,
+  AssignmentResult,
   ClaimRenewParams,
   ClaimRenewResult,
   ElementOutcome,
@@ -293,6 +299,21 @@ export const AgentMessage = named(
     durableMessage('repro.analysis', ReproAnalysisResult),
     /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
     message('repro.progress', ReproProgress),
+    /**
+     * The records (docs/reference/engine-contract.md#records), beside the frames above. Each is sent only to a
+     * control that lists it in `welcome.accepted_frames`.
+     * - `stream.record`: one record of a stream: an input, an act, a report, an attempt end, a gap, a rejected record.
+     * - `assignment.result`: what came of an assignment: the inputs that executed it, or a skip with a reason code.
+     * - `app.health`: a health check of the app instance the job uses, made by the agent.
+     * - `job.outcome`: how the job ended.
+     * - `assignment.request`: asks for the next assignment of a job. Not durable: an unanswered one is asked again
+     *   under a new `request_id`.
+     */
+    message('assignment.request', z.object({ request_id: z.string().min(1), job_id: id('job') })),
+    durableMessage('stream.record', z.object({ job_id: id('job'), record: StreamRecord })),
+    durableMessage('assignment.result', z.object({ job_id: id('job'), result: AssignmentResult })),
+    durableMessage('app.health', z.object({ job_id: id('job'), health: AppHealth })),
+    durableMessage('job.outcome', z.object({ job_id: id('job'), outcome: JobOutcome })),
     durableMessage('usage', z.object({ records: z.array(UsageRecord).min(1) })),
     durableMessage('account_limits', z.object({ sample: AccountLimitSample })),
     message('log', z.object({ level: LogLevel, message: z.string(), job_id: id('job').nullable() })),
@@ -429,6 +450,11 @@ export const JobAssignment = named(
      * job runs. Missing on other jobs; an agent that predates it rejects nothing and replays `repro` as before.
      */
     verify: VerifyAssignment.nullable().optional(),
+    /**
+     * Replay jobs of engine contract 2 only: the plan to run. The agent answers with the records of the attempt
+     * (`stream.record`, the last one an attempt end). Missing on other jobs; it stands beside `verify`.
+     */
+    plan: VerifyPlanV2.optional(),
   }),
 );
 export type JobAssignment = z.infer<typeof JobAssignment>;
@@ -485,6 +511,12 @@ export const ControlMessage = named(
     ),
     /** Switch vision endpoint (e.g. model change in the dashboard, or failover). Applies from the next call. */
     durableMessage('vision.update', z.object({ insight: VisionEndpoint, locate: VisionEndpoint.nullable() })),
+    /**
+     * Answer to `assignment.request`, under its `request_id`. No assignment: none is left for the job. Control offers
+     * a job the same assignment again until it has the `assignment.result` for it, so an offer lost with a connection
+     * is never an assignment without a result.
+     */
+    message('assignment.offer', z.object({ request_id: z.string().min(1), job_id: id('job'), assignment: Assignment.optional() })),
   ]),
   'Any frame control sends to an agent.',
 );
@@ -524,6 +556,27 @@ export const UnknownAgentFrame = z.looseObject({ ...base, seq: z.number().int().
 export type UnknownAgentFrame = z.infer<typeof UnknownAgentFrame>;
 
 /**
+ * The durable agent frames that carry records. They are kept apart from DURABLE_AGENT_MESSAGES, the frames every
+ * control of protocol 1 takes: a control lists a record frame in `welcome.accepted_frames` only once it handles it,
+ * so no record is ever acked and dropped by a control that merely knows its name.
+ */
+export const RECORD_AGENT_FRAMES = [
+  'stream.record',
+  'assignment.result',
+  'app.health',
+  'job.outcome',
+] as const satisfies readonly AgentMessageType[];
+export type RecordAgentFrame = (typeof RECORD_AGENT_FRAMES)[number];
+
+/**
+ * The frames that hand out assignments, beside the records. The agent asks with `assignment.request` and control
+ * answers with `assignment.offer` under the same `request_id`; they replace `steer.assign` and `steer.skip` (a skip
+ * is an `assignment.result` frame). The agent sends the request only to a control whose `welcome.accepted_frames`
+ * lists it (controlAccepts), and keeps to `steer.assign` otherwise.
+ */
+export const ASSIGNMENT_REQUEST_FRAME = 'assignment.request' satisfies AgentMessageType;
+
+/**
  * Durable agent frames added after protocol 1 shipped. An older control can't parse them and would close the
  * connection on every resend, so the agent sends one only when `welcome.accepted_frames` lists it, and drops any it
  * buffered for a control that doesn't. A control acks and drops a durable frame type it doesn't know (one a newer
@@ -532,12 +585,13 @@ export type UnknownAgentFrame = z.infer<typeof UnknownAgentFrame>;
 export const OPTIONAL_AGENT_FRAMES = [
   'action.fact',
   'verify.attempt',
-] as const satisfies readonly (typeof DURABLE_AGENT_MESSAGES)[number][];
+  ...RECORD_AGENT_FRAMES,
+] as const satisfies readonly AgentMessageType[];
 export type OptionalAgentFrame = (typeof OPTIONAL_AGENT_FRAMES)[number];
 
-/** Whether the agent may send durable frame `type` to a control whose welcome listed `accepted` (missing = none). */
+/** Whether the agent may send frame `type` (a durable one, or the assignment request) to a control whose welcome listed `accepted` (missing = none). */
 export function controlAccepts(type: string, accepted: readonly string[] | null | undefined): boolean {
-  if (!(OPTIONAL_AGENT_FRAMES as readonly string[]).includes(type)) return true;
+  if (type !== ASSIGNMENT_REQUEST_FRAME && !(OPTIONAL_AGENT_FRAMES as readonly string[]).includes(type)) return true;
   return accepted?.includes(type) ?? false;
 }
 

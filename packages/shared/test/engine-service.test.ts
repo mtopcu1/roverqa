@@ -22,8 +22,8 @@ import { engineFixture } from './helpers/engine.js';
 type Obj = Record<string, unknown>;
 
 describe('engine contract version (C8)', () => {
-  it('starts at 1 and supports what it says', () => {
-    expect(ENGINE_CONTRACT_VERSION).toBe(1);
+  it('is at 2 and supports what it says', () => {
+    expect(ENGINE_CONTRACT_VERSION).toBe(2);
     expect(SUPPORTED_ENGINE_CONTRACT_VERSIONS).toContain(ENGINE_CONTRACT_VERSION);
   });
 
