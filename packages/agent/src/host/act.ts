@@ -279,8 +279,8 @@ export class ActPipeline {
       });
     }
     const t = r.tries;
-    const skip = new Set(t?.retries.flatMap((x) => x.inputs.map((k) => t.inputs[k]!.at)) ?? []);
-    for (const x of t?.retries ?? []) this.retryFact(common, r, t!, x, x.inputs[0] === 0 && !first ? before : null, observations[0]);
+    const skip = new Set(t?.retries.flatMap((x) => x.inputs.flatMap((k) => t.inputs[k]?.at ?? [])) ?? []);
+    if (t) for (const x of t.retries) this.retryFact(common, r, t, x, x.inputs[0] === 0 && !first ? before : null, observations[0]);
     // The act begins at its first input: after retries that came first, on the screen right before that input.
     const k0 = t?.act[0] ?? 0;
     const actBefore = t && k0 > 0 ? this.inputShot(r, t, k0) : null;
@@ -310,21 +310,23 @@ export class ActPipeline {
     before: Shot | null,
     beforeObservationId: string | undefined,
   ): void {
-    const i = x.inputs[0]!;
-    const end = x.inputs.at(-1)! + 1;
-    const first = t.inputs[i]!;
+    const i = x.inputs[0];
+    const last = x.inputs.at(-1);
+    const first = i === undefined ? undefined : t.inputs[i];
+    if (i === undefined || last === undefined || !first) return;
+    const end = last + 1;
     const shot = before ?? this.inputShot(r, t, i);
     const after = this.inputShot(r, t, end);
     if (!shot || !after) return;
-    const done = x.inputs.every((k) => t.inputs[k]!.step.status === 'finished');
-    const endAt = end < t.inputs.length ? t.inputs[end]!.inputAt : r.inputAt;
+    const done = x.inputs.every((k) => t.inputs[k]?.step.status === 'finished');
+    const endAt = t.inputs[end]?.inputAt ?? r.inputAt;
     const settle: Settled =
       x.reason === 'no_reaction'
         ? this.noReaction(first.inputAt, endAt, after)
         : this.cameBack(first.inputAt, first.firstReactionAt, endAt, after);
     this.h.fact({
       ...common,
-      only: x.inputs.map((k) => t.inputs[k]!.at),
+      only: x.inputs.flatMap((k) => t.inputs[k]?.at ?? []),
       status: done ? 'ok' : 'failed',
       zero: first.inputAt,
       before: shot.ref,
@@ -368,9 +370,10 @@ export class ActPipeline {
    */
   private inputShot(r: ActRun, t: TryPlan, k: number): Shot | null {
     if (k >= t.inputs.length) return { png: r.after.png, ref: r.after.ref };
-    const png = t.inputs[k]!.before;
-    if (!png) return null;
-    const m = this.d.hands.maskActFrame(r.substeps, t.inputs[k]!.step.index, png);
+    const input = t.inputs[k];
+    const png = input?.before;
+    if (!input || !png) return null;
+    const m = this.d.hands.maskActFrame(r.substeps, input.step.index, png);
     const shot = { png: m.png, ref: imageRefFor(m.png, { masked: m.masked }) };
     this.d.store(shot);
     return shot;
@@ -408,9 +411,9 @@ export class ActPipeline {
     const k = plan.ignored;
     if (k !== null && !r.retried && r.change !== 'none' && this.graceMs > 0) {
       // The app ignored the first press for the whole wait; the second press on the same target worked.
-      const next = plan.inputs[k + 1]!;
-      const png = next.before;
-      if (png) {
+      const next = plan.inputs[k + 1];
+      const png = next?.before;
+      if (next && png) {
         const m = this.d.hands.maskActFrame(r.substeps, next.step.index, png);
         r.firstTry = { png: m.png, ref: imageRefFor(m.png, { masked: m.masked }), substeps: next.at };
         r.response = this.timing(r, 'second_click', null, true);

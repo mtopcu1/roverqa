@@ -69,9 +69,10 @@ export function matchInputs(each: readonly ObservedInput[], substeps: readonly S
   const steps = substeps.flatMap((s, at) => (at >= from && s.kind === 'action' && !NOT_INPUT.has(s.action_type ?? '') ? [{ s, at }] : []));
   if (steps.length !== each.length) return null;
   const out: InputFrame[] = [];
-  for (let i = 0; i < each.length; i++) {
-    const e = each[i]!;
-    const { s, at } = steps[i]!;
+  for (const [i, e] of each.entries()) {
+    const step = steps[i];
+    if (!step) return null;
+    const { s, at } = step;
     if (e.name !== null && e.name !== s.action_type) return null;
     out.push({ at, step: s, inputAt: e.inputAt, firstReactionAt: e.firstReactionAt, before: e.before });
   }
@@ -88,17 +89,19 @@ export function planTries(
   o: { instruction: string; graceMs: number; changed: (a: Buffer, b: Buffer) => boolean },
 ): TryPlan {
   const n = inputs.length;
-  const frame = (k: number) => (k < n ? inputs[k]!.before : after);
+  const frame = (k: number) => (k < n ? (inputs[k]?.before ?? null) : after);
   const memo = new Map<string, boolean | null>();
   /** Same screen before input `i` and before input `k` (k = n: after the act)? null = can't tell. */
   const same = (i: number, k: number): boolean | null => {
     const key = `${i}:${k}`;
-    if (!memo.has(key)) {
+    let v = memo.get(key);
+    if (v === undefined) {
       const a = frame(i);
       const b = frame(k);
-      memo.set(key, a && b ? !o.changed(a, b) : null);
+      v = a && b ? !o.changed(a, b) : null;
+      memo.set(key, v);
     }
-    return memo.get(key)!;
+    return v;
   };
   const retried = new Set<number>();
   const retries: RetryTry[] = [];
@@ -125,9 +128,9 @@ export function planTries(
 
   // The same target pressed twice in a row: a signal; the first is a retry when it changed nothing before the second.
   for (let i = 0; i < n - 1; i++) {
-    const a = inputs[i]!;
-    const b = inputs[i + 1]!;
-    if (!PRESS.has(a.step.action_type ?? '') || !PRESS.has(b.step.action_type ?? '') || !sameTarget(a.step, b.step)) continue;
+    const a = inputs[i];
+    const b = inputs[i + 1];
+    if (!a || !b || !PRESS.has(a.step.action_type ?? '') || !PRESS.has(b.step.action_type ?? '') || !sameTarget(a.step, b.step)) continue;
     if (repeatAsked) continue;
     signals.add('repeated_input');
     if (retried.has(i) || same(i, i + 1) !== true) continue;
@@ -136,7 +139,7 @@ export function planTries(
     retries.push({ inputs: [i], reason: 'no_reaction' });
     if (ignored === null && b.inputAt - a.inputAt >= o.graceMs) ignored = i;
   }
-  retries.sort((x, y) => x.inputs[0]! - y.inputs[0]!);
+  retries.sort((x, y) => (x.inputs[0] ?? 0) - (y.inputs[0] ?? 0));
   const act = inputs.map((_, k) => k).filter((k) => !retried.has(k));
   // The act keeps at least its last input: a plan that retries everything is no plan.
   if (act.length === 0) return { inputs, retries: [], act: inputs.map((_, k) => k), signals: [...signals], ignored: null };

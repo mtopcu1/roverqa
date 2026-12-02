@@ -105,15 +105,16 @@ export function missionClauses(goal: string): string[] {
 export function placesOf(clause: string): string[][] {
   const { text } = protectQuotes(clause);
   const m = text.match(/\b(?:in|on|from|within|across|under)\s+(.+)$/i);
-  if (!m) return [];
-  const tail = m[1]!.split(/\b(?:that|which|where|whether|if|after|when|because|once|until)\b/i)[0]!;
+  const rest = m?.[1];
+  if (!rest) return [];
+  const tail = rest.split(/\b(?:that|which|where|whether|if|after|when|because|once|until)\b/i)[0] ?? '';
   return tail
     .split(/\s*(?:,|&|\band\b|\bor\b|\bas well as\b|\bnor\b)\s*/i)
     .map((part) => {
       const ws = words(part.replace(/\uE000\d+\uE000/g, ' ')).filter(
         (w) => !STOP.has(w) && !/^(?:in|on|from|within|across|under)$/.test(w),
       );
-      while (ws.length > 1 && CONTAINER.has(ws.at(-1)!)) ws.pop();
+      while (ws.length > 1 && CONTAINER.has(ws.at(-1) ?? '')) ws.pop();
       return ws.slice(-3);
     })
     .filter((ws) => ws.length > 0);
