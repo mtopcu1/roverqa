@@ -34,6 +34,25 @@ export interface LastObservation {
   atCapture: AtCapture;
 }
 
+/** The description of a screen nobody described (no observation yet). */
+export function emptyDescription(): ScreenDescription {
+  return {
+    app_area: 'unknown',
+    screen_kind: 'other',
+    title: null,
+    nav_selected: null,
+    overlay: null,
+    regions: [],
+    primary_controls: [],
+    anomalies: [],
+    scrollable: { vertical: false, horizontal: false },
+    more_content: { below: false, right: false },
+    elements: [],
+    counters: [],
+    occlusions: [],
+  };
+}
+
 /** One observed screenshot. `unchanged`: the description was reused from the last screen. */
 export interface ObserveResult {
   observation: ScreenObservation;

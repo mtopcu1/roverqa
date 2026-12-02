@@ -600,6 +600,7 @@ function sessionContextOf(a: JobAssignment, sessionId: string, agentId: string |
     credentials: a.credentials,
     vocabulary: a.briefing.vocabulary,
     mode: a.briefing.mode,
+    missionGoal: a.briefing.mission_goal,
     cost: a.vision.cost,
     timeouts: a.timeouts,
     brain: a.brain,

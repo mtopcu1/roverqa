@@ -41,7 +41,8 @@ import { identityKey, projectKeyContext } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import { ActPipeline, type ActRun, type ActTimeouts, type CheapCheck } from './act.js';
 import { type ControlLink, discoveryFacts } from './link.js';
-import { type LastObservation, type ObserveResult, Observer } from './observer.js';
+import { MissionCheck } from './mission-check.js';
+import { emptyDescription, type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { actStatus, neverActed, stepResult } from './refused.js';
 import { type Here, SteeringLoop } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
@@ -50,24 +51,6 @@ import { SuspectFlow, SuspectReporter } from './suspects.js';
 type Location = McpToolOutput<'look'>['location'];
 type ScreenView = McpToolOutput<'look'>;
 type AtCapture = Step['screen_at_capture'];
-
-function emptyDescription(): ScreenDescription {
-  return {
-    app_area: 'unknown',
-    screen_kind: 'other',
-    title: null,
-    nav_selected: null,
-    overlay: null,
-    regions: [],
-    primary_controls: [],
-    anomalies: [],
-    scrollable: { vertical: false, horizontal: false },
-    more_content: { below: false, right: false },
-    elements: [],
-    counters: [],
-    occlusions: [],
-  };
-}
 
 /** Hover pre-checks per screen arrival (each costs one locate call). */
 export const HOVER_PROBES_PER_SCREEN = 3;
@@ -105,6 +88,8 @@ export interface SessionContext {
   credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
+  /** The mission's goal (mission mode): its checklist is checked at done() (mission-check.ts). */
+  missionGoal?: string | null;
   cost: VisionCostPolicy;
   /** `grace_ms` missing = no grace period (the second click follows the first after-screenshot at once). */
   timeouts: ActTimeouts;
@@ -136,6 +121,7 @@ export class SessionHost {
   private stopRequested = false;
   /** Set when the brain called done(). */
   doneResult: McpToolInput<'done'> | null = null;
+  readonly mission: MissionCheck;
   /** Tool calls handled (for the continuation loop's idle detection and the heartbeat). */
   toolCalls = 0;
   private busy: Promise<unknown> = Promise.resolve();
@@ -166,6 +152,7 @@ export class SessionHost {
     private readonly now: () => number = Date.now,
   ) {
     this.steps = new StepRecorder(ctx);
+    this.mission = new MissionCheck(ctx, (name) => this.count(name));
     this.observer = new Observer({
       ctx,
       vision,
@@ -212,6 +199,7 @@ export class SessionHost {
       steps: this.steps,
       planShots: (draft, mapped, refHash, offset) => this.observer.planShots(draft, mapped, refHash, offset),
       facts: discoveryFacts(this.link, ctx),
+      ...(ctx.log ? { log: ctx.log } : {}),
     });
   }
 
@@ -325,8 +313,7 @@ export class SessionHost {
       case 'done':
         // Mission mode only: discovery ends on its timespan or a stop, never because the brain feels done.
         if (this.ctx.mode !== 'mission') return { acknowledged: false };
-        this.doneResult = args as McpToolInput<'done'>;
-        return { acknowledged: true };
+        return this.mission.done(args as McpToolInput<'done'>, (r) => (this.doneResult = r));
     }
   }
 
@@ -484,6 +471,7 @@ export class SessionHost {
         error: null,
       },
     );
+    this.mission.note(this.observer.last);
     return this.view(o, draft.seq);
   }
 
@@ -597,6 +585,10 @@ export class SessionHost {
       result,
     );
     this.actPipeline.fact(draft.id, r, { instruction, browser }, before, outcomeClass, [prevObs?.id, o?.observation.id]);
+    this.mission.note(
+      this.observer.last,
+      tool === 'act' ? { instruction, ok: r.outcome.status !== 'failed' && !r.outcome.infra && outcomeClass !== 'inert' } : undefined,
+    );
     this.recordAct(draft.id, instruction, r, before, verification, prevObs, o?.location.screen_id ?? run.cheapCheck?.screenId ?? null);
     this.steering.renewClaim();
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
@@ -983,6 +975,7 @@ export class SessionHost {
         after: { png: shot.png, ref: shot.ref },
         screenId: o.location.screen_id,
       });
+    this.mission.note(this.observer.last);
     return this.view(o, draft.seq);
   }
 

@@ -3,7 +3,7 @@
 // false positives cost the brain one retry with a hint.
 
 /** Verbs that start a new interaction. */
-const ACTION_VERBS =
+export const ACTION_VERBS =
   'click|tap|press|open|go|navigate|visit|select|choose|pick|type|enter|fill|input|write|clear|check|uncheck|tick|toggle|switch|enable|disable|submit|save|delete|remove|add|create|edit|change|rename|drag|drop|hover|scroll|search|close|dismiss|cancel|confirm|log|sign|expand|collapse|upload|set|mark|sort|filter|invite|assign|move|find|return|use';
 
 /** A second clause that only finishes the first interaction (submit, confirm, pick from the opened list). */
@@ -72,12 +72,12 @@ export function checkSingleGoal(instruction: string): GoalCheck {
   const listItems = maskQuotes(instruction).match(LIST_ITEM)?.length ?? 0;
   const clauses = actionClauses(instruction);
   const extra = clauses.slice(1);
-  const ok = listItems < 2 && (extra.length === 0 || (extra.length === 1 && FOLLOW_UP.test(extra[0]!)));
+  const ok = listItems < 2 && (extra.length === 0 || (extra.length === 1 && FOLLOW_UP.test(extra[0] ?? '')));
   return {
     ok,
     clauses,
     hint: ok
       ? null
-      : `Rejected: this act() has ${Math.max(clauses.length, listItems)} goals. Send ONE interaction plus its immediate follow-up per act() (e.g. "type 'abc' into Title and click Save"), then decide the next step from the result. Start with: "${instruction.split(SEQUENCE)[0]!.split(/,\s*/)[0]!.trim()}".`,
+      : `Rejected: this act() has ${Math.max(clauses.length, listItems)} goals. Send ONE interaction plus its immediate follow-up per act() (e.g. "type 'abc' into Title and click Save"), then decide the next step from the result. Start with: "${(instruction.split(SEQUENCE)[0] ?? '').split(/,\s*/)[0]?.trim() ?? ''}".`,
   };
 }

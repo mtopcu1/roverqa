@@ -25,9 +25,10 @@ export interface ActOptions {
   deepLocate?: boolean;
   /**
    * Called right before each input of the act reaches the page (after its locate), and the input waits for it: the
-   * hands start watching the screen here (hands/reaction.ts). Ports that can't tell ignore it.
+   * hands start watching the screen here (hands/reaction.ts). `name`: the device action ("Tap", "Input", ...), so the
+   * hands can match each input to its sub-step. Ports that can't tell ignore it.
    */
-  onInput?: () => Promise<void>;
+  onInput?: (name?: string) => Promise<void>;
 }
 
 export interface LocateOptions {
