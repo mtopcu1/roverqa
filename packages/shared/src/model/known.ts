@@ -94,35 +94,38 @@ function causeDepth(u: Unknown): number {
   return depth;
 }
 
-/** The fields of an unknown, for a record that is an unknown plus fields of its own. Check it with `unknownRules`. */
-export const unknownShape = {
-  known: z.literal(false),
-  reason: UnknownReason,
-  detail: z.string().max(UNKNOWN_DETAIL_MAX).optional(),
-  infra: UnknownInfra.optional(),
-  get cause(): z.ZodOptional<z.ZodType<Unknown>> {
-    return Unknown.optional();
-  },
-  value: absent(),
-  confidence: absent(),
-  source: absent(),
-};
-
-/** The rules of an unknown beyond its fields: infra details exactly for the reason `infra`, and a chain with an end. */
-export function unknownRules(u: Pick<Unknown, 'reason' | 'infra' | 'cause'>, ctx: z.RefinementCtx): void {
+/** The rule of an unknown beyond its fields: infra details exactly for the reason `infra`. */
+export function unknownRules(u: Pick<Unknown, 'reason' | 'infra'>, ctx: z.RefinementCtx): void {
   if (u.reason === 'infra' && !u.infra)
     ctx.addIssue({ code: 'custom', message: 'an infra unknown names the service and how it failed', path: ['infra'] });
   if (u.reason !== 'infra' && u.infra)
     ctx.addIssue({ code: 'custom', message: 'infra details belong to the reason infra only', path: ['infra'] });
-  if (causeDepth({ known: false, ...u }) > MAX_CAUSE_DEPTH)
-    ctx.addIssue({ code: 'custom', message: `a chain of causes holds at most ${MAX_CAUSE_DEPTH} unknowns`, path: ['cause'] });
 }
 
-export const Unknown: z.ZodType<Unknown> = named(
-  'Unknown',
-  z.object(unknownShape).superRefine(unknownRules),
-  'A value nobody knows, and why',
-);
+const unknownObject = (cause: z.ZodOptional<z.ZodType<Unknown>>) =>
+  z
+    .object({
+      known: z.literal(false),
+      reason: UnknownReason,
+      detail: z.string().max(UNKNOWN_DETAIL_MAX).optional(),
+      infra: UnknownInfra.optional(),
+      cause,
+      value: absent(),
+      confidence: absent(),
+      source: absent(),
+    })
+    .superRefine(unknownRules);
+
+// The chain of causes is a fixed number of levels, not a schema that contains itself: a chain that is too long is
+// refused at its last allowed level, without reading (or recursing into) the rest of it.
+const END_OF_CHAIN = z.never({ error: `a chain of causes holds at most ${MAX_CAUSE_DEPTH} unknowns` }).optional();
+let causeLevel = unknownObject(END_OF_CHAIN);
+for (let level = 1; level < MAX_CAUSE_DEPTH; level++) causeLevel = unknownObject(causeLevel.optional());
+const UnknownObject = named('Unknown', unknownObject(causeLevel.optional()), 'A value nobody knows, and why');
+
+export const Unknown: z.ZodType<Unknown> = UnknownObject;
+/** The fields of an unknown, for a record that is an unknown plus fields of its own. Check it with `unknownRules`. */
+export const unknownShape = UnknownObject.shape;
 
 /**
  * The schema of a `Known<T>` for a value schema: `Known(z.boolean())`. Nothing but the two shapes parses: no null, no
@@ -140,7 +143,7 @@ function knownSchema(value: z.ZodType): z.ZodType {
     infra: absent(),
     cause: absent(),
   });
-  return z.discriminatedUnion('known', [KnownValue, z.object(unknownShape).superRefine(unknownRules)]);
+  return z.discriminatedUnion('known', [KnownValue, UnknownObject]);
 }
 /** `Known(schema)`: the schema of a value that may be unknown. The type of what it parses is `Known<T>`. */
 export const Known = knownSchema;
@@ -152,14 +155,20 @@ export function known<T>(value: T, confidence: number, source: string): KnownVal
   return { known: true, value, confidence, source };
 }
 
-/** An unknown with a reason. An `infra` unknown is built with `infraUnknown`. */
+/** A detail that fits a record: text for people may be cut, it decides nothing (I4). */
+const fit = (detail: string) => (detail.length > UNKNOWN_DETAIL_MAX ? `${detail.slice(0, UNKNOWN_DETAIL_MAX - 3)}...` : detail);
+
+/** An unknown with a reason. An `infra` unknown is built with `infraUnknown`. A detail that is too long is cut. */
 export function unknown(reason: Exclude<UnknownReason, 'infra'>, detail?: string): Unknown {
-  return detail === undefined ? { known: false, reason } : { known: false, reason, detail };
+  return detail === undefined ? { known: false, reason } : { known: false, reason, detail: fit(detail) };
 }
 
-/** An unknown because a named service failed. */
+/** An unknown because a named service failed. Throws on a service or kind the schema would refuse. */
 export function infraUnknown(infra: UnknownInfra, detail?: string): Unknown {
-  return detail === undefined ? { known: false, reason: 'infra', infra } : { known: false, reason: 'infra', detail, infra };
+  const checked = UnknownInfra.parse(infra);
+  return detail === undefined
+    ? { known: false, reason: 'infra', infra: checked }
+    : { known: false, reason: 'infra', detail: fit(detail), infra: checked };
 }
 
 export function isUnknown<T>(k: Known<T>): k is Unknown {
@@ -210,60 +219,87 @@ export interface ContractProblem {
 }
 
 const NULLABLE = 'accepts null: a value that may be missing is a Known<T>';
+const UNTYPED = 'accepts anything, null included: give it a schema or list the path as opaque';
+const DEFAULT = 'turns a missing or invalid value into a value: an unknown must stay an unknown';
+/** Deeper than any record: stops a schema that builds a new copy of itself on every visit. */
+const MAX_WALK_DEPTH = 64;
 
 /**
  * Walks a schema and lists every field that breaks I1 or the schema side of I2:
  * - `nullable`: the field accepts null. A value that may be missing is a `Known<T>`.
- * - `default`: the field turns a missing or invalid value into a value (a default, a fallback).
- * - `untyped`: the field accepts anything, null included. Name the paths that are meant to (a raw payload kept as it
- *   arrived) in `opaque`.
+ * - `default`: the field turns a missing or invalid value into a value (a default, a fallback, a coercion).
+ * - `untyped`: the field accepts anything, null included (any, unknown, a custom check, a preprocess step, the extra
+ *   keys of a loose object). Name the paths that are meant to (a raw payload kept as it arrived) in `opaque`; the
+ *   extra keys of a loose object are the path `<object>{}`.
+ * It reads what a schema accepts, not what a transform function returns: a transform that answers null is not seen.
  */
-export function fieldProblems(schema: z.core.$ZodType, opts: { opaque?: readonly string[] } = {}): ContractProblem[] {
+export function fieldProblems(schema: z.ZodType, opts: { opaque?: readonly string[] } = {}): ContractProblem[] {
   const out: ContractProblem[] = [];
   const add = (path: string, rule: ContractProblem['rule'], problem: string) => {
     if (!out.some((p) => p.path === path && p.rule === rule)) out.push({ path, rule, problem });
   };
+  const untyped = (path: string) => {
+    if (!opts.opaque?.includes(path)) add(path, 'untyped', UNTYPED);
+  };
   const open = new Set<z.core.$ZodType>();
-  const walk = (s: z.core.$ZodType, path: string): void => {
+  const walk = (s: z.core.$ZodType, path: string, depth: number): void => {
     // A schema that contains itself is walked once per branch; its inner copy would only repeat the same findings.
-    if (open.has(s)) return;
+    if (open.has(s) || depth > MAX_WALK_DEPTH) return;
     open.add(s);
+    const next = (inner: z.core.$ZodType, at = path) => walk(inner, at, depth + 1);
     if (s instanceof z.ZodNullable) {
       add(path, 'nullable', NULLABLE);
-      walk(s.def.innerType, path);
+      next(s.def.innerType);
     } else if (s instanceof z.ZodNull) add(path, 'nullable', NULLABLE);
     else if (s instanceof z.ZodLiteral) {
       if (s.def.values.some((v) => v === null)) add(path, 'nullable', NULLABLE);
     } else if (s instanceof z.ZodDefault || s instanceof z.ZodPrefault || s instanceof z.ZodCatch) {
-      add(path, 'default', 'turns a missing or invalid value into a value: an unknown must stay an unknown');
-      walk(s.def.innerType, path);
-    } else if (s instanceof z.ZodAny || s instanceof z.ZodUnknown) {
-      if (!opts.opaque?.includes(path))
-        add(path, 'untyped', 'accepts anything, null included: give it a schema or list the path as opaque');
-    } else if (s instanceof z.ZodOptional || s instanceof z.ZodNonOptional || s instanceof z.ZodReadonly || s instanceof z.ZodPromise)
-      walk(s.def.innerType, path);
+      add(path, 'default', DEFAULT);
+      next(s.def.innerType);
+    } else if (s instanceof z.ZodAny || s instanceof z.ZodUnknown || s instanceof z.ZodCustom || s instanceof z.ZodTransform) untyped(path);
+    else if (
+      s instanceof z.ZodOptional ||
+      s instanceof z.ZodExactOptional ||
+      s instanceof z.ZodNonOptional ||
+      s instanceof z.ZodReadonly ||
+      s instanceof z.ZodPromise
+    )
+      next(s.def.innerType);
     else if (s instanceof z.ZodPipe) {
-      walk(s.def.in, path);
-      walk(s.def.out, path);
-    } else if (s instanceof z.ZodLazy) walk(s.def.getter(), path);
-    else if (s instanceof z.ZodArray) walk(s.def.element, `${path}[]`);
-    else if (s instanceof z.ZodSet) walk(s.def.valueType, `${path}[]`);
+      // `schema.transform(fn)` is a pipe into a transform: what it accepts is its input side. A pipe that starts
+      // with a transform (a preprocess step) accepts anything.
+      next(s.def.in);
+      if (!(s.def.out instanceof z.ZodTransform)) next(s.def.out);
+    } else if (s instanceof z.ZodLazy) next(s.def.getter());
+    else if (s instanceof z.ZodArray) next(s.def.element, `${path}[]`);
+    else if (s instanceof z.ZodSet) next(s.def.valueType, `${path}[]`);
     else if (s instanceof z.ZodTuple) {
-      for (const [i, item] of s.def.items.entries()) walk(item, `${path}[${i}]`);
-      if (s.def.rest) walk(s.def.rest, `${path}[]`);
-    } else if (s instanceof z.ZodRecord || s instanceof z.ZodMap) walk(s.def.valueType, `${path}{}`);
-    else if (s instanceof z.ZodUnion) for (const option of s.def.options) walk(option, path);
+      for (const [i, item] of s.def.items.entries()) next(item, `${path}[${i}]`);
+      if (s.def.rest) next(s.def.rest, `${path}[]`);
+    } else if (s instanceof z.ZodRecord) next(s.def.valueType, `${path}{}`);
+    else if (s instanceof z.ZodMap) {
+      next(s.def.keyType, `${path}{key}`);
+      next(s.def.valueType, `${path}{}`);
+    } else if (s instanceof z.ZodUnion) for (const option of s.def.options) next(option);
     else if (s instanceof z.ZodIntersection) {
-      walk(s.def.left, path);
-      walk(s.def.right, path);
+      next(s.def.left);
+      next(s.def.right);
     } else if (s instanceof z.ZodObject) {
-      for (const [key, field] of Object.entries(s.def.shape)) walk(field, path === '' ? key : `${path}.${key}`);
-      if (s.def.catchall) walk(s.def.catchall, `${path}{}`);
-    }
-    // Anything else (scalars, enums, never, transforms, custom checks) holds no field of its own.
+      for (const [key, field] of Object.entries(s.def.shape)) next(field, path === '' ? key : `${path}.${key}`);
+      if (s.def.catchall) next(s.def.catchall, `${path}{}`);
+    } else if (
+      (s instanceof z.ZodNumber ||
+        s instanceof z.ZodString ||
+        s instanceof z.ZodBoolean ||
+        s instanceof z.ZodBigInt ||
+        s instanceof z.ZodDate) &&
+      s.def.coerce
+    )
+      add(path, 'default', DEFAULT);
+    // Anything else (scalars, enums, never) holds no field of its own.
     open.delete(s);
   };
-  walk(schema, '');
+  walk(schema, '', 0);
   return out;
 }
 
@@ -305,9 +341,17 @@ function walkValue(v: unknown, path: Key[], visit: (v: Record<string, unknown>, 
   }
 }
 
+/** One unknown per reason, and one passed on from another: a schema must hand each of them through as it is. */
+const PROBES: readonly Unknown[] = [
+  ...UNKNOWN_REASONS.filter((r) => r !== 'infra').map((r) => unknown(r, 'contract test')),
+  infraUnknown({ service: 'contract_test', kind: 'outage' }, 'contract test'),
+  passOn(infraUnknown({ service: 'contract_test', kind: 'budget' }), 'evidence_missing', 'contract test'),
+];
+
 /**
  * Proves I2 on a schema with one valid sample that holds at least one known value. For every known value in the
- * sample it parses the sample again with that value replaced by an unknown, and then left out:
+ * sample it parses the sample again with that value replaced by an unknown (one per reason, one with a cause), and
+ * then left out:
  * - `unknown_refused`: the schema takes a known value there but refuses an unknown.
  * - `unknown_changed`: the unknown came out different (rewritten, or given a value).
  * - `missing_filled`: a missing or null field came out with a value.
@@ -332,12 +376,18 @@ export function unknownProblems(schema: z.ZodType, sample: unknown): ContractPro
   };
   for (const path of unknownAt)
     if (!same(at(base.data, path), at(sample, path))) add(path, 'unknown_changed', 'an unknown in the sample came out different');
-  const probe: Unknown = { known: false, reason: 'not_read', detail: 'contract test' };
   for (const path of knownAt) {
-    const swapped = schema.safeParse(withAt(sample, path, probe));
-    if (!swapped.success)
-      add(path, 'unknown_refused', `takes a known value but refuses an unknown: ${swapped.error.issues[0]?.message ?? ''}`);
-    else if (!same(at(swapped.data, path), probe)) add(path, 'unknown_changed', 'an unknown went in and came out different');
+    for (const probe of PROBES) {
+      const swapped = schema.safeParse(withAt(sample, path, probe));
+      if (!swapped.success)
+        add(
+          path,
+          'unknown_refused',
+          `takes a known value but refuses an unknown (${probe.reason}): ${swapped.error.issues[0]?.message ?? ''}`,
+        );
+      else if (!same(at(swapped.data, path), probe))
+        add(path, 'unknown_changed', `an unknown (${probe.reason}) went in and came out different`);
+    }
     const inArray = typeof path.at(-1) === 'number';
     for (const variant of inArray ? [withAt(sample, path, null)] : [withAt(sample, path, undefined, true), withAt(sample, path, null)]) {
       const parsed = schema.safeParse(variant);
@@ -352,9 +402,9 @@ export function unknownProblems(schema: z.ZodType, sample: unknown): ContractPro
  * `answer` is what a consumer returned for an input that held `from`: an unknown, or a record shaped like one.
  */
 export function keepsFirstCause(answer: unknown, from: Unknown): boolean {
-  if (!isRecord(answer) || answer.known !== false || typeof answer.reason !== 'string') return false;
-  let end = answer;
-  for (let depth = 0; isRecord(end.cause) && depth <= MAX_CAUSE_DEPTH; depth++) end = end.cause;
+  const parsed = Unknown.safeParse(answer);
+  if (!parsed.success) return false;
+  const end = firstCause(parsed.data);
   const first = firstCause(from);
   return end.reason === first.reason && same(end.infra, first.infra);
 }
@@ -373,13 +423,25 @@ function mapDetails(v: unknown, fn: (detail: string) => string | undefined): unk
   return copy;
 }
 
+/** Throws on an answer the kit cannot compare by value (a function, a Map, a Set, a class instance). */
+function plain(v: unknown, where = 'answer'): void {
+  if (Array.isArray(v)) for (const [i, item] of v.entries()) plain(item, `${where}[${i}]`);
+  else if (typeof v === 'function') throw new TypeError(`${where} is a function: the kit compares plain records`);
+  else if (typeof v === 'object' && v !== null) {
+    const proto: unknown = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) throw new TypeError(`${where} is not a plain record: the kit compares plain records`);
+    for (const [k, item] of Object.entries(v)) plain(item, `${where}.${k}`);
+  }
+}
+
 /**
  * I4: does `consumer` decide anything by a `detail` text? Runs it on `input`, on `input` with every detail replaced
  * by other text, and on `input` without details, and compares the three answers with their own details left out.
- * Throws when `input` holds no detail, because then nothing was proved.
+ * The consumer may be async. Throws when `input` holds no detail, because then nothing was proved, and when an answer
+ * is not a plain record (it could not be compared).
  */
-export function branchesOnDetail<I>(consumer: (input: I) => unknown, input: I): boolean;
-export function branchesOnDetail(consumer: (input: unknown) => unknown, input: unknown): boolean {
+export async function branchesOnDetail<I>(consumer: (input: I) => unknown, input: I): Promise<boolean>;
+export async function branchesOnDetail(consumer: (input: unknown) => unknown, input: unknown): Promise<boolean> {
   let details = 0;
   mapDetails(input, (d) => {
     details++;
@@ -387,8 +449,13 @@ export function branchesOnDetail(consumer: (input: unknown) => unknown, input: u
   });
   if (details === 0) throw new Error('the input holds no detail text, so it cannot show whether the consumer reads one');
   const strip = (v: unknown) => mapDetails(v, () => undefined);
-  const answer = strip(consumer(input));
-  const reworded = strip(consumer(mapDetails(input, (d) => `${[...d].reverse().join('')} (reworded)`)));
-  const bare = strip(consumer(strip(input)));
+  const run = async (given: unknown) => {
+    const answer: unknown = await consumer(given);
+    plain(answer);
+    return strip(answer);
+  };
+  const answer = await run(input);
+  const reworded = await run(mapDetails(input, (d) => `${[...d].reverse().join('')} (reworded)`));
+  const bare = await run(strip(input));
   return !same(answer, reworded) || !same(answer, bare);
 }

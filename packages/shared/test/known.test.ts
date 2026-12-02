@@ -7,13 +7,17 @@ import {
   ActId,
   AppInstanceId,
   AssignmentId,
+  AttemptId,
   ElementId,
   FrameHash,
   InputId,
   JobId,
   LeadId,
+  MeasurementId,
   newRecordId,
+  PlanId,
   RECORD_ID_PREFIX,
+  ReportId,
   ScreenId,
   StateId,
   StreamId,
@@ -164,6 +168,17 @@ describe('the reason of an unknown comes from one closed list', () => {
       n === 0 ? unknown('not_read') : { known: false, reason: 'evidence_missing', cause: chain(n - 1) };
     expect(ok(Unknown, chain(MAX_CAUSE_DEPTH))).toBe(true);
     expect(ok(Unknown, chain(MAX_CAUSE_DEPTH + 1))).toBe(false);
+    expect(ok(KnownFlag, chain(MAX_CAUSE_DEPTH + 1))).toBe(false);
+  });
+
+  it('a very long chain is refused at once, without reading all of it', () => {
+    let deep: Unknown = unknown('not_read');
+    for (let i = 0; i < 5_000; i++) deep = { known: false, reason: 'evidence_missing', cause: deep };
+    const started = performance.now();
+    const result = Unknown.safeParse(deep);
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.length).toBe(1);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -185,6 +200,14 @@ describe('building and passing on', () => {
     });
     // @ts-expect-error an infra unknown is built with infraUnknown, which takes the service and kind
     unknown('infra');
+  });
+
+  it('a builder never makes an unknown its schema refuses: a long detail is cut, a wrong service throws', () => {
+    const long = 'x'.repeat(5_000);
+    expect(ok(Unknown, unknown('not_read', long))).toBe(true);
+    expect(ok(Unknown, infraUnknown({ service: 'vision', kind: 'outage' }, long))).toBe(true);
+    expect(ok(Unknown, passOn(unknown('not_read'), 'evidence_missing', long))).toBe(true);
+    expect(() => infraUnknown({ service: '', kind: 'outage' })).toThrow();
   });
 
   it('a known value cannot be built with a confidence outside 0 to 1', () => {
@@ -245,6 +268,10 @@ describe('id types', () => {
       expect(made.startsWith(`${RECORD_ID_PREFIX[kind]}_`)).toBe(true);
       expect(schema.parse(made)).toBe(made);
     }
+    expect(ReportId.parse(newRecordId('report'))).toMatch(/^rpt_/);
+    expect(MeasurementId.parse(newRecordId('measurement'))).toMatch(/^mes_/);
+    expect(AttemptId.parse(newRecordId('attempt'))).toMatch(/^att_/);
+    expect(ok(ReportId, newRecordId('input'))).toBe(false);
     expect(ok(InputId, newRecordId('act'))).toBe(false);
     expect(ok(ActId, newRecordId('input'))).toBe(false);
     expect(ok(StreamId, 'stream-1')).toBe(false);
@@ -253,7 +280,7 @@ describe('id types', () => {
   });
 
   it('ids the engine owns are opaque: any id-shaped string, never empty', () => {
-    for (const schema of [ElementId, ScreenId, StateId, LeadId]) {
+    for (const schema of [ElementId, ScreenId, StateId, LeadId, PlanId, MeasurementId, AttemptId]) {
       expect(ok(schema, 'e:12.a-b_c')).toBe(true);
       expect(ok(schema, 'led_01JD0000000000000000000000')).toBe(true);
       expect(ok(schema, '')).toBe(false);

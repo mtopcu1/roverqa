@@ -84,6 +84,32 @@ describe('the kit walks any schema and fails on a nullable field (I1)', () => {
     expect(rules(Rejected, { opaque: ['raw', 'extra'] })).toEqual([]);
   });
 
+  it('finds a nullable field behind an exact-optional wrapper', () => {
+    expect(rules(z.object({ a: z.string().nullable().exactOptional() }))).toEqual(['a: nullable']);
+  });
+
+  it('finds a field that coerces, because null then comes out as a value (I2)', () => {
+    const Coercing = z.object({ n: z.coerce.number(), b: z.coerce.boolean(), s: z.coerce.string(), plain: z.number() });
+    expect(rules(Coercing)).toEqual(['n: default', 'b: default', 's: default']);
+  });
+
+  it('finds a field that accepts anything through a custom check or a preprocess step', () => {
+    const Loose = z.object({
+      custom: z.custom<string>(),
+      pre: z.preprocess((v) => v ?? 'x', z.string()),
+      fine: z.string().transform((v) => v.length),
+      refined: z.string().refine((v) => v.length > 0),
+    });
+    expect(rules(Loose)).toEqual(['custom: untyped', 'pre: untyped']);
+    expect(rules(z.looseObject({ a: z.string() }))).toEqual(['{}: untyped']);
+    expect(rules(z.looseObject({ a: z.string() }), { opaque: ['{}'] })).toEqual([]);
+  });
+
+  it('a schema that builds a new copy of itself on every visit still ends', () => {
+    const node = (): z.ZodType => z.object({ name: z.string().nullable(), kids: z.array(z.lazy(node)) });
+    expect([...new Set(rules(node()).map((r) => r.replace(/kids\[\]\./g, '')))]).toEqual(['name: nullable']);
+  });
+
   it('a schema that refers to itself is walked once', () => {
     const Tree: z.ZodType = z.object({
       name: z.string().nullable(),
@@ -132,6 +158,29 @@ describe('the kit proves that an unknown survives a schema unchanged (I2)', () =
     ]);
   });
 
+  it('finds a schema that drops the cause or the service of an unknown', () => {
+    const OwnUnknown = z.object({
+      known: z.literal(false),
+      reason: z.enum(['not_read', 'evidence_missing', 'infra']),
+      detail: z.string().optional(),
+    });
+    const OwnKnown = z.object({ known: z.literal(true), value: z.boolean(), confidence: z.number(), source: z.string() });
+    const Lossy = z.object({ located: z.discriminatedUnion('known', [OwnKnown, OwnUnknown]) });
+    expect(unknownProblems(Lossy, { located: known(true, 1, 'reader') }).map((p) => `${p.path}: ${p.rule}`)).toEqual([
+      'located: unknown_refused',
+      'located: unknown_changed',
+    ]);
+  });
+
+  it('finds a schema that rewrites only one reason into a value', () => {
+    const Lossy = z.object({
+      located: Known(z.boolean()).transform((k) => (!k.known && k.reason === 'not_applicable' ? known(false, 1, 'default') : k)),
+    });
+    expect(unknownProblems(Lossy, { located: known(true, 1, 'reader') }).map((p) => `${p.path}: ${p.rule}`)).toEqual([
+      'located: unknown_changed',
+    ]);
+  });
+
   it('finds a schema that falls back when the field is an unknown', () => {
     const Fallback = z.object({ located: Known(z.boolean()).catch(known(false, 0, 'default')), n: Known(z.number()) });
     const problems = unknownProblems(Fallback, { located: known(true, 1, 'reader'), n: known(1, 1, 'reader') });
@@ -175,29 +224,42 @@ describe('the kit proves that a consumer passes an unknown on with its first cau
     expect(keepsFirstCause(judgement, first)).toBe(true);
     expect(keepsFirstCause({ result: 'clear', confidence: 1 }, first)).toBe(false);
   });
+
+  it('an answer that is not a well-formed unknown does not count', () => {
+    expect(keepsFirstCause({ known: false, reason: 'made_up', cause: first }, first)).toBe(false);
+    expect(keepsFirstCause({ known: false, reason: 'not_read', value: false }, first)).toBe(false);
+    expect(keepsFirstCause(null, first)).toBe(false);
+  });
 });
 
 describe('the kit proves that no code branches on the detail text (I4)', () => {
   const input = { located: unknown('ambiguous', 'timeout while reading'), other: { found: known(1, 1, 'reader') } };
 
-  it('a consumer that reads only the reason does not branch on it', () => {
+  it('a consumer that reads only the reason does not branch on it', async () => {
     const byReason = (r: typeof input) => (r.located.known ? 'known' : r.located.reason);
-    expect(branchesOnDetail(byReason, input)).toBe(false);
+    expect(await branchesOnDetail(byReason, input)).toBe(false);
   });
 
-  it('a consumer that passes the detail through for people does not branch on it', () => {
+  it('a consumer that passes the detail through for people does not branch on it', async () => {
     const passThrough = (r: typeof input) => ({ shown: r.located });
-    expect(branchesOnDetail(passThrough, input)).toBe(false);
+    expect(await branchesOnDetail(passThrough, input)).toBe(false);
   });
 
-  it('a consumer that decides by the detail text does', () => {
+  it('a consumer that decides by the detail text does, sync or async', async () => {
     const byDetail = (r: typeof input) => (!r.located.known && r.located.detail?.includes('timeout') ? 'retry' : 'stop');
-    expect(branchesOnDetail(byDetail, input)).toBe(true);
+    expect(await branchesOnDetail(byDetail, input)).toBe(true);
     const byPresence = (r: typeof input) => (!r.located.known && r.located.detail ? 'explained' : 'bare');
-    expect(branchesOnDetail(byPresence, input)).toBe(true);
+    expect(await branchesOnDetail(byPresence, input)).toBe(true);
+    expect(await branchesOnDetail(async (r: typeof input) => byDetail(r), input)).toBe(true);
   });
 
-  it('an input without any detail proves nothing, so the kit refuses it', () => {
-    expect(() => branchesOnDetail((r: unknown) => r, { located: unknown('ambiguous') })).toThrow(/detail/);
+  it('an input without any detail proves nothing, so the kit refuses it', async () => {
+    await expect(branchesOnDetail((r: unknown) => r, { located: unknown('ambiguous') })).rejects.toThrow(/detail/);
+  });
+
+  it('an answer the kit cannot compare is refused, not counted as the same', async () => {
+    const asMap = (r: typeof input) => new Map([['detail', r.located.detail]]);
+    await expect(branchesOnDetail(asMap, input)).rejects.toThrow(/plain record/);
+    await expect(branchesOnDetail(() => () => 1, input)).rejects.toThrow(/function/);
   });
 });
