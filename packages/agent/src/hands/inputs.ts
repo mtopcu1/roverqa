@@ -1,4 +1,4 @@
-// The input records (docs/reference/engine-contract.md#records): the hands write one `Input` for every device action
+// The input records (docs/reference/engine-contract.md): the hands write one `Input` for every device action
 // they make, group the inputs of one decision of the brain into an `Act`, and keep the stream in order.
 //
 // - The kind of an input is the device action that ran (`inputKindOf`), never read from the words of an instruction.
