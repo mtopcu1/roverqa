@@ -1,7 +1,7 @@
 // The hands interface (hands/index.ts): what both the explorer and the replayer get from the hands.
 import type { ImageRef, Rect, ReplayAction, ResponseTiming, SettleResult, SetupAction } from '@roverqa/shared';
 import type { ActOutcome, BrowserPort, ScrollAmount, ScrollDirection, VisionCallStats } from './port.js';
-import type { Observed } from './reaction.js';
+import type { Observed, ObservedInput } from './reaction.js';
 import type { BrowserAction } from './timed.js';
 
 /** A masked viewport screenshot: typed credential fields blurred (masking/fields.ts), `ref.masked` says if any were. */
@@ -63,6 +63,11 @@ export interface ActResult {
    * the screen first reacted to it and last changed. Null or missing: not watched (the port reports no inputs).
    */
   observed?: Observed | null;
+  /**
+   * The inputs of a recorded flow that broke before the planner took over (the fallback): they reached the page
+   * before the inputs `observed` describes. Missing or empty: none.
+   */
+  prior?: ObservedInput[];
 }
 
 /** A planned act's result. */

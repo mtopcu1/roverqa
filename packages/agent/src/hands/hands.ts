@@ -18,7 +18,7 @@ import { Baseline } from './baseline.js';
 import { actionFact, type FactInput, type FactSink } from './fact.js';
 import { type ActOptions, type ActOutcome, type BrowserPort, closeWithin, type VisionCallStats } from './port.js';
 import { inputMoment, SETTLE_QUIET_MS, waitForQuiet, watchForChange } from './probe.js';
-import { type Observed, ReactionWatch } from './reaction.js';
+import { type Observed, type ObservedInput, ReactionWatch } from './reaction.js';
 import type { ReplayDriver } from './recorded.js';
 import { sameScreen } from './screen.js';
 import { type BrowserAction, mayBeInvisible } from './timed.js';
@@ -192,13 +192,15 @@ export class SharedHands<P extends BrowserPort = BrowserPort> implements Hands {
         let w = this.reactionWatch();
         let outcome = await this.d.port.replay(a.entries, { ...opts, ...w.opts });
         // A replay that broke (an entry Midscene can't run any more) falls back to planning the action once.
+        // What the broken replay did reach the page with stays part of the act: its inputs come before the fallback's.
+        let prior: ObservedInput[] = [];
         if (a.fallback !== null && outcome.status === 'failed') {
-          await w.stop();
+          prior = (await w.stop())?.each ?? [];
           startedAt = this.now();
           w = this.reactionWatch();
           outcome = await this.d.port.act(a.fallback, { ...opts, ...w.opts });
         }
-        return this.timed(outcome, startedAt, await w.stop());
+        return { ...this.timed(outcome, startedAt, await w.stop()), ...(prior.length ? { prior } : {}) };
       }
       case 'browser': {
         const startedAt = this.now();

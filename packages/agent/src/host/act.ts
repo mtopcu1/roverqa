@@ -3,8 +3,10 @@
 // owns what happens between the screenshot before and the verification after, and the timing that comes with it.
 import {
   type ActVerification,
+  type AssignmentId,
   DEFAULT_TIMEOUTS,
   GRACE_CHECK_MS,
+  type InputId,
   type McpToolOutput,
   type ResponseTiming,
   type SubStep,
@@ -12,6 +14,7 @@ import {
 } from '@roverqa/shared';
 import { type ChangeClass, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { type Expectation, noReactionNote, responseNote, secondClickNote, verifyAct } from '../explore/verify.js';
+import { type Reaction, type TryRun, tryInputs } from '../hands/act-inputs.js';
 import type { MappedSubSteps } from '../hands/dump.js';
 import {
   type ActOutcome,
@@ -19,12 +22,14 @@ import {
   baselineMsFromEnv,
   type FactSink,
   type Observed,
+  type ObservedInput,
   type PlannedAction,
   SETTLE_QUIET_MS,
   type Settled,
   SharedHands,
   secondClickTarget,
 } from '../hands/index.js';
+import { type InputCause, type InputRecorder, noneWithin, reactedAfter } from '../hands/inputs.js';
 import { matchInputs, planTries, type RetryTry, type TryPlan } from '../hands/tries.js';
 import { imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
@@ -64,6 +69,11 @@ export interface ActPipelineDeps {
   baselineMs?: number;
   /** Where an act that couldn't be split into its tries says why (the act stays whole). */
   log?: (msg: string) => void;
+  /**
+   * Where the act's device actions go as input records (hands/inputs.ts), one per action, and the act that spans
+   * them. Without it none are written.
+   */
+  records?: InputRecorder;
   /** Identify navigating plan screenshots and attach them to their sub-steps. */
   planShots(draft: StepDraft, mapped: MappedSubSteps, refHash: string, offset: number): Promise<{ passed: Location[]; refHash: string }>;
 }
@@ -73,6 +83,12 @@ export interface ActRequest {
   instruction: string;
   browser: BrowserAction | null;
   replay: Record<string, unknown>[] | null;
+  /** Why the brain acts, in its words: travels on the act record as said. */
+  thought?: string | null;
+  /** The assignment this act carries out, when the brain said so: copied onto the act record. */
+  assignmentId?: AssignmentId | null;
+  /** Why the act's device actions run (default: the brain decided). A retry of the hands names the input it repeats. */
+  cause?: InputCause;
 }
 
 /** One performed act: what ran, what it changed, and how fast the app answered. */
@@ -114,6 +130,8 @@ export interface ActRun {
   tries: TryPlan | null;
   /** After a deep-locate retry: the first try as its own try (a retry fact), with its input moment and end. */
   firstAttempt: { inputAt: number; endAt: number; after: Shot; reason: 'no_reaction' | 'missed_target'; same: boolean } | null;
+  /** The input records written for the act's device actions, in order (none without `records`). */
+  inputIds: InputId[];
 }
 
 /** An intermediate route stop's yes/no answer ("is this the X screen?"). */
@@ -133,9 +151,17 @@ export interface CheckInput {
 }
 
 /** Run state while an act is performed and retried. */
-interface Running extends Omit<ActRun, 'settle' | 'inputAt' | 'refined' | 'tries'> {
-  /** What the reaction watch saw of the final try's inputs. */
+interface Running extends Omit<ActRun, 'settle' | 'inputAt' | 'refined' | 'tries' | 'inputIds'> {
+  /** What the reaction watch saw of the final try's inputs, and of the first try's after a retry. */
   observed: Observed | null;
+  firstObserved: Observed | null;
+  /** Inputs of a recorded flow that broke before the first try's planner took over. */
+  prior: readonly ObservedInput[];
+  /** When the final try's helper returned, and how long the agent then worked before it looked at the screen. */
+  returnedAt: number;
+  unwatchedMs: number;
+  /** The grace poll saw the final try's reaction. */
+  polled: boolean;
   refHash: string;
   /** The final try's input moment, when its after frame was taken, and where its grace period starts. */
   zero: number;
@@ -213,6 +239,11 @@ export class ActPipeline {
       firstTry: null,
       firstAttempt: null,
       observed: acted.observed ?? null,
+      firstObserved: null,
+      prior: acted.prior ?? [],
+      returnedAt: actReturned,
+      unwatchedMs: Math.max(0, actEnd - actReturned),
+      polled: false,
       zero,
       afterAt: firstLook,
       windowStart: actEnd,
@@ -221,7 +252,7 @@ export class ActPipeline {
     // seen on the first look (an upper bound, never a slow response).
     if (!this.h.isTimed(req.instruction, req.browser)) {
       if (r.change !== 'none') r.firstLookAt = firstLook;
-      return this.settled(r, deepBefore, req);
+      return this.settled(r, deepBefore, req, before);
     }
     if (r.change !== 'none') {
       const watched = this.watched(acted.observed);
@@ -246,7 +277,7 @@ export class ActPipeline {
     // small row links.
     // Not after a refused model call: the retry would be refused too, and the act never reached the page.
     if (r.change === 'none' && !r.outcome.infra) await this.retry(draft, r, req.instruction, before);
-    return this.settled(r, deepBefore, req);
+    return this.settled(r, deepBefore, req, before);
   }
 
   /** The act's action fact (C2), from the hands: sent once the step is (the session host calls this after `step`). */
@@ -428,7 +459,7 @@ export class ActPipeline {
   }
 
   /** The settle wait from the act's after frame (hands.settle): the grace logic's result stays as it is. */
-  private async settled(r: Running, deepBefore: number, req: ActRequest): Promise<ActRun> {
+  private async settled(r: Running, deepBefore: number, req: ActRequest, before: Shot): Promise<ActRun> {
     const reacted = r.change !== 'none';
     const settle = await this.h.settle({
       zero: r.zero,
@@ -441,8 +472,119 @@ export class ActPipeline {
       ...(this.d.quietMs !== undefined ? { quietMs: this.d.quietMs } : {}),
     });
     const tries = this.tries(r, req);
-    const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, reactedAt: _r, changedAt: _c, firstLookAt: _l, observed: _o, ...run } = r;
-    return { ...run, settle, inputAt: r.zero, refined: this.h.stats().deepLocates > deepBefore, tries };
+    const inputIds = this.recorded(r, settle, req, before);
+    const { refHash: _h, zero: _z, afterAt: _a, windowStart: _w, reactedAt: _r, changedAt: _c, firstLookAt: _l, observed: _o, ...rest } = r;
+    const { firstObserved: _f, prior: _i, returnedAt: _t, unwatchedMs: _u, polled: _p, ...run } = rest;
+    return { ...run, settle, inputAt: r.zero, refined: this.h.stats().deepLocates > deepBefore, tries, inputIds };
+  }
+
+  /**
+   * The act's device actions as input records, one per action, then the act record that spans them. After a
+   * deep-locate retry the first try's inputs come first, and the retry's inputs name the input they repeat.
+   */
+  private recorded(r: Running, settle: Settled, req: ActRequest, before: Shot): InputId[] {
+    const records = this.d.records;
+    if (!records) return [];
+    // The records are written beside the act: a record that cannot be written never fails the act itself.
+    try {
+      return this.inputs(records, r, settle, req, before);
+    } catch (e) {
+      this.d.log?.(`the act's input records could not be written: ${String(e)}`);
+      return [];
+    }
+  }
+
+  private inputs(records: InputRecorder, r: Running, settle: Settled, req: ActRequest, before: Shot): InputId[] {
+    // A window resize is not an input of the app, yet the next input starts on another screen. What ran is what the
+    // device said (the sub-step), not what the instruction asked for.
+    if (r.substeps.some((s) => s.kind === 'action' && s.action_type === 'Resize')) {
+      if (r.substeps.some((s) => s.action_type === 'Resize' && s.status === 'finished'))
+        records.gap('not_tracked', 'the window was resized');
+      return [];
+    }
+    const act = records.act({ instruction: req.instruction, thought: req.thought ?? null }, req.assignmentId ?? null);
+    const rules = {
+      graceMs: this.graceMs,
+      quietMs: settle.quietMs,
+      changed: (a: Buffer, b: Buffer) => classifyChange(pixelDiff(a, b)) !== 'none',
+      frame: (index: number, png: Buffer): Shot => {
+        const m = this.d.hands.maskActFrame(r.substeps, index, png);
+        return { png: m.png, ref: imageRefFor(m.png, { masked: m.masked }) };
+      },
+    };
+    const own = req.cause ?? { type: 'brain' as const };
+    const first = r.firstAttempt;
+    let cause: InputCause = own;
+    if (first) {
+      const ms = first.endAt - first.inputAt;
+      const t: TryRun = {
+        substeps: r.substeps,
+        from: 0,
+        to: r.finalFrom,
+        observed: r.firstObserved,
+        lead: r.prior,
+        before,
+        after: first.after,
+        inputAt: first.inputAt,
+        last: this.cameAndWent(r.firstObserved, ms) ?? { first: noneWithin(ms), settled: noneWithin(ms) },
+        watchedMs: ms,
+        cause: () => own,
+      };
+      let repeated: InputId | null = null;
+      for (const d of tryInputs(t, rules)) repeated = act.input(d) ?? repeated;
+      if (repeated) cause = { type: 'retry_of', input: repeated, reason: first.reason };
+    }
+    const t: TryRun = {
+      substeps: r.substeps,
+      from: r.finalFrom,
+      to: r.substeps.length,
+      observed: r.observed,
+      ...(first ? {} : { lead: r.prior }),
+      before: first ? first.after : before,
+      after: settle.frame,
+      inputAt: r.zero,
+      last: this.reaction(r, settle),
+      watchedMs: Math.max(settle.settledMs, r.afterAt - r.zero),
+      cause: () => cause,
+    };
+    for (const d of tryInputs(t, rules)) act.input(d);
+    act.close();
+    return act.inputIds;
+  }
+
+  /**
+   * How the screen reacted to the final try's last input. A time is measured only when the screen was watched from
+   * the input with no work of the agent in between: by the reaction watch, or by the grace poll right after it.
+   * A reaction first seen on a look after the agent's own work (its vision calls) is at most that long.
+   */
+  private reaction(r: Running, s: Settled): Reaction {
+    if (s.result === 'no_reaction' || s.firstReactionMs === null) {
+      const none = noneWithin(s.settledMs);
+      return this.cameAndWent(r.observed, s.settledMs) ?? { first: none, settled: none };
+    }
+    const close = r.unwatchedMs <= GRACE_CHECK_MS;
+    const watched = r.observed !== null && (r.reactedAt !== undefined || (r.polled && close));
+    // What the watch saw of this input counts whatever the act was said to be: the words decide nothing here.
+    const seen = r.observed?.firstReactionAt ?? null;
+    const first = seen !== null ? reactedAfter(Math.min(seen - r.zero, s.settledMs), false) : reactedAfter(s.firstReactionMs, !watched);
+    if (s.result === 'not_settled') return { first, settled: noneWithin(s.settledMs) };
+    // Only with no work of the agent between the watch and the settle wait: the screen can change again while the
+    // agent reads its plan screenshots, and nobody looks then.
+    if (watched && close) return { first, settled: reactedAfter(s.settledMs, false) };
+    // Otherwise the bound is the look that showed the screen at rest, not the last change the watch saw.
+    return { first, settled: reactedAfter(Math.max(s.settledMs, r.afterAt - r.zero), true) };
+  }
+
+  /**
+   * A reaction the watch saw of a try's last input although the try ended on the screen it began on (a notice that
+   * shows and goes): the first reaction is what the watch measured, and the screen was back at most `ms` later.
+   * Null when the watch saw none.
+   */
+  private cameAndWent(o: Observed | null, ms: number): Reaction | null {
+    const seen = o?.firstReactionAt ?? null;
+    if (!o || seen === null) return null;
+    const first = Math.max(0, seen - o.inputAt);
+    return { first: reactedAfter(first, false), settled: reactedAfter(Math.max(first, ms), true) };
   }
 
   private timing(
@@ -484,6 +626,7 @@ export class ActPipeline {
     r.change = classifyChange(r.diff);
     r.afterAt = zero + (g.responseMs ?? 0);
     r.response = this.timing(r, 'within_grace', g.responseMs, true);
+    r.polled = true;
     this.d.steps.count('grace_changed');
   }
 
@@ -505,7 +648,11 @@ export class ActPipeline {
     r.passedThrough = [...r.passedThrough, ...more.passed];
     r.refHash = more.refHash;
     r.outcome = { ...second, mapped: { ...second.mapped, substeps: r.substeps } };
+    r.firstObserved = r.observed;
     r.observed = acted.observed ?? null;
+    r.returnedAt = acted.returnedAt;
+    r.unwatchedMs = Math.max(0, this.d.now() - acted.returnedAt);
+    r.polled = false;
     r.after = await this.h.look(this.d.timeouts.settle_ms, acted.inputAt);
     r.zero = acted.inputAt;
     r.afterAt = this.d.now();
