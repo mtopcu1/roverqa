@@ -3,9 +3,20 @@
 // first cause (I3), and that no code branches on the detail text (I4).
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { branchesOnDetail, fieldProblems, Known, known, keepsFirstCause, passOn, Unknown, unknown, unknownProblems } from '../src/model/known.js';
+import {
+  branchesOnDetail,
+  fieldProblems,
+  Known,
+  keepsFirstCause,
+  known,
+  passOn,
+  Unknown,
+  unknown,
+  unknownProblems,
+} from '../src/model/known.js';
 
-const rules = (schema: z.ZodType, opts?: Parameters<typeof fieldProblems>[1]) => fieldProblems(schema, opts).map((p) => `${p.path}: ${p.rule}`);
+const rules = (schema: z.ZodType, opts?: Parameters<typeof fieldProblems>[1]) =>
+  fieldProblems(schema, opts).map((p) => `${p.path}: ${p.rule}`);
 
 describe('the kit walks any schema and fails on a nullable field (I1)', () => {
   it('a record of required, optional and Known fields has no problem', () => {
@@ -14,7 +25,10 @@ describe('the kit walks any schema and fails on a nullable field (I1)', () => {
       said: z.string().optional(),
       located: Known(z.boolean()),
       steps: z.array(z.object({ step: z.number().int(), element: Known(z.string()).optional() })),
-      end: z.discriminatedUnion('type', [z.object({ type: z.literal('completed') }), z.object({ type: z.literal('stopped'), why: Unknown })]),
+      end: z.discriminatedUnion('type', [
+        z.object({ type: z.literal('completed') }),
+        z.object({ type: z.literal('stopped'), why: Unknown }),
+      ]),
     });
     expect(fieldProblems(Clean)).toEqual([]);
     expect(fieldProblems(Unknown)).toEqual([]);
@@ -29,7 +43,10 @@ describe('the kit walks any schema and fails on a nullable field (I1)', () => {
       map: z.record(z.string(), z.number().nullable()),
       choice: z.union([z.string(), z.null()]),
       literal: z.literal([1, null]),
-      tagged: z.discriminatedUnion('type', [z.object({ type: z.literal('a'), x: z.string().nullable() }), z.object({ type: z.literal('b') })]),
+      tagged: z.discriminatedUnion('type', [
+        z.object({ type: z.literal('a'), x: z.string().nullable() }),
+        z.object({ type: z.literal('b') }),
+      ]),
       both: z.intersection(z.object({ a: z.string().nullable() }), z.object({ b: z.string() })),
       lazy: z.lazy(() => z.object({ inner: z.string().nullable() })),
       piped: z.string().nullable().pipe(z.string().nullable()),
@@ -106,7 +123,9 @@ describe('the kit proves that an unknown survives a schema unchanged (I2)', () =
 
   it('finds a schema that rewrites an unknown into a value', () => {
     const Lossy = z.object({
-      located: Known(z.boolean()).transform((k) => (k.known ? k : { known: true as const, value: false, confidence: 0, source: 'default' })),
+      located: Known(z.boolean()).transform((k) =>
+        k.known ? k : { known: true as const, value: false, confidence: 0, source: 'default' },
+      ),
     });
     expect(unknownProblems(Lossy, { located: known(true, 1, 'reader') })).toEqual([
       { path: 'located', rule: 'unknown_changed', problem: expect.stringContaining('came out different') },
@@ -121,12 +140,16 @@ describe('the kit proves that an unknown survives a schema unchanged (I2)', () =
 
   it('finds a schema that refuses an unknown where it takes a known value', () => {
     const Refusing = z.object({ located: Known(z.boolean()).refine((k) => k.known, 'must be known') });
-    expect(unknownProblems(Refusing, { located: known(true, 1, 'reader') }).map((p) => `${p.path}: ${p.rule}`)).toEqual(['located: unknown_refused']);
+    expect(unknownProblems(Refusing, { located: known(true, 1, 'reader') }).map((p) => `${p.path}: ${p.rule}`)).toEqual([
+      'located: unknown_refused',
+    ]);
   });
 
   it('finds a schema that fills in a missing Known field', () => {
     const Filling = z.object({ located: Known(z.boolean()).default(known(false, 1, 'default')) });
-    expect(unknownProblems(Filling, { located: known(true, 1, 'reader') }).map((p) => `${p.path}: ${p.rule}`)).toEqual(['located: missing_filled']);
+    expect(unknownProblems(Filling, { located: known(true, 1, 'reader') }).map((p) => `${p.path}: ${p.rule}`)).toEqual([
+      'located: missing_filled',
+    ]);
     const Dropping = z.object({ located: Known(z.boolean()).optional() });
     expect(unknownProblems(Dropping, { located: known(true, 1, 'reader') })).toEqual([]);
   });

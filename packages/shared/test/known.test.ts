@@ -86,7 +86,12 @@ describe('an unknown never parses as a known value, and a known never lacks a co
   it('the value schema still applies to a known value', () => {
     expect(ok(KnownFlag, { known: true, value: 'yes', confidence: 1, source: 's' })).toBe(false);
     const KnownList = Known(z.array(z.string()));
-    expect(KnownList.parse({ known: true, value: [], confidence: 1, source: 's' })).toEqual({ known: true, value: [], confidence: 1, source: 's' });
+    expect(KnownList.parse({ known: true, value: [], confidence: 1, source: 's' })).toEqual({
+      known: true,
+      value: [],
+      confidence: 1,
+      source: 's',
+    });
     expect(KnownList.parse(unknown('not_read'))).toEqual({ known: false, reason: 'not_read' });
   });
 });
@@ -134,18 +139,29 @@ describe('the reason of an unknown comes from one closed list', () => {
   });
 
   it('the same rule holds for every unknown in the chain of causes', () => {
-    const good = { known: false, reason: 'evidence_missing', cause: { known: false, reason: 'infra', infra: { service: 'vision', kind: 'budget' } } };
+    const good = {
+      known: false,
+      reason: 'evidence_missing',
+      cause: { known: false, reason: 'infra', infra: { service: 'vision', kind: 'budget' } },
+    };
     expect(Unknown.parse(good)).toEqual(good);
     expect(ok(Unknown, { known: false, reason: 'evidence_missing', cause: { known: false, reason: 'infra' } })).toBe(false);
-    expect(ok(Unknown, { known: false, reason: 'evidence_missing', cause: { known: false, reason: 'not_read', infra: { service: 'vision', kind: 'budget' } } })).toBe(
+    expect(
+      ok(Unknown, {
+        known: false,
+        reason: 'evidence_missing',
+        cause: { known: false, reason: 'not_read', infra: { service: 'vision', kind: 'budget' } },
+      }),
+    ).toBe(false);
+    expect(ok(Unknown, { known: false, reason: 'evidence_missing', cause: { known: true, value: 1, confidence: 1, source: 's' } })).toBe(
       false,
     );
-    expect(ok(Unknown, { known: false, reason: 'evidence_missing', cause: { known: true, value: 1, confidence: 1, source: 's' } })).toBe(false);
     expect(ok(Unknown, { known: false, reason: 'evidence_missing', cause: { known: false, reason: 'not_read', value: 1 } })).toBe(false);
   });
 
   it('a chain of causes has an end', () => {
-    const chain = (n: number): Unknown => (n === 0 ? unknown('not_read') : { known: false, reason: 'evidence_missing', cause: chain(n - 1) });
+    const chain = (n: number): Unknown =>
+      n === 0 ? unknown('not_read') : { known: false, reason: 'evidence_missing', cause: chain(n - 1) };
     expect(ok(Unknown, chain(MAX_CAUSE_DEPTH))).toBe(true);
     expect(ok(Unknown, chain(MAX_CAUSE_DEPTH + 1))).toBe(false);
   });
@@ -153,7 +169,12 @@ describe('the reason of an unknown comes from one closed list', () => {
 
 describe('building and passing on', () => {
   it('known() and unknown() build values their schema accepts', () => {
-    expect(KnownFlag.parse(known(true, 0.7, 'frame_reader'))).toEqual({ known: true, value: true, confidence: 0.7, source: 'frame_reader' });
+    expect(KnownFlag.parse(known(true, 0.7, 'frame_reader'))).toEqual({
+      known: true,
+      value: true,
+      confidence: 0.7,
+      source: 'frame_reader',
+    });
     expect(unknown('not_watched')).toEqual({ known: false, reason: 'not_watched' });
     expect(unknown('ambiguous', 'two readings fit')).toEqual({ known: false, reason: 'ambiguous', detail: 'two readings fit' });
     expect(Unknown.parse(infraUnknown({ service: 'vision', kind: 'auth' }, 'key refused'))).toEqual({
