@@ -231,6 +231,22 @@ export class Docker {
     return (await this.json<{ StatusCode: number }>('POST', `/containers/${id}/wait`)).StatusCode;
   }
 
+  /**
+   * Run `cmd` in a running container as `user` and wait for it: its output (stdout and stderr) and exit code. The
+   * request's own timeout bounds it.
+   */
+  async exec(id: string, cmd: string[], user: string): Promise<{ exitCode: number | null; output: string }> {
+    const created = await this.json<{ Id: string }>('POST', `/containers/${id}/exec`, {
+      AttachStdout: true,
+      AttachStderr: true,
+      Cmd: cmd,
+      User: user,
+    });
+    const out = await this.call('POST', `/exec/${created.Id}/start`, { Detach: false, Tty: false });
+    const done = await this.json<{ ExitCode: number | null }>('GET', `/exec/${created.Id}/json`);
+    return { exitCode: done.ExitCode, output: demuxLogs(out.body) };
+  }
+
   /** What the container printed (stdout and stderr); with `tail`, only its last lines. */
   async logs(id: string, opts: { tail?: number } = {}): Promise<string> {
     const params = { stdout: 1, stderr: 1, ...(opts.tail ? { tail: opts.tail } : {}) };

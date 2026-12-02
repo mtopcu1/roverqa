@@ -88,7 +88,21 @@ export class FakeDocker {
   hangs = new Set<ReadRoute>();
   /** Read-only calls that fail with a daemon error (500). */
   fails = new Set<ReadRoute>();
+  /**
+   * What the app check (app-health.ts CHECK_SCRIPT) finds for a URL, by where it runs: a container id (exec) or
+   * `probe` (a probe container). Default: nothing answers.
+   */
+  appReach: (url: string, where: string) => { status?: number; ms?: number; error?: string } = () => ({ error: 'ECONNREFUSED' });
+  /** Container ids whose `docker exec` fails (daemon error). */
+  execFails = new Set<string>();
+  /** Each exec: the container and its command. */
+  execs: { container: string; cmd: string[]; user: string }[] = [];
   private n = 0;
+  /** What the app check prints, run with these args (`[urls, timeoutMs]`) from `where`. */
+  private checkOutput(arg: string | undefined, where: string): string {
+    const [urls] = JSON.parse(arg ?? '[[]]') as [string[]];
+    return `${JSON.stringify(urls.map((url) => ({ url, ...this.appReach(url, where) })))}\n`;
+  }
   /** Pending `wait` calls on agent containers: they return when the container exits, like the real API. */
   private waiters = new Map<string, ((code: number) => void)[]>();
 
@@ -213,6 +227,13 @@ export class FakeDocker {
       });
       return json(201, { Id: c.Id });
     }
+    const execRun = /^\/exec\/([^/]+)\/(start|json)$/.exec(p);
+    if (execRun) {
+      const e = this.execs[Number(execRun[1])];
+      if (!e) return json(404, { message: 'No such exec instance' });
+      if (execRun[2] === 'json') return json(200, { ExitCode: 0 });
+      return { status: 200, body: muxed(this.checkOutput(e.cmd[3], e.container)) };
+    }
     if (container) {
       const c = this.find(decodeURIComponent(container[1]!));
       const action = container[2] ?? '';
@@ -260,6 +281,16 @@ export class FakeDocker {
         c.State = 'exited';
         c.ExitCode = this.doctorExit;
         return json(200, { StatusCode: this.doctorExit });
+      }
+      if (method === 'POST' && action === '/exec') {
+        if (c.State !== 'running') return json(409, { message: `Container ${c.Id} is not running` });
+        if (this.execFails.has(c.Id)) return json(500, { message: 'exec failed: daemon error' });
+        const spec = body as { Cmd: string[]; User: string };
+        this.execs.push({ container: c.Id, cmd: spec.Cmd, user: spec.User });
+        return json(201, { Id: String(this.execs.length - 1) });
+      }
+      if (method === 'GET' && action === '/logs' && c.Labels['io.roverqa.kind'] === 'app-probe') {
+        return { status: 200, body: muxed(this.checkOutput(c.Cmd?.[2], 'probe')) };
       }
       if (method === 'GET' && action === '/logs') {
         this.logQueries.push(qs ?? '');
