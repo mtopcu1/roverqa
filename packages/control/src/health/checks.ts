@@ -4,6 +4,8 @@ import { statfsSync } from 'node:fs';
 import {
   errorMessage,
   freeSlots,
+  type HealthCheck,
+  type HealthCheckSource,
   type HealthStatus,
   type Host,
   MANUAL_HOST_ID,
@@ -31,6 +33,10 @@ export interface CheckResult {
   detail: string;
   metric?: string | null;
   fix?: string | null;
+  /** Who checked: a host, an agent or control (target app rows). */
+  source?: HealthCheckSource | null;
+  /** The projects that use the app (target app rows). */
+  used_by?: HealthCheck['used_by'];
 }
 
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;
@@ -67,9 +73,9 @@ export interface CheckDeps {
 export const RANK: Record<HealthStatus, number> = { ok: 0, unknown: 1, warn: 2, fail: 3 };
 
 const MB = 1024 * 1024;
-const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+export const fmtS = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 /** An error as check text: "timed out" for a timeout, a network error's code (ECONNREFUSED), else its message. */
-const errText = (e: unknown) => {
+export const errText = (e: unknown) => {
   const err = e as { name?: unknown; cause?: { code?: string } } | null;
   return err?.name === 'TimeoutError' ? 'timed out' : (err?.cause?.code ?? errorMessage(e));
 };
@@ -645,49 +651,6 @@ export async function checkBrainToken(
             fix: SETUP_TOKEN_FIX.replace('add it', 'add or replace it'),
           };
   return { result, cache: { ref, at: now, result } };
-}
-
-// ------------------------------------------------------------------------------------------- target app
-
-export async function checkTarget(d: CheckDeps, p: ProjectConfig): Promise<CheckResult> {
-  const reset = p.target.reset_command
-    ? `reset: ${p.target.reset_command}`
-    : p.target.platform === 'windows-desktop'
-      ? 'reset: none configured'
-      : 'reset: fresh container per job';
-  const resetFix =
-    p.target.platform === 'windows-desktop' && !p.target.reset_command
-      ? 'Set target.reset_command to a script that wipes the app data (Settings → Target app)'
-      : null;
-  if (p.target.ready.kind !== 'url')
-    return {
-      status: resetFix ? 'warn' : 'ok',
-      detail: `ready check: window "${p.target.ready.title}" (checked by agents) · ${reset}`,
-      metric: null,
-      fix: resetFix,
-    };
-  const url = p.target.ready.url;
-  const t0 = Date.now();
-  try {
-    const res = await d.fetch(url, { signal: AbortSignal.timeout(5000) });
-    const ms = Date.now() - t0;
-    if (res.status >= 400)
-      return {
-        status: 'fail',
-        detail: `health URL ${res.status} · ${reset}`,
-        metric: fmtS(ms),
-        fix: `curl -i ${url}   # check the app's logs`,
-      };
-    return { status: resetFix ? 'warn' : 'ok', detail: `health URL ${res.status} · ${reset}`, metric: fmtS(ms), fix: resetFix };
-  } catch (e) {
-    // The URL is often only reachable from inside the agent's container.
-    return {
-      status: 'warn',
-      detail: `health URL not reachable from control (${errText(e)}); agents may still reach it · ${reset}`,
-      metric: null,
-      fix: `curl -i ${url}   # run on an agent host`,
-    };
-  }
 }
 
 // ------------------------------------------------------------------------------------------- GitHub

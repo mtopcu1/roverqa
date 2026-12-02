@@ -6,6 +6,7 @@ import { createFixtureApi, ENROLL_STEPS_MS } from '../src/data/fixtures.js';
 import {
   agentsThatFit,
   checkedAgo,
+  checkSource,
   connectionChecklist,
   healthHeadline,
   hostAgents,
@@ -20,6 +21,7 @@ import {
   secretNameOf,
   secretUsage,
   shortImage,
+  usedBy,
   visionTestItems,
 } from '../src/data/settings-view.js';
 import { loadBundle, loadHosts, loadSettings } from './load.js';
@@ -43,6 +45,17 @@ describe('settings view: health', () => {
   it('says when checks last ran', () => {
     expect(checkedAgo(iso(T - 30_000), T)).toBe('checked 30 s ago');
     expect(checkedAgo(null, T)).toBe('not checked yet');
+  });
+
+  it('target app rows: who checked and the projects on the app', () => {
+    expect(checkSource({ source: { by: 'host', name: 'gpu-box', at: iso(T - 12_000) } }, T)).toBe('checked by host gpu-box, 12 s ago');
+    expect(checkSource({ source: { by: 'agent', name: 'gpu-box-3', at: iso(T - 120_000) } }, T)).toMatch(
+      /^reported by agent gpu-box-3 at job start, /,
+    );
+    expect(checkSource({ source: { by: 'control', name: null, at: iso(T) } }, T)).toBe('checked by control, 0 s ago');
+    expect(checkSource({ source: null }, T)).toBeNull();
+    expect(usedBy({ used_by: [{ project_id: 'prj_0001', name: 'Shop' }] })).toBe('used by Shop');
+    expect(usedBy({})).toBeNull();
   });
 });
 

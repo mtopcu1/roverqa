@@ -39,10 +39,12 @@ sequenceDiagram
 | supervisor → control | `host.hello` | Identity, version, Docker info, containers |
 | supervisor → control | `host.status` | Resources, Docker state, full container list. Slots and draining are control's; the supervisor doesn't enforce them |
 | supervisor → control | `agents.started`, `agent.exited` | Container lifecycle per job |
+| supervisor → control | `apps.health` | What the supervisor's [app checks](#app-health) found: one result per app, with `request_id` when it answers an `apps.check` |
 | supervisor → control | `doctor.result`, `update.result`, `log` | Answers. Every supervisor warning and error also goes to control's log as `log` (`host: <message>`, with the host id) |
 | control → supervisor | `host.welcome` / `host.reject` | Handshake (`bad_token`, `version_unsupported`, `revoked`, `protocol_error`) |
 | control → supervisor | `host.config` | Max agents, agent image, draining |
 | control → supervisor | `agents.start`, `agents.stop` | Start one container per job; stop with a grace period |
+| control → supervisor | `apps.watch`, `apps.check` | The apps to check on an interval (the whole list, sent when it changes); check these now |
 | control → supervisor | `doctor.run`, `host.update` | Run the doctor; pull images and replace the supervisor (best effort) |
 
 A self-update ends with the supervisor's next `host.hello` (`control/src/hosts/self-update.ts`). A hello on a new version is `done`. A hello still on the old version after a version was asked for is `failed` (`update to <V> rolled back: still <OLD>`); a tag that is no version, such as `latest`, can't be checked and stays `done`. No hello within 10 min of `restarting` is `failed` too.
@@ -83,12 +85,12 @@ Labels on the containers the supervisor creates:
 
 | Label | Value |
 |---|---|
-| `io.roverqa.kind` | `agent` or `doctor` |
+| `io.roverqa.kind` | `agent`, `doctor` or `app-probe` (a short-lived [app check](#app-health)) |
 | `io.roverqa.host-id` | the host's id (`hst_...`) |
 | `io.roverqa.job-id` | the job's id (agent containers started for a job) |
 | `io.roverqa.warm` | the key of the project a warm container waits for (no job label) |
 
-On every connect, the supervisor removes agent and doctor containers with its host id whose job control no longer expects. It keeps the warm containers it booted itself; after a supervisor restart, the old ones are removed and new ones boot.
+On every connect, the supervisor removes agent, doctor and app-probe containers with its host id whose job control no longer expects. It keeps the warm containers it booted itself; after a supervisor restart, the old ones are removed and new ones boot.
 
 ## Warm containers
 
@@ -141,6 +143,75 @@ docker logs roverqa-host 2>&1 | grep 'agent container started' | tail -n 20
 The pool makes warm containers through a `RefillMethod` (`fill(spec, name, signal) → container id`). `signal` aborts when the slot went to a job while the container was being made. The default, **cold boot**, creates and starts the container: the app boots from scratch.
 
 A **checkpoint/restore** method could implement the same interface: on Linux with Podman and CRIU, restore a container checkpointed right after its app was ready. It pays off only where a cold boot takes more than about twice as long as a restore. It is not built.
+
+## App health
+
+User view: **Settings → Health**, one **Target app** row per app. Code: `packages/host/src/app-health.ts`, `packages/control/src/health/app-health.ts`, `packages/control/src/health/checks-target.ts`.
+
+Control often can't reach the target app: it runs next to the agents, or inside the agent image. So the supervisors check it from where the agents run and report to control. Control's own look is only the fallback while no host has reported.
+
+```mermaid
+sequenceDiagram
+  participant C as control
+  participant S as supervisor
+  participant A as the app
+  C->>S: apps.watch (apps, interval)
+  loop every interval, at job start, on apps.check
+    S->>A: GET the app's URL, from the agent network
+    S->>C: apps.health (status, reason, latency, checked_at)
+  end
+  Note over C: Health shows "checked by host X, N s ago"
+```
+
+A supervisor lists `app_health` in its `host.hello` features. Only those supervisors get `apps.watch`: right after the welcome, then whenever the list changes. One entry per app, across projects: two projects on the same scheme, host and port share it.
+
+### Where a supervisor checks from
+
+| Mode | Checked from (first that applies) | `via` |
+|---|---|---|
+| App at a URL, App next to Rover | The supervisor itself, when it shares the agent network (`ROVERQA_AGENT_NETWORK=self`) | `supervisor` |
+| | A ready [warm container](#warm-containers) | `warm` |
+| | A short-lived container of the agent image on the agent network (`io.roverqa.kind=app-probe`) | `probe` |
+| App inside the agent | A ready warm container of the app's project | `warm` |
+| | A running job container of the app | `job` |
+| | Neither: nothing is reported. The agent's own check at job start covers it | |
+
+The check loads the URL with no redirects followed (a redirect is an answer) and gives up after 5 s (`APP_HEALTH_TIMEOUT_MS`). Below 400 is `ok`; no answer, or 400 and up, is `error` with a short reason (`ECONNREFUSED`, `timed out`, `answered 502`). A check that couldn't run (Docker refused the exec, no agent image yet) reports nothing and logs a warning: a report always says something about the app, never about the host.
+
+| When | `trigger` |
+|---|---|
+| Every 60 s (`APP_HEALTH_INTERVAL_MS`; control may send 10 s to 10 min) | `interval` |
+| A job of the app starts on the host (`agents.start` carries the app) | `job_start` |
+| **Test** or **Test all** on the Health page (`apps.check`; control waits up to 12 s for the answers) | `request` |
+
+### How control reads the reports
+
+| Reports | Row |
+|---|---|
+| Every host that checked reaches it | `ok`: `answered 200 · N hosts reach it`, latency as the metric |
+| Some hosts reach it, others don't | `warn`: `X can't reach it (reason); Y can` |
+| No host reaches it | `fail`: `not reachable from X (reason)` |
+| An agent couldn't reach it at job start | `fail`, or `warn` when a host reached it before. Shows for 15 min, or until a host reaches the app again |
+| No report in the last 3 intervals (`APP_HEALTH_STALE_INTERVALS`) | Control's own look: `ok` when control reaches it, else `unknown` with "no host checked it yet". Never `warn` or `fail` |
+
+Each row says who checked it (`source`: host, agent or control, with the time) and which projects use the app (`used_by`).
+
+### Agent at job start
+
+Before the fresh start of a job's first session, the agent loads the app's URL (15 s timeout). No answer, or a reset URL that doesn't answer, ends the job `blocked` with an [infrastructure error](infra-errors.md) of service `app`. Control adds it to the app's row. An app error never holds the run's queue.
+
+### Troubleshooting
+
+| Row says | Fix |
+|---|---|
+| `not reachable from <HOST> (ECONNREFUSED)` | The app is down, or listens only on `127.0.0.1`. On that host, run `curl -i <URL>` from a container on the agent network. |
+| `not reachable from <HOST> (ENOTFOUND)` | The agent network doesn't resolve the app's host name. Put the app on the same Docker network, or use a name the agents can resolve. |
+| `<HOST_A> can't reach it …; <HOST_B> can` | The hosts' networks differ. Fix the network of the failing host, or drain it. |
+| `no host checks apps yet` | No connected supervisor knows `apps.watch`. Add a host, or update its supervisor. |
+| `no host checked it yet` for App inside the agent | No warm or job container of the app runs yet. Set `ROVERQA_WARM_APPS` to 1 or more, or start a run. |
+| `the last report, from <HOST>, is N min old` | That host stopped checking: it is offline, or its supervisor restarted. See **Settings → Agents & hosts**. |
+
+`<HOST>`, `<HOST_A>` and `<HOST_B>` are host names from **Settings → Agents & hosts**; `<URL>` is the app's URL from the row.
 
 ## Supervisor environment
 

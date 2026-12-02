@@ -5,6 +5,7 @@
 //   agents.start → one fresh container per job (agent token + control URL as env) → agents.started
 //   every heartbeat, and as soon as a job container exits: host.status {resources, docker, containers, warm}
 //   a job container that exited → agent.exited, then removed once control answered after it (exits.ts)
+//   apps.watch → check each app from the agent network every interval and at job start → apps.health (app-health.ts)
 //
 // The supervisor never sees the Claude token or job data: agents get those from control over their own socket.
 import { existsSync, readFileSync } from 'node:fs';
@@ -15,6 +16,7 @@ import {
   CloseCode,
   errorMessage,
   HOST_CONTAINER_LABELS,
+  HOST_FEATURE_APP_HEALTH,
   HOST_PROTOCOL_VERSION,
   HOST_WS_PATH,
   HostControlMessage,
@@ -27,8 +29,9 @@ import {
 } from '@roverqa/shared';
 import WebSocket from 'ws';
 import { agentHostConfig, agentSpec, type SpecContext, warmSpec } from './agent-spec.js';
-import { type CredentialIo, CredentialStore, type StoredCredential } from './credential-store.js';
-import { type ContainerSummary, DEFAULT_DOCKER_SOCKET, type Docker, DockerError } from './docker.js';
+import { AppHealth, PROBE_KIND } from './app-health.js';
+import { CredentialStore, type StoredCredential } from './credential-store.js';
+import { type ContainerSummary, DEFAULT_DOCKER_SOCKET, DockerError } from './docker.js';
 import { dockerProblem, dockerUnreachableFix } from './docker-advice.js';
 import { AGENT_CONTAINER_PREFIX, DockerReads, type DockerSnapshot, jobOf } from './docker-state.js';
 import { runHostDoctor } from './doctor.js';
@@ -36,8 +39,9 @@ import { ExitLedger } from './exits.js';
 import { FatalError, joinControl, noCredentialError, normalControlUrl } from './join.js';
 import { measureResources } from './resources.js';
 import { cleanupOldSelf, replaceSelf, type SelfUpdateDeps } from './self-update.js';
+import type { HostSocket, Level, SupervisorOptions } from './supervisor-options.js';
 import { boundedGrace, withBoundedHeartbeat, withDeadline } from './timer-bounds.js';
-import { type RefillMethod, WarmPool } from './warm.js';
+import { profileKey, WarmPool } from './warm.js';
 
 export const DEFAULT_STATE_DIR = '/var/lib/roverqa-host';
 /** How long serve() waits after a fatal error before it returns. */
@@ -52,74 +56,10 @@ export const START_DEADLINE_MS = 150_000;
 export const WARM_WAIT_MARGIN_MS = 30_000;
 const STOP_SLACK_MS = 30_000;
 
-type Level = 'debug' | 'info' | 'warn' | 'error';
 type Ctl = HostControlMessage;
 type Payload<T extends Ctl['type']> = Extract<Ctl, { type: T }>['payload'];
 
-/** The bits of a `ws` WebSocket the supervisor uses (a fake in tests). */
-export interface HostSocket {
-  on(event: 'open', cb: () => void): unknown;
-  on(event: 'message', cb: (data: { toString(): string }) => void): unknown;
-  on(event: 'close', cb: (code: number, reason: { toString(): string }) => void): unknown;
-  on(event: 'error', cb: (err: Error) => void): unknown;
-  on(event: 'pong', cb: () => void): unknown;
-  send(data: string): void;
-  close(code?: number, reason?: string): void;
-  ping(): void;
-  /** Drop the connection at once, without a closing handshake (the peer may be gone). */
-  terminate(): void;
-}
-
-export interface SupervisorOptions {
-  /** Control's URL as this host reaches it. */
-  controlUrl: string;
-  /**
-   * URL agent containers dial. Default: `controlUrl`, the URL this host reaches control at. The `control_url` in
-   * agents.start (control's public URL) is not used: from a host's network it is often not the right address.
-   */
-  agentControlUrl?: string | null;
-  /** Single-use join token; only needed until the credential is stored. */
-  joinToken?: string | null;
-  /**
-   * File with the join token (e.g. written by the compose bootstrap), read whenever a join is needed. Used when
-   * `joinToken` is not set.
-   */
-  joinTokenFile?: string | null;
-  stateDir?: string;
-  docker: Docker;
-  /** The Docker socket `docker` talks to (ROVERQA_DOCKER_SOCKET), named in the fix when Docker is unreachable. */
-  dockerSocket?: string;
-  version: string;
-  /**
-   * Docker network for agent containers (e.g. the one control runs in). Default: Docker's default bridge.
-   * `self`: the network this supervisor's own container is on (compose: the stack's network, wherever it is).
-   */
-  agentNetwork?: string | null;
-  agentShmMb?: number;
-  /** This supervisor's own container id (for self-update and cleanup); null when not in a container. */
-  selfContainerId?: string | null;
-  fetch?: typeof fetch;
-  openSocket?: (url: string, headers: Record<string, string>) => HostSocket;
-  resources?: () => HostResources;
-  /** How long an agents.start, or a doctor or update pull, may take before it is reported as failed (START_DEADLINE_MS). */
-  startDeadlineMs?: number;
-  /** How long past its grace a `docker stop` may take before the container is killed (default 30 s). */
-  stopSlackMs?: number;
-  /** How the credential file is written (tests: a full disk). */
-  credentialIo?: CredentialIo;
-  /** How long the read-only Docker calls behind a status or hello may take (DOCKER_PROBE_MS, docker-state.ts). */
-  dockerProbeMs?: number;
-  now?: () => Date;
-  /** Monotonic milliseconds for durations (default Date.now). */
-  clock?: () => number;
-  /** Wait `ms` (reconnect backoff, fatal wait). Default: a timer. */
-  sleep?: (ms: number) => Promise<void>;
-  log?: (level: Level, msg: string, extra?: Record<string, unknown>) => void;
-  /** Warm containers per project (ROVERQA_WARM_APPS, warm.ts); default 0 = every job starts cold. */
-  warmApps?: number;
-  /** How warm containers are made (default: cold boot). */
-  refill?: RefillMethod;
-}
+export type { HostSocket, SupervisorOptions } from './supervisor-options.js';
 
 type Credential = StoredCredential;
 
@@ -154,10 +94,25 @@ export class Supervisor {
       clock: () => this.clock(),
       log: (level, msg, extra) => this.log(level, msg, extra),
     });
+    this.apps = new AppHealth({
+      docker: o.docker,
+      sharesAgentNetwork: () => o.agentNetwork === 'self',
+      agentNetwork: () => this.agentNetwork(),
+      agentImage: () => this.config?.agent_image ?? null,
+      hostId: () => this.cred?.host_id ?? 'host',
+      warmContainer: (profile) => this.warm.readyContainer(profile),
+      send: (request_id, results) => this.send('apps.health', { request_id, results }),
+      ...(o.fetch ? { fetch: o.fetch } : {}),
+      now: () => this.now(),
+      clock: () => this.clock(),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+    });
   }
 
   /** Warm single-use app containers, waiting for jobs (warm.ts). */
   readonly warm: WarmPool;
+  /** The target apps' health, checked from the agent network (app-health.ts). */
+  readonly apps: AppHealth;
 
   private lastHeard = 0;
   private clock(): number {
@@ -294,6 +249,7 @@ export class Supervisor {
       ws.on('error', (e) => this.log('warn', 'socket error', { error: e.message }));
       ws.on('close', (c, reason) => {
         if (this.live === ws) this.live = null;
+        this.apps.stop(); // control sends the list again after the next welcome
         this.exits.closed();
         this.log('info', 'disconnected from control', { code: c, reason: reason.toString() });
         resolve(c);
@@ -321,6 +277,7 @@ export class Supervisor {
    */
   stop(): void {
     this.stopped = true;
+    this.apps.stop();
     this.socket?.close(CloseCode.normal, 'supervisor stopping');
     this.wake?.();
   }
@@ -462,6 +419,12 @@ export class Supervisor {
       case 'host.update': // host work: a pull must not hold the welcome or a config change
         this.forJobs([], () => this.onFrame(msg));
         return;
+      case 'apps.watch': // a probe container takes seconds: never on the frame queue
+        void this.apps.watch(msg.payload.targets, msg.payload.interval_ms);
+        return;
+      case 'apps.check':
+        void this.apps.check(msg.payload.request_id, msg.payload.keys);
+        return;
       default:
         this.enqueue(() => this.onFrame(msg));
     }
@@ -535,6 +498,7 @@ export class Supervisor {
       supervisor_version: this.o.version,
       platform: 'docker',
       hostname: info?.Name ?? 'unknown',
+      features: [HOST_FEATURE_APP_HEALTH],
       resources,
       docker,
       containers: this.unreported(containers),
@@ -557,7 +521,9 @@ export class Supervisor {
         return;
       case 'agents.start':
       case 'agents.stop':
-        return; // dispatch() runs these per job
+      case 'apps.watch':
+      case 'apps.check':
+        return; // dispatch() runs these
       case 'doctor.run':
         await this.doctor(msg.payload);
         return;
@@ -697,11 +663,12 @@ export class Supervisor {
       if (!job && this.warm.has(c.Id)) continue; // warm, waiting for a job (a reconnect, not a restart)
       await this.removeOrphan(c.Id, job);
     }
-    for (const c of await this.o.docker.list({
-      label: [`${HOST_CONTAINER_LABELS.kind}=doctor`, `${HOST_CONTAINER_LABELS.host}=${this.cred!.host_id}`],
-    })) {
-      await this.removeOrphan(c.Id, null);
-    }
+    for (const kind of ['doctor', PROBE_KIND])
+      for (const c of await this.o.docker.list({
+        label: [`${HOST_CONTAINER_LABELS.kind}=${kind}`, `${HOST_CONTAINER_LABELS.host}=${this.cred!.host_id}`],
+      })) {
+        await this.removeOrphan(c.Id, null);
+      }
   }
 
   /** One container that can't be removed doesn't keep the others (or the status after welcome) from happening. */
@@ -795,6 +762,7 @@ export class Supervisor {
         const got = await this.warm.start({ image: p.image, env: a.env }, a.job_id, launch, cold, Math.min(left, this.warm.readyTimeoutMs));
         id = got.id;
         this.watchExit(id, a.job_id);
+        if (a.app) void this.apps.jobStarted(a.app, profileKey({ image: p.image, env: a.env }), id);
         results.push({ job_id: a.job_id, container_id: id, error: null });
         const stats = this.warm.stats();
         this.log('info', 'agent container started', {
@@ -840,6 +808,7 @@ export class Supervisor {
         }
       }
       this.watching.delete(id);
+      this.apps.containerGone(id);
       this.log('debug', 'agent container ended', { job_id: jobId, container_id: id.slice(0, 12) });
       this.heartbeat();
     })();

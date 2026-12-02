@@ -198,6 +198,17 @@ export class WarmPool {
     return p;
   }
 
+  /**
+   * A warm container that passed its readiness check and waits for a job: of the profile `key`, or of any profile when
+   * `key` is null. Null when there is none. The app health checks run in it (app-health.ts).
+   */
+  readyContainer(key: string | null): string | null {
+    return (
+      this.entries.find((e) => e.id !== null && e.readyAt !== null && !e.gone && e.waiter === null && (key === null || e.key === key))
+        ?.id ?? null
+    );
+  }
+
   /** Container ids of the warm containers waiting for a job (ready or booting). */
   has(id: string): boolean {
     return this.entries.some((e) => e.id === id);

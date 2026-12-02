@@ -3,6 +3,7 @@
 import path from 'node:path';
 import type { AgentConfig, Logger, VisionEndpoint } from '@roverqa/shared';
 import { errorMessage } from '@roverqa/shared';
+import { defaultReachApp } from './app-reach.js';
 import { BrowserHands } from './hands/browser.js';
 import type { ControlLink } from './host/link.js';
 import { type JobResult, JobRunner } from './job.js';
@@ -152,15 +153,14 @@ function controlLink(client: ControlClient, blobs: Pick<BlobUploader, 'put'>): C
   };
 }
 
+/** What the heartbeat says about the job that runs. */
+type JobHeartbeat = { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null };
+
 export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
   const outbox = new DurableOutbox(path.join(o.agent.buffer_dir, 'outbox'), (m) => o.log('warn', m));
   const blobs = blobUploader(o);
   let job: JobRunner | null = null;
-  let hb: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null } = {
-    sessionId: null,
-    lastStepSeq: null,
-    contextTokens: null,
-  };
+  let hb: JobHeartbeat = { sessionId: null, lastStepSeq: null, contextTokens: null };
   let visionOverride: { insight: VisionEndpoint; locate: VisionEndpoint | null } | null = null;
   let lastResult: JobResult | null = null;
   /** Set by the "pause" agent command, cleared by "resume": no new jobs meanwhile. */
@@ -219,12 +219,14 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
         // This job's own secrets: a job that ends late can't change the values another job resolves.
         const secrets = new JobSecrets(a.secrets);
         const vision = new VisionClient(a.vision.insight, secrets);
+        const appUrl = a.app?.url ?? o.appUrl; // the job's own app instance (one app per agent), else the agent's app
         const runner = new JobRunner({
           assignment: a,
           link,
           agentId,
           platform: o.agent.platform,
-          appUrl: a.app?.url ?? o.appUrl,
+          appUrl,
+          reachApp: defaultReachApp,
           claudeBin: o.agent.claude_bin,
           mcpCommand: o.mcpCommand,
           vision,
@@ -235,8 +237,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
           },
           makeHands: async (visionCaller) => {
             const h = new BrowserHands({
-              // The job's own app instance (one app per agent); the agent's configured app otherwise.
-              appUrl: a.app?.url ?? o.appUrl,
+              appUrl,
               persona: a.persona,
               vision: a.vision,
               timeouts: a.timeouts,

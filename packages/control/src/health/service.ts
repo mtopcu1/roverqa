@@ -1,8 +1,8 @@
 // Runs the health checks: all of them every 60 s (start()) and on demand (POST /health/run), keeps the latest
 // result per check and publishes `health.updated` to the live feed.
 
-import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Logger, VisionEndpoint } from '@roverqa/shared';
-import { errorMessage } from '@roverqa/shared';
+import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, InfraError, Job, Logger, VisionEndpoint } from '@roverqa/shared';
+import { appHealthKey, errorMessage } from '@roverqa/shared';
 import { secretName } from '../credentials/refs.js';
 import type { EngineCheck } from '../engine/client.js';
 import type { EventBus } from '../events.js';
@@ -11,6 +11,7 @@ import type { RawStore } from '../store/raw.js';
 import { one, upsert } from '../store/rows.js';
 import { notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { type AppEntry, type AppHealthBook, appEntries, appLabel, projectApps } from './app-health.js';
 import {
   type BrainTokenCache,
   type CheckDeps,
@@ -21,7 +22,6 @@ import {
   checkEmbedder,
   checkGitHub,
   checkHosts,
-  checkTarget,
   checkVision,
   RANK,
   SETUP_TOKEN_FIX,
@@ -29,6 +29,7 @@ import {
   type VisionPaidProbe,
 } from './checks.js';
 import { checkCapabilities, checkContract, checkEngine, checkPerception, type EngineCheckDeps } from './checks-engine.js';
+import { checkApp, checkTarget } from './checks-target.js';
 import { checkWarmPool, hasWarmPoolRow, type WarmPoolDeps } from './checks-warm.js';
 
 /** What the health checks read: every check's deps, the engine row's included. */
@@ -37,7 +38,12 @@ export type HealthDeps = CheckDeps &
   WarmPoolDeps & {
     /** Runs whose queue is held after a budget or auth refusal: the Queue row (runs/queue-hold.ts). */
     holds?: Pick<QueueHolds, 'held'>;
+    /** What the hosts and agents report about the target apps (app-health.ts); without it control probes alone. */
+    apps?: AppHealthBook;
   };
+
+/** A target app row's **Test** waits this long for the hosts' answers. */
+export const APP_CHECK_WAIT_MS = 12_000;
 
 /**
  * What the paid vision calls depend on: a change runs them again. The key itself is not part of it, nor anything
@@ -133,6 +139,7 @@ export class HealthService {
     private log: Logger = () => {},
   ) {
     d.secrets.onWrite = (name) => this.secretWritten(name);
+    if (d.apps) d.apps.onChange = (keys) => this.appsReported(keys);
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
       const ended = e.type === 'job.updated' && (e.job.status === 'failed' || e.job.status === 'blocked');
@@ -142,11 +149,57 @@ export class HealthService {
         this.noteBrainLimit(outcome, e.job.id);
       else if (e.type === 'job.updated' && e.job.status === 'failed' && CLAUDE_CLI_MISSING.test(e.job.outcome_summary ?? ''))
         this.noteCliMissing(e.job.outcome_summary!, e.job.id);
+      else if (e.type === 'job.updated' && e.job.status === 'blocked' && e.job.infra_error?.service === 'app')
+        this.noteAppFailure(e.job, e.job.infra_error);
       else if (e.type === 'step.created') {
         if (this.brainFailure) this.clearBrainFailure();
         if (this.cliMissing) this.clearCliMissing();
       }
     });
+  }
+
+  /** Reports about these apps came in: their rows follow at once. */
+  private appsReported(keys: string[]): void {
+    const defs = this.defs().filter((x) => keys.some((k) => x.id === `target:${k}`));
+    if (!defs.length) return;
+    void Promise.all(defs.map((def) => this.runDef(def, false)))
+      .then(() => this.publish())
+      .catch((e) => this.log('warn', 'target app rows failed to update', { error: errorMessage(e) }));
+  }
+
+  /** A job ended blocked because its agent could not reach the app: the app's row shows it. */
+  private noteAppFailure(job: Job, infra: InfraError): void {
+    let key: string;
+    try {
+      const p = this.store.project(job.project_id);
+      key = appHealthKey(p.target.app_mode, infra.endpoint ?? projectApps(p)[0]?.url ?? '');
+    } catch {
+      return;
+    }
+    const agent = job.agent_id ? one<{ name: string }>(this.d.db, 'SELECT name FROM agents WHERE id = ?', job.agent_id) : undefined;
+    this.d.apps?.agentFailure(key, {
+      name: agent?.name ?? null,
+      jobId: job.id,
+      detail: infra.provider_message.slice(0, 300),
+      at: infra.at,
+    });
+    this.log('warn', 'Target app: an agent could not reach the app at job start; its health row now shows it', {
+      job_id: job.id,
+      app: key,
+    });
+  }
+
+  /** The facts one app's row reads; a **Test** asks the hosts first. */
+  private async appFacts(app: AppEntry, onDemand: boolean) {
+    const book = this.d.apps;
+    if (book && onDemand) await book.checkNow([app.key], APP_CHECK_WAIT_MS);
+    return {
+      app,
+      fresh: book?.fresh(app.key) ?? [],
+      last: book?.reports(app.key)[0] ?? null,
+      agent: book?.agentFailureOf(app.key) ?? null,
+      watchers: book?.link?.watchers() ?? 0,
+    };
   }
 
   private tokenRef(): string {
@@ -292,9 +345,17 @@ export class HealthService {
           return r.result;
         },
       },
-      ...projects.map(
-        (p): CheckDef => ({ id: `target:${p.id}`, kind: 'target', name: `Target app · ${p.name}`, run: () => checkTarget(this.d, p) }),
+      ...appEntries(projects).map(
+        (a): CheckDef => ({
+          id: `target:${a.key}`,
+          kind: 'target',
+          name: `Target app · ${appLabel(a)}`,
+          run: async (onDemand) => checkApp(this.d, await this.appFacts(a, onDemand)),
+        }),
       ),
+      ...projects
+        .filter((p) => !projectApps(p).length)
+        .map((p): CheckDef => ({ id: `target:${p.id}`, kind: 'target', name: `Target app · ${p.name}`, run: () => checkTarget(p) })),
       ...projects
         .filter((p) => p.github)
         .map((p): CheckDef => ({ id: `github:${p.id}`, kind: 'github', name: `GitHub · ${p.name}`, run: () => checkGitHub(this.d, p) })),
@@ -412,6 +473,8 @@ export class HealthService {
       fix: r.status === 'ok' ? null : (r.fix ?? null),
       checked_at: this.d.clock.now().toISOString(),
       duration_ms: durationMs,
+      ...(r.source !== undefined ? { source: r.source } : {}),
+      ...(r.used_by ? { used_by: r.used_by } : {}),
     };
     this.results.set(def.id, check);
     return check;
@@ -428,6 +491,8 @@ export class HealthService {
     if (this.inflight) return this.inflight;
     this.inflight = (async () => {
       try {
+        // The hosts watch every app a project tests (sent only when the list changed).
+        this.d.apps?.watch(appEntries(this.store.projects()));
         await Promise.all(this.defs().map((def) => this.runDef(def, onDemand)));
         this.lastRunAt = this.d.clock.now().toISOString();
         return this.publish();

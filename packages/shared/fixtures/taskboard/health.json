@@ -45,15 +45,26 @@
    "duration_ms": 40
   },
   {
-   "id": "target:prj_taskboard",
+   "id": "target:net:http://localhost:3000",
    "kind": "target",
-   "name": "Target app · TaskBoard",
+   "name": "Target app · localhost:3000",
    "status": "ok",
-   "detail": "health URL 200 · reset: fresh container per job",
+   "detail": "answered 200",
    "metric": "35 ms",
    "fix": null,
    "checked_at": "2026-11-24T12:00:00.000Z",
-   "duration_ms": 40
+   "duration_ms": 40,
+   "source": {
+    "by": "host",
+    "name": "buildbox",
+    "at": "2026-11-24T11:59:48.000Z"
+   },
+   "used_by": [
+    {
+     "project_id": "prj_taskboard",
+     "name": "TaskBoard"
+    }
+   ]
   },
   {
    "id": "github:prj_taskboard",

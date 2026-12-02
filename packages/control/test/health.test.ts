@@ -13,10 +13,10 @@ import {
   checkEmbedder,
   checkGitHub,
   checkHosts,
-  checkTarget,
   checkVision,
   VISION_CALL_MAX_TOKENS,
 } from '../src/health/checks.js';
+import { checkTarget } from '../src/health/checks-target.js';
 import { usageLimitResetAt, visionProbeKey } from '../src/health/service.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl, VISION } from './helpers/control.js';
@@ -847,23 +847,15 @@ describe('Agents row: Claude CLI missing on an agent', () => {
   });
 });
 
-describe('target app check', () => {
-  const project = () => fixtures().project;
-  it('reports the health URL and the reset hook', async () => {
-    const ok = await checkTarget(setup({ 'http://localhost:3000/': () => new Response('ok') }).deps, project());
-    expect(ok).toMatchObject({ status: 'ok', detail: 'health URL 200 · reset: fresh container per job' });
-    t.close();
-    const bad = await checkTarget(setup({ 'http://localhost:3000/': () => new Response('x', { status: 502 }) }).deps, project());
-    expect(bad).toMatchObject({ status: 'fail', fix: "curl -i http://localhost:3000/   # check the app's logs" });
-    t.close();
-    const unreachable = await checkTarget(setup({}).deps, project());
-    expect(unreachable.status).toBe('warn');
-    t.close();
-    const win = await checkTarget(setup({}).deps, {
-      ...project(),
+describe('target app check (window title)', () => {
+  it('agents check the window themselves; a Windows desktop app without a reset command warns', () => {
+    const p = fixtures().project;
+    const win = checkTarget({
+      ...p,
       target: { platform: 'windows-desktop', start_command: null, ready: { kind: 'window_title', title: 'App' }, reset_command: null },
     });
     expect(win).toMatchObject({ status: 'warn', detail: 'ready check: window "App" (checked by agents) · reset: none configured' });
+    expect(win.fix).toContain('reset_command');
   });
 });
 
@@ -1013,7 +1005,7 @@ describe('health service and API', () => {
       ['agents', 'warn'],
       ['hosts', 'ok'],
       ['brain', 'ok'],
-      ['target:prj_taskboard', 'ok'],
+      ['target:net:http://localhost:3000', 'ok'],
       ['github:prj_taskboard', 'fail'],
       ['embedder', 'ok'],
       ['queue', 'ok'],

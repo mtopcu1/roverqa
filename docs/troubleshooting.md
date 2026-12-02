@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-30
+reviewed: 2026-12-02
 ---
 
 # Troubleshooting
@@ -133,6 +133,7 @@ Same for all three modes:
 | Agents still test TaskBoard | Pass your override file (`-f deploy/my-app.yml`) on every compose command ([add-your-app.md](add-your-app.md#troubleshooting)). |
 | Job fails: `app reset failed (…); the session did not start` | The app's reset URL or command failed or didn't answer in 2 minutes, so Rover didn't test on a dirty app. Press **Test** on the instance under **Settings → Target app → App instances** ([fresh start](app-modes.md#fresh-start)). |
 | Jobs stay queued while agents are idle | Every app instance is in use: one job per instance at a time. Add instances ([how](add-your-app.md#give-rover-several-app-instances)); with one app URL, jobs run one at a time. |
+| Job `blocked`: `app network: …` or `app timeout: …` | The agent couldn't reach the app (or its reset URL) at job start, so the job didn't test a dead app. **Settings → Health → Target app** shows whether the hosts reach it. Start the app or fix its URL, then start the run again. |
 | Job fails: `cannot assign: …` and the run ends `failed` | The job couldn't be handed to an agent: its persona was removed, or the vision endpoint isn't configured. Fix the setting named in the message, then start the run again. |
 | Job fails: `agent did not stop within … s` | The agent was asked to stop and never confirmed. The job ends after the stop grace (**Settings → Limits & usage caps → Timeouts → Graceful stop**) plus 2 minutes, and its slot is freed. Check the agent's logs for a hung browser or brain. |
 | Job waits with `rejected by N agents: …`, or fails with `rejected by every agent (3): …` | Agents refuse the job, and the message says why. A job that 3 different agents refuse fails. Fix what the reason names (for example the agent version, or a missing plan), then start it again. |
@@ -148,7 +149,8 @@ Same for all three modes:
 | Symptom | Fix |
 |---|---|
 | Agent can't reach the app: `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` (compose) or a LAN name, make the app listen on `0.0.0.0`, and open its port. |
-| Health: target `not reachable from control` | Expected when only the agents reach the app. |
+| Health: target `not reachable from <HOST_NAME> (…)` | That host can't reach the app from where its agents run. Make the app listen on `0.0.0.0`, check the URL, and run `curl -i <APP_URL>` on that host ([app health](reference/hosts.md#app-health)). |
+| Health: target `unknown`, `no host checked it yet` | Fine: no host has checked the app yet, and control can't reach it itself. A host checks it within a minute of connecting. |
 | Repros fail with connection errors, or differ while other agents run | Agents share one app: parallel repro jobs reset it under each other. Run one agent at a time, or use **App inside the agent**. |
 
 ### App next to Rover

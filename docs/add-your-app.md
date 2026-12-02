@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-11-30
+reviewed: 2026-12-02
 ---
 
 # Add your own app
@@ -302,7 +302,7 @@ You should see `created project prj_… (<PROJECT_NAME>)` and one `credential {{
 
 With `deploy/my-app.yml`, the log also has `warning: ROVERQA_APP_INSTANCES doesn't list ROVERQA_APP_URL …; ignoring it` on every `up` until you set your own `ROVERQA_APP_INSTANCES`. That's the sample's list, and it's fine.
 
-In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "not reachable from control" when only agents reach the app (always so for **App inside the agent**).
+In the dashboard, **Settings → Health** shows one **Target app** row per app, `ok` with "checked by host <HOST_NAME>, N s ago". Right after `up`, before a host has checked it, the row is `unknown` with "no host checked it yet". For **App inside the agent**, a host checks it once a warm or job container of the app runs.
 
 ## Troubleshooting
 
@@ -318,7 +318,7 @@ In the dashboard, **Settings → Health** shows the target row `ok`, or `warn` "
 | All | Agent types `{{cred:email}}` literally | The credential doesn't exist in this project. Check `GET /api/v1/projects/<PROJECT_ID>/credentials`. |
 | All | The same by-design behaviour keeps coming back | Add it to **Known limits**, or label the issue `rover:intended` ([findings.md](findings.md)). |
 | App at a URL | Reachability check prints `fetch failed` | Inside a container, `localhost` is the container. Use `host.docker.internal` with the `extra_hosts` line, make the app listen on `0.0.0.0`, and allow its port in the machine's firewall. |
-| App at a URL | Health: target `health URL not reachable from control … agents may still reach it` | Expected when only the agents' network reaches the app. Agents open it at job start. |
+| App at a URL | Health: target `not reachable from <HOST_NAME> (…)` | That host can't reach the app from its agent network. Run `curl -i <APP_URL>` on that host from a container on the agent network ([app health](reference/hosts.md#app-health)). |
 | App next to Rover | `ENOTFOUND myapp` | The service isn't in the stack. Pass both `-f` files, and check `docker compose … ps myapp`. |
 | App inside the agent | Jobs on the host fail with `agent container exited with code 3` | The app exited or didn't answer in time, so the agent didn't start. Control's log has the container's last lines (`agent container output`). On the host, `docker run --rm -e ROVERQA_AGENT_TOKEN=doctor-only -e ROVERQA_DOCTOR_PER_JOB=1 <AGENT_IMAGE> doctor` prints `roverqa-app: the app did not answer on …` (or `exited before it answered`) and the app's last log lines. Raise `ROVERQA_APP_READY_TIMEOUT_S` for a slow start. |
 | App inside the agent | Every job tests TaskBoard, not your app | The override isn't applied. Pass both `-f` files on every compose command, then check **Settings → Agents & hosts**: the host's agent image is `my-app-agent:dev`. |

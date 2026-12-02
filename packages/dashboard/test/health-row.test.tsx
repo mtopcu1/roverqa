@@ -33,7 +33,7 @@ function show(c: HealthCheck): HTMLElement {
   el = document.createElement('div');
   document.body.append(el);
   root = createRoot(el);
-  act(() => root!.render(<HealthRow c={c} testing={false} onTest={() => {}} />));
+  act(() => root!.render(<HealthRow c={c} now={Date.parse('2026-11-28T00:00:12Z')} testing={false} onTest={() => {}} />));
   return el;
 }
 
@@ -43,5 +43,25 @@ describe('health row', () => {
   });
   it('hides the fix of an ok row', () => {
     expect(show(row({ status: 'ok', fix: 'something' })).textContent).not.toContain('Fix:');
+  });
+  it('a target app row says who checked it, when, and which projects use the app', () => {
+    const text = show(
+      row({
+        id: 'target:net:http://app-1:8080',
+        kind: 'target',
+        name: 'Target app · app-1:8080',
+        status: 'ok',
+        detail: 'answered 200',
+        source: { by: 'host', name: 'gpu-box', at: '2026-11-28T00:00:00Z' },
+        used_by: [
+          { project_id: 'prj_0001', name: 'Shop' },
+          { project_id: 'prj_0002', name: 'Admin' },
+        ],
+      }),
+    ).querySelector('[data-testid="health-source"]')!.textContent;
+    expect(text).toBe('checked by host gpu-box, 12 s ago · used by 2 projects: Shop, Admin');
+  });
+  it('other rows have no source line', () => {
+    expect(show(row({})).querySelector('[data-testid="health-source"]')).toBeNull();
   });
 });

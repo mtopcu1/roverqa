@@ -12,6 +12,7 @@ import {
   MCP_TOOL_NAMES,
   type UsageRecord,
 } from '@roverqa/shared';
+import { type ReachFn, reachApp } from './app-reach.js';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { claudeEnv } from './brain/claude.js';
 import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
@@ -58,6 +59,8 @@ export interface JobRunnerDeps {
   onHeartbeatState?: (s: { sessionId: string | null; lastStepSeq: number | null; contextTokens: number | null }) => void;
   /** Reset the app (tests inject a fake). Default: POST/GET the reset URL, or run the reset command. */
   resetApp?: ResetFn;
+  /** Reach the app at job start (app-reach.ts); unset: no reach check (tests, jobs without an app of their own). */
+  reachApp?: ReachFn;
   /**
    * Don't reset the app or reopen the browser between sessions: a repro job's brain attempt, which runs on the
    * attempt's browser right after the repro runner reset the app.
@@ -321,6 +324,8 @@ export class JobRunner {
         // Every session starts on a fresh app in a new browser (signed out): reset, then open the browser.
         let fresh: FreshStart | null = null;
         if (!this.d.skipAppReset) {
+          // Nothing answers at the app: the job ends blocked with a typed app error, not as a failed exploration.
+          if (sessions === 1 && this.d.reachApp) await reachApp(this.d.appUrl, this.d.reachApp);
           if (hands) {
             await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
             hands = null;
