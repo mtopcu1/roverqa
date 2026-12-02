@@ -302,8 +302,9 @@ function batchProblems(batch: readonly IngestRecord[]): string[] {
 /**
  * An ordered batch of records. Checked here: the order inside the batch (no hole and no frame break without a gap
  * record), that a stream has one owner and one end, that `record_no` counts up by one per stream, and that no id is
- * in the batch twice. The order against what the engine already has is checked by the engine, which refuses with
- * `conflict`.
+ * in the batch twice. Against what it already has, the engine checks the rest and refuses with `conflict`: a stream
+ * whose first `record_no` in the batch is neither one it has nor its last plus one, and a `record_no` it has with
+ * another record under it.
  */
 export const IngestRecordsRequest = named(
   'IngestRecordsRequest',
@@ -318,8 +319,9 @@ export type IngestRecordsRequest = z.infer<typeof IngestRecordsRequest>;
 
 /**
  * How many records were new, and how many the engine already had. A record is the same record when its stream and
- * its `record_no` are the same, and only then: a re-sent one is skipped, so a retried batch is safe, and no record is
- * ever skipped for another reason (an id that repeats under a new `record_no` is refused with `conflict`). For a
+ * its `record_no` are the same and it holds the same content: a re-sent one is skipped, so a retried batch is safe.
+ * No record is ever skipped for another reason: a known `record_no` with other content, and an id that repeats under
+ * a new `record_no`, are refused with `conflict`. For a
  * stream whose first record was in the batch: whether the screen it starts on is one the engine knows.
  */
 export const IngestRecordsResponse = named(

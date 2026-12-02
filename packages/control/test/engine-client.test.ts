@@ -120,6 +120,12 @@ describe('engine client: hello and versions', () => {
     expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
     expect(engine.requests[1]!.headers).toMatchObject({ 'x-roverqa-engine-contract': '2' });
   });
+
+  it('an engine that lists the new version without the old one is not agreed with, and nothing else is sent', async () => {
+    engine.versions = [2];
+    await err(client().ingestFacts([sampleFact()]));
+    expect(engine.paths().filter((p) => p !== 'POST /hello')).toEqual([]);
+  });
 });
 
 describe('engine client: token and settings', () => {
