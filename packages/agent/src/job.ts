@@ -8,11 +8,24 @@ import {
   errorMessage,
   type InfraError,
   type JobAssignment,
+  type JobOutcome,
+  known,
   MAX_STOP_GRACE_MS,
   MCP_TOOL_NAMES,
+  RECORD_TEXT_MAX,
   type UsageRecord,
+  unknown,
 } from '@roverqa/shared';
-import { type ReachFn, reachApp } from './app-reach.js';
+import {
+  agentHealth,
+  appBlank,
+  appInstanceOf,
+  blankFrameProbe,
+  type HealthResult,
+  type ReachFn,
+  reachApp,
+  SignInWatch,
+} from './app-reach.js';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { claudeEnv } from './brain/claude.js';
 import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
@@ -34,7 +47,7 @@ import { JobSecrets } from './util/secrets.js';
 import { jobUsageScope, usageRecord } from './util/usage.js';
 import { isVerifyJob, runVerifyJob } from './verify/index.js';
 import type { VisionCaller } from './vision/client.js';
-import { infraError, infraOf } from './vision/infra.js';
+import { infraError, infraOf, unknownFromInfra } from './vision/infra.js';
 import { VisionOutageGuard } from './vision/outage.js';
 
 export interface JobRunnerDeps {
@@ -126,6 +139,24 @@ export function brainInfra(error: string, model: string | null): InfraError | nu
   if (kind === 'auth' || /oauth/i.test(said)) return infraError(src, 'auth', said, /\b401\b/.test(said) ? 401 : null);
   if (kind === 'rate_limit') return infraError(src, 'rate_limit', said, /\b429\b/.test(said) ? 429 : null);
   return null;
+}
+
+/**
+ * How a job ended, as records say it (docs/reference/engine-contract.md). A job a service stopped is blocked with that
+ * service as the reason; a mission the agent ended itself without finishing gave up, in the agent's own words.
+ */
+export function jobOutcome(r: Pick<JobResult, 'status' | 'detail' | 'infra' | 'done'>): JobOutcome {
+  const said = (text: string | null | undefined, or: string) => (text?.trim() || or).slice(0, RECORD_TEXT_MAX);
+  if (r.status === 'blocked')
+    return {
+      type: 'blocked',
+      // A blocked job without a typed refusal: nobody kept track of what stopped it.
+      reason: r.infra ? unknownFromInfra(r.infra, r.detail ?? undefined) : unknown('not_tracked', r.detail ?? undefined),
+    };
+  if (r.status === 'failed') return { type: 'failed', error: said(r.detail, 'the job failed') };
+  if (r.status === 'cancelled') return { type: 'cancelled' };
+  if (r.done && r.done.outcome !== 'completed') return { type: 'gave_up', said: said(r.done.summary, r.done.outcome) };
+  return { type: 'completed' };
 }
 
 /** Deadline from the job's mode (SPEC §8): mission timeout or discovery duration. */
@@ -234,6 +265,75 @@ export class JobRunner {
     return { status: 'completed', detail: done ? `${done.outcome}: ${done.summary}` : (end ?? null), infra: null };
   }
 
+  /** The job's last word: how it ended. A repro attempt's brain runner ends no job, so it says nothing. */
+  private end(r: JobResult): JobResult {
+    if (!this.d.skipAppReset) this.d.link.sendDurable('job.outcome', { job_id: this.jobId, outcome: jobOutcome(r) });
+    return r;
+  }
+
+  /** One health check of the job's app instance, as the agent made it. */
+  private health(check: 'reachable' | 'start_screen', result: HealthResult): void {
+    const health = agentHealth(appInstanceOf(this.d.assignment.app, this.d.appUrl), check, result);
+    this.d.link.sendDurable('app.health', { job_id: this.jobId, health });
+  }
+
+  /** Reach the app at job start. Nothing answers: reported unhealthy, and the job ends blocked (app-reach.ts). */
+  private async reach(): Promise<void> {
+    if (!this.d.reachApp) return;
+    try {
+      const reached = await reachApp(this.d.appUrl, this.d.reachApp);
+      this.health('reachable', reached ? known('healthy', 1, 'reach') : unknown('not_read', 'the app URL could not be loaded'));
+    } catch (e) {
+      this.health('reachable', known('unhealthy', 1, 'reach'));
+      throw e;
+    }
+  }
+
+  /**
+   * The blank-frame probe (app-reach.ts), before any step is made on what the app shows: `when` says after what. A
+   * blank frame: reported unhealthy, and the job ends blocked. A repro attempt's brain runner starts mid-attempt: no probe.
+   */
+  private async probe(hands: BrowserPort, when: string): Promise<void> {
+    if (this.d.skipAppReset) return;
+    const result = await blankFrameProbe(() => hands.screenshot(), this.d.assignment.timeouts.settle_ms);
+    this.health('start_screen', result);
+    if (result.known && result.value === 'unhealthy') throw appBlank(this.d.appUrl, when);
+  }
+
+  /**
+   * The session's view of the job. After a sign-in the app is probed again: a blank frame ends the job like a service
+   * that is out, and the session takes no further step.
+   */
+  private sessionContext(sessionId: string, hands: BrowserPort): SessionContext {
+    const a = this.d.assignment;
+    const signIn = new SignInWatch();
+    return {
+      ...sessionContextOf(a, sessionId, this.d.agentId, (m) => this.log(m)),
+      appInstance: appInstanceOf(a.app, this.d.appUrl),
+      afterAct: async (credential) => {
+        if (!signIn.ended(credential) || this.failure) return;
+        await this.probe(hands, 'after the sign-in').catch((e: unknown) => {
+          this.blockedBy = infraOf(e);
+          this.failure = errorMessage(e);
+          this.log(`job ends: ${this.failure}`);
+          this.stop(a.timeouts.stop_grace_ms);
+        });
+      },
+    };
+  }
+
+  /** A new browser on the app, checked before the session starts on it. */
+  private async open(): Promise<BrowserPort> {
+    const hands = await this.d.makeHands(this.vision);
+    try {
+      await this.probe(hands, 'at the start');
+    } catch (e) {
+      await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
+      throw e;
+    }
+    return hands;
+  }
+
   /** A repro attempt's brain runner: stopped with this job, and forgotten when it ends. */
   private adopt(r: JobRunner): () => void {
     this.inner.add(r);
@@ -274,7 +374,9 @@ export class JobRunner {
     const env = this.d.env ?? process.env;
     // A verification job replays an engine's plan with the hands alone: no brain, so no Claude CLI needed.
     if (isVerifyJob(a))
-      return this.fenced('verification', (l) => runVerifyJob({ ...this.d, vision: this.vision, link: l }, () => this.stopped));
+      return this.end(
+        await this.fenced('verification', (l) => runVerifyJob({ ...this.d, vision: this.vision, link: l }, () => this.stopped)),
+      );
     // The agent image does not include the Claude CLI: without it, end the job now with the fix, before a browser
     // opens or the app resets. Every other kind of job needs it (the brain of an exploration, a repro's brain-guided
     // attempt, a repro analysis). Control shows the same reason on Settings → Health.
@@ -282,16 +384,17 @@ export class JobRunner {
       const detail = claudeCliMissingDetail(this.d.claudeBin);
       this.log(`job failed: ${detail}`);
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
-      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+      return this.end({ status: 'failed', detail, sessions: 0, brain: null, steps: 0 });
     }
-    if (a.job.kind === 'repro' || a.repro)
-      return this.fenced('repro', (l) =>
+    if (a.job.kind === 'repro' || a.repro) {
+      const repro = (l: ControlLink) =>
         runReproJob(
           { ...this.d, vision: this.vision, link: l },
           () => this.stopped,
           (r) => this.adopt(r),
-        ),
-      );
+        );
+      return this.end(await this.fenced('repro', repro));
+    }
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });
 
@@ -304,7 +407,7 @@ export class JobRunner {
       const detail = `job setup failed: ${errorMessage(e)}`.slice(0, 500);
       this.log(detail);
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
-      return { status: 'failed', detail, sessions: 0, brain: null, steps: 0 };
+      return this.end({ status: 'failed', detail, sessions: 0, brain: null, steps: 0 });
     }
     const { work, brainCwd, mcpConfigPath, bridge } = setup;
 
@@ -325,7 +428,7 @@ export class JobRunner {
         let fresh: FreshStart | null = null;
         if (!this.d.skipAppReset) {
           // Nothing answers at the app: the job ends blocked with a typed app error, not as a failed exploration.
-          if (sessions === 1 && this.d.reachApp) await reachApp(this.d.appUrl, this.d.reachApp);
+          if (sessions === 1) await this.reach();
           if (hands) {
             await closeWithin(hands, this.d.closeTimeoutMs, (m) => this.log(m));
             hands = null;
@@ -333,7 +436,7 @@ export class JobRunner {
           fresh = await freshStart(a.app, this.d.resetApp);
           if (!fresh.fresh) this.log('warning: no app reset configured; the session starts on the app as it is');
         }
-        if (!hands) hands = await this.d.makeHands(this.vision);
+        hands ??= await this.open();
         if (sessions === 1) link.sendDurable('job.status', { job_id: a.job.id, status: 'running', detail: null });
         const r = await this.runSession(sessions, hands, handover, deadline, mcpConfigPath, brainCwd, env, fresh);
         brainResult = r.brain;
@@ -358,7 +461,7 @@ export class JobRunner {
     }
     link.sendDurable('job.status', { job_id: a.job.id, status, detail, ...(infra ? { infra_error: infra } : {}) });
     const doneCall = this.host?.doneResult;
-    return {
+    return this.end({
       status,
       detail,
       ...(infra ? { infra } : {}),
@@ -366,7 +469,7 @@ export class JobRunner {
       brain: brainResult,
       steps,
       done: doneCall ? { outcome: doneCall.outcome, summary: doneCall.summary } : null,
-    };
+    });
   }
 
   /** The job's work dir, the tool bridge and the MCP config for claude. Cleans up what it made when a step fails. */
@@ -446,12 +549,7 @@ export class JobRunner {
     };
     link.sendDurable('session.started', { session });
 
-    this.host = new SessionHost(
-      sessionContextOf(a, sessionId, this.d.agentId, (m) => this.log(m)),
-      hands,
-      this.vision,
-      link,
-    );
+    this.host = new SessionHost(this.sessionContext(sessionId, hands), hands, this.vision, link);
     if (this.stopped) this.host.requestStop();
     const host = this.host;
     const briefing = { ...a.briefing, handover_summary: handover };

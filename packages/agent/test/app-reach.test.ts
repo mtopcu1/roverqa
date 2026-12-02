@@ -21,11 +21,11 @@ describe('app reach', () => {
   });
 
   it('any other error is left to the session', async () => {
-    await expect(reachApp(URL, fails(new TypeError('Invalid URL')))).resolves.toBeUndefined();
+    await expect(reachApp(URL, fails(new TypeError('Invalid URL')))).resolves.toBe(false);
     expect(appUnreachable(URL, new Error('boom'))).toBeNull();
   });
 
   it('an answer is a reach', async () => {
-    await expect(reachApp(URL, async () => {})).resolves.toBeUndefined();
+    await expect(reachApp(URL, async () => {})).resolves.toBe(true);
   });
 });
