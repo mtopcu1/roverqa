@@ -14,7 +14,14 @@ import { Code, isKnown } from './open.js';
  *   peer speaks 2.
  */
 export const ENGINE_CONTRACT_VERSION = 2;
-/** Both versions are spoken: a peer that knows only 1 still negotiates 1, a peer that knows both gets 2. */
+/**
+ * Both versions are spoken: a peer that knows only 1 still negotiates 1, a peer that knows both gets 2.
+ *
+ * What agreeing on 2 means while both are supported: the record routes may be called. It does not take the routes of
+ * version 1 away. A peer that lists 1 serves every version 1 route in full whatever was agreed, so a caller that
+ * lists both and has not moved a call to the record routes yet keeps using the version 1 route for it. A peer that
+ * lists only 2 serves hello, health and the routes of version 2.
+ */
 export const SUPPORTED_ENGINE_CONTRACT_VERSIONS = [1, 2] as const;
 /** The first contract version with the record routes. */
 export const ENGINE_RECORDS_CONTRACT_VERSION = 2;
