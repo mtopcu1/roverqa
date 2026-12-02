@@ -12,6 +12,7 @@ import type { VisionCaller } from '../vision/client.js';
 import { deepLocate, needsDeepLocate } from './deep-locate.js';
 import { type MidsceneExecutionLike, mapExecutions } from './dump.js';
 import type { ActOptions, ActOutcome, BrowserPort, LocateOptions, ScrollAmount, ScrollDirection, VisionCallStats } from './port.js';
+import { NOT_INPUT } from './timed.js';
 import { typeIntoDateLike } from './typed-value.js';
 import { guardOpenAIClient, newVisionStats } from './vision-guard.js';
 
@@ -66,8 +67,6 @@ export function midsceneModelConfig(
 const POINTER_ACTIONS = new Set(['Tap', 'DoubleClick', 'RightClick', 'Hover', 'Input']);
 /** Device actions Rover already wrapped (deep-locate, input hook): never wrapped twice. */
 const WRAPPED = new WeakSet<DeviceActionLike>();
-/** Device actions that send no input to the page: no reaction to watch. */
-const NOT_INPUT = new Set(['Sleep', 'Finished', 'Assert']);
 
 export type DeviceActionLike = { name: string; call: (param: Record<string, unknown>, ctx: unknown) => Promise<unknown> };
 
@@ -139,7 +138,7 @@ export class BrowserHands implements BrowserPort {
   /** Deep-locate refinements in the current run: Midscene's dump keeps the first-pass point, Rover records the real one. */
   private nudges: { from: [number, number]; to: [number, number]; rect: Rect }[] = [];
   /** The current act's input hook (ActOptions.onInput): runs right before each device action reaches the page. */
-  private onInput: (() => Promise<void>) | null = null;
+  private onInput: ((name?: string) => Promise<void>) | null = null;
   /** Date / time inputs that didn't take the intended value, until the repro runner takes them. */
   private typedMismatches: string[] = [];
   /** The window size. Readers keep a reference to this object, so a resize updates it in place. */
@@ -206,7 +205,7 @@ export class BrowserHands implements BrowserPort {
   /** The input hook of the act in progress, before a device action reaches the page. A failing hook never stops the act. */
   private async beforeInput(name: string): Promise<void> {
     if (NOT_INPUT.has(name) || !this.onInput) return;
-    await this.onInput().catch((e: unknown) => this.log(`input hook failed: ${errorMessage(e)}`));
+    await this.onInput(name).catch((e: unknown) => this.log(`input hook failed: ${errorMessage(e)}`));
   }
 
   /**

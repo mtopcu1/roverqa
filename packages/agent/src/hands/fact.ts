@@ -8,8 +8,11 @@ import {
   CRED_REF_PATTERN,
   type FactAction,
   type FactActionStep,
+  type FactRole,
+  type FactSignal,
   type ImageRef,
   type OutcomeClass,
+  type RetryReason,
   type SubStep,
   Viewport,
 } from '@roverqa/shared';
@@ -44,6 +47,12 @@ export interface FactInput {
   substeps: SubStep[];
   /** Where the final try's sub-steps start, after a retry (its inputs are the act's sequence). Default 0. */
   sequenceFrom?: number;
+  /** Only these sub-steps (positions in `substeps`) are this fact's inputs (one try of a split act); default all. */
+  only?: readonly number[];
+  /** The fact's role in its step (default `act`), why a retry was one, and the act's measured signals. */
+  role?: FactRole;
+  retryReason?: RetryReason | null;
+  signals?: readonly FactSignal[];
   status: ActStatus;
   /** The input moment (hands clock, ms since the epoch). */
   zero: number;
@@ -110,14 +119,26 @@ function stepOf(substeps: SubStep[], a: SubStep, browser: BrowserAction | null):
   };
 }
 
+/** The finished actions from `from` on, limited to the positions `only` when given. */
+function inputsOf(substeps: SubStep[], from: number, only?: readonly number[]): SubStep[] {
+  const keep = only ? new Set(only) : null;
+  return substeps.filter((s, i) => i >= from && (!keep || keep.has(i)) && finished(s));
+}
+
 /**
  * The act as it can be performed again, described by content, credential references only: its last finished action,
  * and every finished action in order (`sequence`). A select is a click on the dropdown, then a click on the option: a
  * replay of the last click alone would click into a closed dropdown. `from`: where the final try's sub-steps start
  * (a retried act repeats the same inputs; only the final try's are the act).
  */
-export function factAction(instruction: string | null, browser: BrowserAction | null, substeps: SubStep[], from = 0): FactAction {
-  const done = substeps.filter((s, i) => i >= from && finished(s));
+export function factAction(
+  instruction: string | null,
+  browser: BrowserAction | null,
+  substeps: SubStep[],
+  from = 0,
+  only?: readonly number[],
+): FactAction {
+  const done = inputsOf(substeps, from, only);
   const a = done.at(-1) ?? null;
   const last = a ? stepOf(substeps, a, browser) : null;
   return {
@@ -134,14 +155,15 @@ export function factAction(instruction: string | null, browser: BrowserAction | 
 export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFact {
   const iso = (ms: number) => new Date(ms).toISOString();
   const s = f.settle;
-  const a = targetOf(f.substeps, f.substeps.findLast(finished) ?? null);
+  const a = targetOf(f.substeps, inputsOf(f.substeps, f.sequenceFrom ?? 0, f.only).at(-1) ?? null);
   const ok = f.status === 'ok';
+  const role = f.role ?? 'act';
   return ActionFact.parse({
     id: newId('actionFact'),
     ...sink.context,
     seq,
     step_id: f.stepId,
-    action: factAction(f.instruction, f.browser, f.substeps, f.sequenceFrom ?? 0),
+    action: factAction(f.instruction, f.browser, f.substeps, f.sequenceFrom ?? 0, f.only),
     located: a?.locate_prompt && a.center ? { prompt: a.locate_prompt, center: a.center, rect: a.rect ?? null, refined: f.refined } : null,
     act_status: f.status,
     before: f.before,
@@ -159,5 +181,8 @@ export function actionFact(sink: FactSink, seq: number, f: FactInput): ActionFac
     environment: { viewport: Viewport.parse(f.viewport), app_version: sink.appVersion ?? null, host_load: f.hostLoad },
     before_observation_id: f.beforeObservationId ?? null,
     after_observation_id: f.afterObservationId ?? null,
+    role,
+    ...(role === 'retry' ? { retry_reason: f.retryReason ?? null } : {}),
+    ...(f.signals?.length ? { signals: [...f.signals] } : {}),
   });
 }
