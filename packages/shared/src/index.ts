@@ -28,6 +28,7 @@ export * from './images.js';
 export * from './log.js';
 export * from './mcp.js';
 export * from './metrics.js';
+export * from './model/app-health.js';
 export * from './model/engine-views.js';
 export * from './model/finding-verification.js';
 export * from './model/findings.js';
