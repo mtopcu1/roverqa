@@ -89,3 +89,23 @@ export function verdictLine(v: ReplayVerdict): string {
   const missed = v.attempts - v.reached;
   return `${v.reproduced}/${v.attempts} attempts reproduced${missed ? `, ${missed} did not reach the trigger` : ''}`;
 }
+
+/**
+ * The fold of a verification no single path confirmed, over every attempt of it, with the note of its end. Seen as
+ * often as a confirmation needs over several paths and never missed: reproduced all the same. Mixed: the best path
+ * (`best`, with `bestReproduced` attempts) and why it did not confirm: another attempt got there without the symptom,
+ * or there were too few.
+ */
+export function unconfirmed(
+  reproduced: number,
+  clear: number,
+  need: number,
+  best: string,
+  bestReproduced: number,
+): { fold: VerdictFold; summary: string } {
+  const fold = foldVerdict(reproduced, clear, need);
+  if (fold === 'reproduced')
+    return { fold, summary: `${reproduced} attempts reproduced over several paths; none that reached the trigger was without the symptom` };
+  const why = bestReproduced >= need ? 'not every attempt that reached the trigger showed it' : 'fewer than needed';
+  return { fold, summary: `${best} attempts reproduced (${why})` };
+}

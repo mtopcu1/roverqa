@@ -198,8 +198,13 @@ export class BuiltinChecker implements CheckerAdapter {
     return rounds;
   }
 
+  /** The inputs a plan replays: up to the input the claim is about. Empty when that input is not in the stream. */
+  private replayed(c: Claimed): Input[] {
+    return c.inputs.slice(0, c.inputs.findIndex((i) => i.id === c.claim.triggerInputId) + 1);
+  }
+
   private round(leadId: string, c: Claimed, attempts: readonly JudgedAttempt[]): RoundState {
-    return foldRound(leadId, attempts, strategiesFor(c.inputs));
+    return foldRound(leadId, attempts, strategiesFor(this.replayed(c)));
   }
 
   private verify(projectId: string, leadId: string): Known<VerifyPlanV2> {
@@ -207,14 +212,14 @@ export class BuiltinChecker implements CheckerAdapter {
     if (!report) return unknown('not_tracked', `the built-in checker holds no lead ${leadId}`);
     const c = this.claimed(report);
     if (!c.claim.wanted) return unknown('evidence_missing', 'the report has no measurement to take again');
-    const trigger = c.inputs.findIndex((i) => i.id === c.claim.triggerInputId);
-    if (trigger < 0) return unknown('gap_in_stream', 'the input the report was made at is not in its stream');
+    const inputs = this.replayed(c);
+    if (inputs.length === 0) return unknown('gap_in_stream', 'the input the report was made at is not in its stream');
     const rounds = this.rounds(projectId, leadId, c);
     const latest = Math.max(0, ...rounds.keys());
     const state = this.round(leadId, c, rounds.get(latest) ?? []);
     // A round with a verdict is over: asking again starts the next one, from the first strategy.
-    const [round, strategy]: [number, Strategy] = state.done ? [latest + 1, firstStrategy(c.inputs)] : [latest, state.next];
-    return say(planFor(leadId, round, strategy, c.inputs.slice(0, trigger + 1), c.claim.wanted));
+    const [round, strategy]: [number, Strategy] = state.done ? [latest + 1, firstStrategy(inputs)] : [latest, state.next];
+    return say(planFor(leadId, round, strategy, inputs, c.claim.wanted));
   }
 
   private verdict(projectId: string, planId: string): VerdictAnswer {
@@ -261,8 +266,11 @@ export class BuiltinChecker implements CheckerAdapter {
       rng: () => 1,
     });
     const changedNow = new Set(screens.filter((s) => job.build_id && s.changed_in_build === job.build_id).map((s) => s.id));
-    const targets = open
-      .filter((t) => t.kind === 'element' && t.element !== null && t.element_key !== null)
+    const elements = open.filter((t) => t.kind === 'element' && t.element !== null && t.element_key !== null);
+    // An empty list says nothing is left. Exits that are open but are no elements (a part not scrolled to, a screen
+    // only heard of) are not that: nobody can name a target for them.
+    if (open.length > 0 && elements.length === 0) return unknown('not_applicable', 'the open exits are not elements');
+    const targets = elements
       .sort((a, b) => b.score - a.score || (a.target_id < b.target_id ? -1 : 1))
       .slice(0, req.limit)
       .map((t) => {

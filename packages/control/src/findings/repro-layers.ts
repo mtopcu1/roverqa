@@ -53,7 +53,7 @@ import { newId } from '../util/ids.js';
 import type { Findings } from './findings.js';
 import { VERIFYING } from './findings.js';
 import { clearPendingVerdict, pendingVerdict, setPendingVerdict, type Verdict } from './pending-verdict.js';
-import { type AttemptResult, commonReason, foldVerdict, type ReplayVerdict, replayVerdict, verdictLine } from './replay-verdict.js';
+import { type AttemptResult, commonReason, type ReplayVerdict, replayVerdict, unconfirmed, verdictLine } from './replay-verdict.js';
 import {
   fromScreen,
   isReplayable,
@@ -1092,16 +1092,14 @@ export class ReproLayers {
     const clear = results.filter((r) => r.outcome === 'not_reproduced').length;
     const reproduced = Math.max(results.filter((r) => r.outcome === 'reproduced').length, full?.reproduced ?? 0);
     const need = this.need(f);
-    const fold = foldVerdict(reproduced, clear, need);
+    const where = partial ? LAYER_NAME[partial.layer] : LAYER_NAME.full;
+    const counts = partial ? `${partial.reproduced}/${partial.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
+    const best = partial?.reproduced ?? full?.reproduced ?? 0;
+    const { fold, summary } = unconfirmed(reproduced, clear, need, `${where}: ${counts}`, best);
     const skip = 'not tried: the verification ended';
     if (fold === 'flaky' || fold === 'reproduced') {
-      // Also reproduced `need` times across paths, on no single one: no path confirmed.
       this.close(a, { win: partial ?? null, layer: 'unexplained', pathFlaky: true, note: null, skip });
-      const where = partial ? LAYER_NAME[partial.layer] : LAYER_NAME.full;
-      const counts = partial ? `${partial.reproduced}/${partial.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
-      const best = partial?.reproduced ?? full?.reproduced ?? 0;
-      const why = best >= need ? 'not every attempt that reached the trigger showed it' : 'fewer than needed';
-      this.setVerdict(f.id, { status: 'flaky', summary: `${where}: ${counts} attempts reproduced (${why})`, reason: null });
+      this.setVerdict(f.id, { status: fold, summary, reason: null });
     } else if (fold === 'not_reproduced') {
       // Every layer-3 hypothesis the cap allows was tried: say so ("Cause not found", retryable), never silently.
       const max = this.d.policy().repro_layers.max_hypotheses;

@@ -3,6 +3,7 @@
 // both sides. Records are small and hand-made; nothing here asks a model.
 import { type AttemptEnd, JobId, type Known, MapSnapshotV2, type Report, type Run, StreamRecord } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { BuiltinChecker } from '../src/checker/builtin/adapter.js';
 import type { CheckerAdapter } from '../src/checker/seam.js';
 import { seedFixtures } from '../src/seed.js';
 import { ManualClock } from '../src/util/clock.js';
@@ -141,6 +142,48 @@ describe('the built-in checker', () => {
     const [lead] = await leadsOf(x);
     expect(lead!.gate).toEqual({ type: 'held', reason: 'ambiguous' });
     expect(lead!.confidence).toBe(0);
+  });
+
+  it('holds a report that only measured a time: a time without a limit says nothing, and nothing is replayed for it', async () => {
+    const x = start();
+    const owner = await builtinJob(x);
+    const timed = session(x, owner, 2, (last) => [
+      {
+        ...asked('yes', [frame(last + 1)]),
+        instrument: 'timing',
+        answer: { known: true, value: { value: 5200 }, confidence: 1, source: 'timing' },
+      },
+    ]);
+    const [lead] = await leadsOf(x);
+    expect(lead!.gate).toEqual({ type: 'held', reason: 'expectation_unknown' });
+    expect(lead!.defect_key.class).toBe('claim');
+    expect(await x.adapter.leads.verify(PROJECT, timed.leadId)).toMatchObject({ known: false, reason: 'evidence_missing' });
+  });
+
+  it('holds a report made at an input its stream does not have', async () => {
+    const x = start();
+    const owner = await builtinJob(x);
+    const stream = streamOf();
+    const put = (record: StreamRecord) =>
+      x.ctl.store.records.append({ project_id: PROJECT, run_id: owner.run.id, job_id: owner.jobId, checker: 'builtin' }, record, AT);
+    put(stream.input(0));
+    const base = stream.report(inputId(streamOf().input(0)));
+    if (base.type !== 'report') throw new Error('not a report');
+    put(StreamRecord.parse({ type: 'report', report: { ...base.report, measurements: [asked('yes', [frame(1)])] } }));
+    const [lead] = await leadsOf(x);
+    expect(lead!.gate).toEqual({ type: 'held', reason: 'gap_in_stream' });
+    expect(await x.adapter.leads.verify(PROJECT, lead!.id)).toMatchObject({ known: false });
+  });
+
+  it('takes the answer about the frame after the input before an answer about a frame the stream does not name', async () => {
+    const x = start();
+    const owner = await builtinJob(x);
+    // Input 1 goes from frame 1 to frame 2. Frame 700 is a part of a frame, or anything else: not the frame after it.
+    session(x, owner, 2, () => [asked('no', [frame(2)]), asked('yes', [frame(700)])]);
+    session(x, owner, 2, () => [asked('yes', [frame(700)])]);
+    const leads = await leadsOf(x);
+    expect(leads[0]!.gate).toEqual({ type: 'held', reason: 'symptom_not_seen' });
+    expect(leads[1]!.gate).toEqual({ type: 'passed' });
   });
 
   it('holds a claim whose symptom was on the screen before the input, and moves the trigger when an earlier input caused it', async () => {
@@ -298,6 +341,43 @@ describe('the built-in checker', () => {
     expect(unseen!.screen_id).toMatch(/^frame:/);
     expect(unseen!.defect_key.screen_id).toBeUndefined();
     expect(unseen!.key).not.toBe(known!.key);
+  });
+
+  it('does not answer "nothing left" while exits are open that are no elements', async () => {
+    const x = start();
+    const owner = await builtinJob(x);
+    await seedFixtures(x.ctl, fixtures());
+    const [first] = x.ctl.map.screens(PROJECT);
+    const map = {
+      screens: () => [{ ...first!, has_unseen_scroll: true }],
+      snapshot: () => ({ screens: [], transitions: [] }),
+      startScreen: () => first!.id,
+      screenOfImage: () => null,
+    };
+    const frontier = {
+      elements: () => new Map(),
+      changedScreens: () => new Set<string>(),
+      distances: () => new Map(),
+      areaSteps: () => new Map(),
+    };
+    const open = new BuiltinChecker({ db: x.ctl.db, store: x.ctl.store, map, frontier });
+    expect(await open.targets.targets({ project_id: PROJECT, job_id: owner.jobId, limit: 3 })).toMatchObject({
+      known: false,
+      reason: 'not_applicable',
+    });
+    // Nothing open at all is the known empty list.
+    const done = new BuiltinChecker({
+      db: x.ctl.db,
+      store: x.ctl.store,
+      map: { ...map, screens: () => [{ ...first!, has_unseen_scroll: false, seed_only: false }] },
+      frontier,
+    });
+    expect(await done.targets.targets({ project_id: PROJECT, job_id: owner.jobId, limit: 3 })).toEqual({
+      known: true,
+      value: [],
+      confidence: 1,
+      source: 'builtin',
+    });
   });
 
   it('never reads the records of an engine run: its reports are not leads and its jobs get no targets', async () => {

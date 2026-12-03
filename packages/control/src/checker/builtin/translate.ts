@@ -93,7 +93,8 @@ function yesNo(m: Measurement): Known<'yes' | 'no'> {
  * - of the frame before that input, or after an earlier input: a yes there says the symptom was on the screen before
  *   the input. The trigger is then the earliest input with a no before it and a yes after it; without such an input
  *   nobody can say what caused it, and the claim is unknown.
- * A report with only a timing measurement claims what it measured.
+ * A report with only a timing measurement claims the yes or no attached to it; a time alone, without a limit, is
+ * unknown. So is a report whose input is not in its stream.
  */
 export function readClaim(report: Report, inputs: readonly Input[]): Claim {
   const at = inputs.find((i) => i.id === report.at_input);
@@ -102,17 +103,30 @@ export function readClaim(report: Report, inputs: readonly Input[]): Claim {
   if (!first) {
     const timing = report.measurements.find((m) => m.instrument === 'timing');
     if (!timing) return { ...base, answer: unknown('evidence_missing', 'the report has no measurement'), evidence: null, wanted: null };
-    const answer: Known<'yes' | 'no'> = timing.answer.known ? known('yes', timing.answer.confidence, timing.answer.source) : timing.answer;
-    return { ...base, answer, evidence: timing, wanted: { instrument: 'timing', question: timing.question } };
+    // A time alone says nothing: the records carry no limit to hold it against, so nobody can say it was too slow.
+    // Only a yes or no the agent attached to it is a claim, and then the same question is asked again in a replay.
+    const said = timing.answer.known && typeof timing.answer.value === 'string';
+    const answer =
+      said || !timing.answer.known ? yesNo(timing) : unknown('expectation_unknown', 'the report carries no limit for the time it measured');
+    return { ...base, answer, evidence: timing, wanted: said ? { instrument: 'timing', question: timing.question } : null };
   }
+  if (!at)
+    return {
+      ...base,
+      answer: unknown('gap_in_stream', 'the input the report was made at is not in its stream'),
+      evidence: null,
+      wanted: null,
+    };
   const wanted: Wanted = { instrument: 'vision_question', question: first.question };
   const asked = report.measurements.filter((m) => m.instrument === 'vision_question' && m.question === first.question);
-  const earlier = at ? inputs.filter((i) => i.seq < at.seq) : [];
-  const beforeFrames = new Set<string>([...(at ? [at.frames.before] : []), ...earlier.flatMap((i) => [i.frames.before, i.frames.after])]);
-  if (at) beforeFrames.delete(at.frames.after);
+  const earlier = inputs.filter((i) => i.seq < at.seq);
+  const beforeFrames = new Set<string>([at.frames.before, ...earlier.flatMap((i) => [i.frames.before, i.frames.after])]);
+  beforeFrames.delete(at.frames.after);
   const onlyFrame = (m: Measurement) => (m.frames.length === 1 ? m.frames[0] : undefined);
   const isBefore = (m: Measurement) => beforeFrames.has(onlyFrame(m) ?? '');
-  const shot = asked.findLast((m) => !isBefore(m));
+  // The answer about the frame after the input itself counts before one about a frame the stream does not name (a
+  // part of that frame has a hash of its own).
+  const shot = asked.findLast((m) => onlyFrame(m) === at.frames.after) ?? asked.findLast((m) => !isBefore(m));
   if (!shot)
     return {
       ...base,
@@ -146,9 +160,9 @@ const symptomPattern = (text: string): string =>
  * Which defect a claim is about, as the present dedupe key says it: the screen and the normalised symptom. The
  * screen is left out while the map does not know it.
  */
-export function defectKeyOf(report: Report, claim: Claim, screenId: string | null): DefectKey {
+export function defectKeyOf(report: Report, screenId: string | null): DefectKey {
   return DefectKey.parse({
-    class: claim.wanted?.instrument === 'timing' ? 'slow_response' : 'claim',
+    class: 'claim',
     anchor: { type: 'text_pattern', value: symptomPattern(report.said.what) || 'claim' },
     ...(screenId ? { screen_id: screenId } : {}),
   });
@@ -165,7 +179,7 @@ export const keyOf = (d: DefectKey): string =>
 export function leadOf(report: Report, claim: Claim, inputs: readonly Input[], screenId: string | null): LeadV2 {
   const at = inputs.find((i) => i.id === report.at_input);
   const screen = screenId ?? (at ? `frame:${at.frames.after.slice(0, 32)}` : `stream:${ownId(report.stream)}`);
-  const defect = defectKeyOf(report, claim, screenId);
+  const defect = defectKeyOf(report, screenId);
   const gate = claimGate(claim.answer);
   return LeadV2.parse({
     id: leadIdOf(report.id),

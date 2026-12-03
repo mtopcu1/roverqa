@@ -202,7 +202,7 @@ Rover tries the cheapest layer first and stops at the first one that confirms. T
 | 3 of 3 | Confirmed and verified: this layer wins. |
 | 2 of 3, the third did not get to the bug | Confirmed by this layer. |
 | 2 or 1 of 3, another attempt got there and did not see it | The next layer. If nothing confirms, the finding is **flaky** with this path. |
-| 1 of 3, the others did not get to the bug | The next layer. If nothing confirms, **inconclusive**: one attempt is not enough to say. |
+| 1 of 3, the others did not get to the bug | The next layer. If nothing confirms: **confirmed** when 2 attempts over all paths saw the bug and none that got to it did not, else **inconclusive** (one attempt is not enough to say). |
 | 0 of 3 | The next layer. If nothing confirms: **not reproduced** when at least 2 attempts got to the bug and did not see it, else **inconclusive**. |
 | No attempt got to the bug | The next layer; if none does, **inconclusive** with the reason, retried later. Never "not reproduced". |
 | The vision answer is not a clear yes or no | The attempt is **inconclusive** ("vision answer unclear"). Only a clear "no" counts as not seen. |
