@@ -3,7 +3,7 @@
 import { infraUnknown, JobId, type Known, type Run, type RunChecker } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Checkers } from '../src/checker/checkers.js';
-import { chooseChecker } from '../src/checker/choice.js';
+import { CHOICE_FRESH_MS, CheckerChoice, chooseChecker } from '../src/checker/choice.js';
 import { EngineChecker } from '../src/checker/engine.js';
 import { EngineHttp } from '../src/checker/engine-http.js';
 import { type CheckerHost, registerCheckerModules } from '../src/checker/host.js';
@@ -120,7 +120,7 @@ describe('one checker per run', () => {
     expect(c.ctl.store.run(second.id).checker).toBe('builtin');
   });
 
-  it('a run started on an engine run is never asked of the engine when it is a built-in run', async () => {
+  it('a built-in run is never asked of the engine, even after the engine learns the records contract', async () => {
     const engine = new FakeRecordEngine();
     engine.v1.versions = [1];
     const c = setup(engine);
@@ -152,6 +152,37 @@ describe('one checker per run', () => {
     expect((await startRun(setup(old))).checker).toBe('builtin');
   });
 
+  it('a run is chosen on what the engine said when asked, also when the agreement runs out before the run is written', async () => {
+    let now = 0;
+    const engine = {
+      enabled: true,
+      agreed: null as { contract_version: number } | null,
+      check: () => {
+        engine.agreed = { contract_version: 2 };
+        return Promise.resolve();
+      },
+    };
+    const choice = new CheckerChoice(engine, () => now);
+    expect(choice.choose()).toBe('builtin');
+    await choice.refresh();
+    // The agreement the client holds runs out while the other checks of the preflight run.
+    engine.agreed = null;
+    now += 2_000;
+    expect(choice.choose()).toBe('engine');
+    // Without a fresh ask the choice reads the client again.
+    now += CHOICE_FRESH_MS;
+    expect(choice.choose()).toBe('builtin');
+    // An engine that does not answer the ask: built-in, also when it answered a moment ago.
+    engine.check = () => Promise.resolve();
+    await choice.refresh();
+    expect(choice.choose()).toBe('builtin');
+    // An engine switched off is never chosen on an earlier answer.
+    engine.agreed = { contract_version: 2 };
+    await choice.refresh();
+    engine.enabled = false;
+    expect(choice.choose()).toBe('builtin');
+  });
+
   it('the run page data includes the checker', async () => {
     const c = setup(new FakeRecordEngine());
     const run = await startRun(c);
@@ -178,6 +209,7 @@ describe('one checker per run', () => {
     const builtin = countingBuiltin();
     const old = { id: 'run_old', project_id: PROJECT };
     const checkers = new Checkers({
+      refresh: () => Promise.resolve(),
       store: {
         run: () => old as Run,
         job: () => {
@@ -231,6 +263,24 @@ describe('the engine adapter', () => {
     engine.targets.set(PROJECT, JSON.parse('{"known":true,"value":[{"id":"t"}],"confidence":1,"source":"map"}'));
     const answer = await c.ctl.checkers.of('engine').targets.targets({ project_id: PROJECT, job_id: JOB, limit: 5 });
     expect(answer).toMatchObject({ known: false, reason: 'infra', infra: { service: 'engine', kind: 'outage' } });
+  });
+
+  it('an engine that says it does not hold a lead did answer: the reason is not an outage and nothing waits on it', async () => {
+    const engine = new FakeRecordEngine();
+    const adapter = new EngineChecker(
+      new EngineHttp({
+        settings: () => recordEngineConfig(engine).engine,
+        resolveToken: () => engine.token,
+        fetch: engine.fetch,
+        hello: () => Promise.resolve({ contract_version: 2 }),
+      }),
+    );
+    engine.down = true;
+    expect(await adapter.leads.verify(PROJECT, 'lead:1')).toMatchObject({ known: false, reason: 'infra' });
+    expect(adapter.waiting()).toMatchObject({ reason: 'infra' });
+    engine.down = false;
+    expect(await adapter.leads.verify(PROJECT, 'lead:gone')).toMatchObject({ known: false, reason: 'not_applicable' });
+    expect(adapter.waiting()).toBeNull();
   });
 
   it('an unknown the engine sends is handed on as sent, and nothing left to try stays an empty list', async () => {
@@ -331,6 +381,7 @@ checkerContract('engine', () => {
     projectId: PROJECT,
     jobId: JOB,
     leadId: 'lead:1',
+    judgedPlanId: 'plan:1',
     breakIt: () => {
       engine.down = true;
     },

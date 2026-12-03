@@ -24,6 +24,8 @@ export interface CheckersDeps {
   store: Pick<RawStore, 'run' | 'job' | 'leads'>;
   /** The checker a run that starts now gets (checker/choice.ts). */
   choose: () => RunChecker;
+  /** Asks the engine now, for a run about to start. Never rejects. */
+  refresh: () => Promise<void>;
 }
 
 export class Checkers {
@@ -40,6 +42,11 @@ export class Checkers {
   /** Whether a checker of this kind is behind the seam. */
   has(kind: RunChecker): boolean {
     return this.adapters.has(kind);
+  }
+
+  /** Before a run starts: the choice is made on what the engine says now. */
+  refresh(): Promise<void> {
+    return this.d.refresh();
   }
 
   /** The checker of a run that starts now. Asked once per run, when its row is written. */

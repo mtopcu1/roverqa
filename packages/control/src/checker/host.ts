@@ -1,5 +1,5 @@
 // What a module gets when control wires it to the checker seam. Control calls the `register` hook of every part it
-// is given (checker/modules.ts): a module that has work behind the seam (an adapter to register, a periodic task that
+// is given (`registerCheckerModules` below): a module that has work behind the seam (an adapter to register, a periodic task that
 // asks the checker of a run) takes it from here, so the wiring of control does not change when such a module is added.
 //
 // This file names no module that registers, so a module can import it without an import cycle.

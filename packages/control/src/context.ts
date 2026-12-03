@@ -16,7 +16,7 @@ import Database from 'better-sqlite3';
 import { Auth } from './auth.js';
 import { type BlobLimits, BlobStore } from './blobs.js';
 import { Checkers } from './checker/checkers.js';
-import { chooseChecker, refreshChoice } from './checker/choice.js';
+import { CheckerChoice } from './checker/choice.js';
 import { EngineChecker } from './checker/engine.js';
 import { EngineHttp } from './checker/engine-http.js';
 import { type CheckerHost, registerCheckerModules } from './checker/host.js';
@@ -285,7 +285,7 @@ export class Control {
       secrets: this.secrets,
       clock: this.clock,
       fetch: fetchFn,
-      beforeRun: () => refreshChoice(this.engine),
+      beforeRun: () => this.checkers.refresh(),
     });
     const runsDeps = [this.settings, this.secrets, this.mapProvider, this.periodic, this.preflight] as const;
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, ...runsDeps);
@@ -420,7 +420,8 @@ export class Control {
       hello: () => this.engine.hello(),
     });
     const engineChecker = new EngineChecker(engineCalls);
-    const checkers = new Checkers({ store: this.store, choose: () => chooseChecker(this.engine) });
+    const choice = new CheckerChoice(this.engine, () => this.clock.now().getTime());
+    const checkers = new Checkers({ store: this.store, choose: () => choice.choose(), refresh: () => choice.refresh() });
     checkers.register(engineChecker);
     const host: CheckerHost = {
       checkers,

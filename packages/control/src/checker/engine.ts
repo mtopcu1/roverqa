@@ -3,6 +3,7 @@
 // with the engine can never be answered by the built-in one (I15). Callers ask again later: records wait in control,
 // lead checks wait, targets stay unknown, and `waiting()` says so for the run page.
 import {
+  errorMessage,
   infraUnknown,
   type Known,
   known,
@@ -12,6 +13,7 @@ import {
   type TargetsRequest,
   type Unknown,
   type UnknownInfra,
+  unknown,
   type VerdictAnswer,
   type VerifyPlanV2,
 } from '@roverqa/shared';
@@ -37,9 +39,15 @@ function infraKind(e: unknown): UnknownInfra['kind'] {
   return 'outage';
 }
 
-/** Why the engine gave no answer, as an unknown. */
+/** The engine answered, and its answer is "I do not hold this": a question to ask differently, not one to wait on. */
+function refused(e: unknown): e is EngineCallError {
+  return e instanceof EngineCallError && (e.code === 'not_found' || e.status === 404);
+}
+
+/** Why the engine gave no usable answer, as an unknown. */
 export function engineUnknown(e: unknown): Unknown {
-  return infraUnknown({ service: ENGINE_SERVICE, kind: infraKind(e) }, e instanceof Error ? e.message : String(e));
+  if (refused(e)) return unknown('not_applicable', errorMessage(e));
+  return infraUnknown({ service: ENGINE_SERVICE, kind: infraKind(e) }, errorMessage(e));
 }
 
 export class EngineChecker implements CheckerAdapter {
@@ -72,8 +80,10 @@ export class EngineChecker implements CheckerAdapter {
       this.unanswered = null;
       return answer;
     } catch (e) {
-      this.unanswered = engineUnknown(e);
-      return this.unanswered;
+      const why = engineUnknown(e);
+      // An engine that says "not found" did answer: nothing waits on it.
+      this.unanswered = refused(e) ? null : why;
+      return why;
     }
   }
 }

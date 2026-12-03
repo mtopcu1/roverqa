@@ -17,12 +17,36 @@ export function chooseChecker(engine: Pick<EngineForChoice, 'enabled' | 'agreed'
   return agreed !== null && speaksRecords(agreed.contract_version) ? 'engine' : 'builtin';
 }
 
+/** How long the answer of a fresh ask stands for the run that asked. */
+export const CHOICE_FRESH_MS = 30_000;
+
 /**
- * Ask the engine now, so a run about to start is chosen on what the engine says now and not on an answer from
- * minutes ago. An engine that does not answer is not an error here: the client then holds no agreed contract, and
- * the run starts with the built-in checker.
+ * The choice for a run that starts now. A run about to start asks the engine first (`refresh`), and the checker
+ * written on it is what the engine said then: the checks between the ask and the run row (they take real time) do
+ * not turn an engine that just answered into "no agreed contract". Without a fresh ask (a run not started through
+ * the preflight) the choice reads the client's last agreed contract.
  */
-export async function refreshChoice(engine: Pick<EngineForChoice, 'enabled' | 'check'>): Promise<void> {
-  if (!engine.enabled) return;
-  await engine.check();
+export class CheckerChoice {
+  private asked: { checker: RunChecker; at: number } | null = null;
+
+  constructor(
+    private readonly engine: EngineForChoice,
+    private readonly now: () => number,
+  ) {}
+
+  /** Ask the engine now. An engine that does not answer is not an error: the run starts with the built-in checker. */
+  async refresh(): Promise<void> {
+    if (!this.engine.enabled) {
+      this.asked = null;
+      return;
+    }
+    await this.engine.check();
+    this.asked = { checker: chooseChecker(this.engine), at: this.now() };
+  }
+
+  choose(): RunChecker {
+    const asked = this.asked;
+    if (asked !== null && this.engine.enabled && this.now() - asked.at <= CHOICE_FRESH_MS) return asked.checker;
+    return chooseChecker(this.engine);
+  }
 }

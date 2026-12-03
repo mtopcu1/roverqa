@@ -15,6 +15,7 @@ import {
   MapSnapshotV2,
   Targets,
   Unknown,
+  Verdict,
   VerdictAnswer,
   VerifyPlanV2,
 } from '@roverqa/shared';
@@ -29,6 +30,8 @@ export interface CheckerUnderTest {
   jobId: JobId;
   /** A lead of that project the checker can plan a check of. */
   leadId: string;
+  /** A plan of that lead the checker has judged: its verdict is known. */
+  judgedPlanId: string;
   /** Makes the checker unable to answer from now on (its service is gone). Missing: this checker has no such state. */
   breakIt?: () => void;
   close?: () => void;
@@ -90,6 +93,15 @@ export function checkerContract(name: string, setup: () => Promise<CheckerUnderT
       expect(nulls(answer)).toEqual([]);
       if (answer.known) expect(answer.value.lead_id).toBe(leadId);
       else expect(Unknown.safeParse(answer).success).toBe(true);
+    });
+
+    it('a judged plan has a verdict that its attempt judgements support, an unknown one counting for neither side', async () => {
+      const { adapter, projectId, leadId, judgedPlanId } = await start();
+      const answer = await adapter.leads.verdict(projectId, judgedPlanId);
+      expect(nulls(answer)).toEqual([]);
+      const judged = Verdict.parse(value(answer));
+      expect(judged.lead_id).toBe(leadId);
+      expect(judged.attempts.length).toBeGreaterThan(0);
     });
 
     it('a lead the checker does not hold gets no plan: the answer is unknown', async () => {
