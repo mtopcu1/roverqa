@@ -335,6 +335,21 @@ describe('verification: the layers are the repro', () => {
     expect(done.repro_analysis!.hypotheses[0]).toMatchObject({ attempts: 2, reproduced: 2, status: 'reproduced' });
   });
 
+  it('seen twice over two paths and never missed is reproduced, as two clear attempts over two paths are not reproduced', async () => {
+    const { f } = await verifying();
+    layers({ inferred: false });
+    await playReplay(['reproduced', 'inconclusive', 'inconclusive']);
+    await playAnalysis([]);
+    await playReplay(['reproduced', 'inconclusive', 'inconclusive']);
+    const done = await waitVerdict(f.id);
+    expect(done.status).toBe('confirmed');
+    expect(done.history.map((h) => h.note)).toContain(
+      '2 attempts reproduced over several paths; none that reached the trigger was without the symptom',
+    );
+    // No single path confirmed it: the path is not marked verified.
+    expect(done.repro_analysis).toMatchObject({ verified: false, flaky: true });
+  });
+
   it('partial (1/3) is not a confirmation: the layers go on; nothing better → flaky with the partial path', async () => {
     const { f } = await verifying();
     layers({ inferred: false });

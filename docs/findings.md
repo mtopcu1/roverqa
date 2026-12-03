@@ -17,10 +17,10 @@ flowchart LR
   S["Agent reports<br/>a suspect"] --> G{"Gate: did the click land,<br/>is the symptom visible?"}
   G -- no --> X["rejected_at_gate"]
   G -- yes --> R["Repro: shortest path first,<br/>3 attempts each, fresh app"]
-  R -- "≥ 2 of 3" --> C["confirmed"]
-  R -- "fewer" --> F["flaky"]
-  R -- "reached, not seen" --> N["not_reproduced"]
-  R -- "never reached the bug" --> U["inconclusive<br/>(retried)"]
+  R -- "seen ≥ 2 times, never not seen" --> C["confirmed"]
+  R -- "seen and not seen" --> F["flaky"]
+  R -- "not seen ≥ 2 times, never seen" --> N["not_reproduced"]
+  R -- "too few reached the bug" --> U["inconclusive<br/>(retried)"]
   C -- "Create GitHub issue" --> I["GitHub issue<br/>+ evidence branch"]
   I -- "label rover:intended" --> K["known limit"]
   I -- "closed" --> D["finished"]
@@ -200,9 +200,10 @@ Rover tries the cheapest layer first and stops at the first one that confirms. T
 | Replay result | What happens |
 |---|---|
 | 3 of 3 | Confirmed and verified: this layer wins. |
-| 2 of 3 | Confirmed by this layer; the path is marked flaky. |
-| 1 of 3 | The next layer. If nothing confirms, the finding is **flaky** with this path. |
-| 0 of 3 | The next layer. |
+| 2 of 3, the third did not get to the bug | Confirmed by this layer. |
+| 2 or 1 of 3, another attempt got there and did not see it | The next layer. If nothing confirms, the finding is **flaky** with this path. |
+| 1 of 3, the others did not get to the bug | The next layer. If nothing confirms: **confirmed** when 2 attempts over all paths saw the bug and none that got to it did not, else **inconclusive** (one attempt is not enough to say). |
+| 0 of 3 | The next layer. If nothing confirms: **not reproduced** when at least 2 attempts got to the bug and did not see it, else **inconclusive**. |
 | No attempt got to the bug | The next layer; if none does, **inconclusive** with the reason, retried later. Never "not reproduced". |
 | The vision answer is not a clear yes or no | The attempt is **inconclusive** ("vision answer unclear"). Only a clear "no" counts as not seen. |
 

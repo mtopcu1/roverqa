@@ -53,7 +53,7 @@ import { newId } from '../util/ids.js';
 import type { Findings } from './findings.js';
 import { VERIFYING } from './findings.js';
 import { clearPendingVerdict, pendingVerdict, setPendingVerdict, type Verdict } from './pending-verdict.js';
-import { type AttemptResult, commonReason, type ReplayVerdict, replayVerdict, verdictLine } from './replay-verdict.js';
+import { type AttemptResult, commonReason, type ReplayVerdict, replayVerdict, unconfirmed, verdictLine } from './replay-verdict.js';
 import {
   fromScreen,
   isReplayable,
@@ -1068,9 +1068,10 @@ export class ReproLayers {
   }
 
   /**
-   * Nothing confirmed. While verifying: the best partial candidate makes it flaky; else any attempt that reached the
-   * trigger without the symptom makes it not reproduced; else (nothing ever got there) inconclusive with the most
-   * common reason. After confirmation (shortening): a partial path is kept as flaky, else the full path stands.
+   * No single path confirmed. While verifying, every attempt is folded by the one verdict rule: as many with the
+   * symptom as a confirmation needs and none without it is reproduced all the same; both kinds make it flaky; as many
+   * without it and none with it, not reproduced; anything less is inconclusive, with the reason. After confirmation: a
+   * partial path is kept as flaky, else the full path stands.
    */
   private noCandidateConfirmed(f: Finding, full: ReplayVerdict | null): Finding {
     const a = f.repro_analysis!;
@@ -1088,15 +1089,18 @@ export class ReproLayers {
       a.started_at,
     );
     const results = jobs.flatMap((j) => this.results(j.job_id));
-    const reached = results.filter((r) => r.outcome === 'reproduced' || r.outcome === 'not_reproduced').length;
-    const anyReproduced = results.some((r) => r.outcome === 'reproduced') || (full?.reproduced ?? 0) > 0;
+    const clear = results.filter((r) => r.outcome === 'not_reproduced').length;
+    const reproduced = Math.max(results.filter((r) => r.outcome === 'reproduced').length, full?.reproduced ?? 0);
+    const need = this.need(f);
+    const where = partial ? LAYER_NAME[partial.layer] : LAYER_NAME.full;
+    const counts = partial ? `${partial.reproduced}/${partial.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
+    const best = partial?.reproduced ?? full?.reproduced ?? 0;
+    const { fold, summary } = unconfirmed(reproduced, clear, need, `${where}: ${counts}`, best);
     const skip = 'not tried: the verification ended';
-    if (partial || anyReproduced) {
+    if (fold === 'flaky' || fold === 'reproduced') {
       this.close(a, { win: partial ?? null, layer: 'unexplained', pathFlaky: true, note: null, skip });
-      const where = partial ? LAYER_NAME[partial.layer] : LAYER_NAME.full;
-      const counts = partial ? `${partial.reproduced}/${partial.attempts}` : full ? `${full.reproduced}/${full.attempts}` : '';
-      this.setVerdict(f.id, { status: 'flaky', summary: `${where}: ${counts} attempts reproduced (fewer than needed)`, reason: null });
-    } else if (reached > 0) {
+      this.setVerdict(f.id, { status: fold, summary, reason: null });
+    } else if (fold === 'not_reproduced') {
       // Every layer-3 hypothesis the cap allows was tried: say so ("Cause not found", retryable), never silently.
       const max = this.d.policy().repro_layers.max_hypotheses;
       const capped = a.hypotheses.filter((h) => h.layer === 'inferred').length >= max;
@@ -1104,14 +1108,17 @@ export class ReproLayers {
       this.close(a, { layer: capped ? 'unexplained' : null, note, skip });
       this.setVerdict(f.id, {
         status: 'not_reproduced',
-        summary: `${reached} attempt${reached === 1 ? '' : 's'} reached the trigger; none showed the symptom${capped ? `; cause not found (hypothesis cap ${max} reached)` : ''}`,
+        summary: `${clear} attempt${clear === 1 ? '' : 's'} reached the trigger; none showed the symptom${capped ? `; cause not found (hypothesis cap ${max} reached)` : ''}`,
         reason: null,
       });
     } else {
       this.close(a, { layer: null, note: null, skip });
+      const said = reproduced + clear;
       const reason =
-        commonReason(results.filter((r) => r.outcome === 'inconclusive' || r.outcome === 'path_failed').map((r) => r.reason)) ??
-        (results.length === 0 ? 'no attempt finished (the repro jobs were lost)' : 'the path never reached the trigger');
+        said > 0
+          ? `${reproduced > 0 ? `${reproduced} attempt${reproduced === 1 ? '' : 's'} reproduced` : `${clear} attempt${clear === 1 ? '' : 's'} reached the trigger without the symptom`}; ${need} are needed to say either way`
+          : (commonReason(results.filter((r) => r.outcome === 'inconclusive' || r.outcome === 'path_failed').map((r) => r.reason)) ??
+            (results.length === 0 ? 'no attempt finished (the repro jobs were lost)' : 'the path never reached the trigger'));
       this.setVerdict(f.id, { status: 'inconclusive', summary: reason, reason });
     }
     this.log('info', 'verification ended without confirmation', { finding_id: f.id, verdict: this.pendingVerdict(f.id)?.status });

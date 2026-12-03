@@ -217,9 +217,22 @@ function timed(steps: Step[], kind: 'slow_response' | 'no_reaction'): SuspectRep
 
 describe('slow response and no reaction', () => {
   it.each([
-    ['slow_response', [1500, 400, null], 'confirmed', 'the full recorded path: 2/3 attempts reproduced'],
+    ['slow_response', [1500, 1200, null], 'confirmed', 'the full recorded path: 3/3 attempts reproduced'],
+    // A replay that reacted in time counts against it as much as a slow one counts for it: flaky, not confirmed.
+    [
+      'slow_response',
+      [1500, 400, null],
+      'flaky',
+      'the full recorded path: 2/3 attempts reproduced (not every attempt that reached the trigger showed it)',
+    ],
     ['slow_response', [1800, 300, 600], 'flaky', 'the full recorded path: 1/3 attempts reproduced (fewer than needed)'],
-    ['no_reaction', [null, null, 2000], 'confirmed', 'the full recorded path: 2/3 attempts reproduced'],
+    ['no_reaction', [null, null, null], 'confirmed', 'the full recorded path: 3/3 attempts reproduced'],
+    [
+      'no_reaction',
+      [null, null, 2000],
+      'flaky',
+      'the full recorded path: 2/3 attempts reproduced (not every attempt that reached the trigger showed it)',
+    ],
     ['no_reaction', [null, 700, 2000], 'flaky', 'the full recorded path: 1/3 attempts reproduced (fewer than needed)'],
   ] as const)('%s measured %j → %s', async (kind, measured, status, note) => {
     const rule = kind === 'slow_response' ? slow : silent;
