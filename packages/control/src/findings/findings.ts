@@ -23,6 +23,7 @@ import {
 import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
+import { DISCARDED_LEAD_REASON } from '../health/instances.js';
 import type { MapLookups } from '../map/provider.js';
 import { findingFromRow } from '../store/findings.js';
 import type { StoredLead, StoredLeadCheck } from '../store/leads.js';
@@ -132,6 +133,7 @@ export class Findings {
     const host = this.host;
     if (!host) return;
     const leads = host.store.leads;
+    this.withdrawDiscarded(host);
     const marks = VERDICT_STATUSES.map(() => '?').join(', ');
     const without = all<{ project_id: string; lead_id: string }>(
       this.db,
@@ -150,6 +152,30 @@ export class Findings {
     for (const row of all<{ id: string }>(this.db, 'SELECT DISTINCT finding_id AS id FROM leads WHERE finding_id IS NOT NULL ORDER BY 1')) {
       const judged = this.lastJudged(leads.ofFinding(row.id));
       if (judged && isVerdictStatus(judged.verdict.verdict.type)) this.takeVerdict(row.id, judged, judged.verdict.verdict.type);
+    }
+  }
+
+  /**
+   * A lead closed because its app instance failed a check is no lead, so it is in no finding either: it leaves its
+   * finding. A finding with no lead left, that still has the status of a verdict, is rejected with the reason; a
+   * finding somebody decided on keeps its status. A finding that other leads still hold goes on following theirs.
+   */
+  private withdrawDiscarded(host: CheckerHost): void {
+    const rows = all<{ project_id: string; lead_id: string; finding_id: string }>(
+      this.db,
+      "SELECT project_id, lead_id, finding_id FROM leads WHERE finding_id IS NOT NULL AND status = 'closed' AND status_reason = ? ORDER BY lead_id",
+      DISCARDED_LEAD_REASON,
+    );
+    for (const row of rows) {
+      this.db.transaction(() => {
+        host.store.leads.setFinding(row.project_id, row.lead_id, null, this.now());
+        const left = host.store.leads.ofFinding(row.finding_id).length;
+        if (left) this.patch(row.finding_id, { occurrences: left }, { publish: false });
+        else if (isVerdictStatus(this.get(row.finding_id).status))
+          this.transition(row.finding_id, 'rejected', 'control', `its lead ${row.lead_id} came from an app instance that failed a check`);
+      })();
+      const f = this.get(row.finding_id);
+      this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
     }
   }
 

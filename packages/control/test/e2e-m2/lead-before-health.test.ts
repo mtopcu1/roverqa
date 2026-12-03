@@ -4,13 +4,16 @@
 // check is a lead (src/health/instances.ts). Classes covered, each named in its test, for both checkers:
 // - the lead is being checked when the health verdict lands: it is closed with the reason, its check stops without
 //   a verdict and the replay nobody has taken is cancelled;
-// - the lead already has a verdict that confirmed it: it is closed all the same, and the verdict stays on its check;
+// - the lead already has a verdict that confirmed it: it is closed all the same, the verdict stays on its check, and
+//   the finding it had become is rejected with the reason;
+// - the job made a try on another instance before (its agent was lost): the leads of that try are kept;
 // - the lead is read from the checker only after the health verdict landed: it is stored closed and never checked.
 // - the engine takes the records of a try only after its job moved to a fresh instance: they go out with the health of
 //   the instance they were made on, never with that of the instance the job has now.
 // The usual order (the health verdict first) is in unhealthy-instance.test.ts.
 import { SentLeads } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
+import { fixtures } from '../helpers/env.js';
 import {
   attempted,
   beginSession,
@@ -46,7 +49,7 @@ async function recorded(checker: Checker) {
   const explorer = await connect(w, 'explorer');
   const assign = await takeJob(explorer);
   expect(assign.app?.instance_id).toBe('app-1');
-  await beginSession(w, explorer, assign);
+  const { session } = await beginSession(w, explorer, assign);
   const seen = discovered(assign);
   await sendRecords(w, explorer, assign.job.id, seen.records);
   if (checker === 'engine') {
@@ -54,7 +57,7 @@ async function recorded(checker: Checker) {
     engineRaises(w);
   }
   const id = (report: string) => (checker === 'engine' ? `lead:${report}` : `lead:${report.replace('_', ':')}`);
-  return { w, explorer, assign, leadId: id(seen.claimed.id), heldId: id(seen.bare.id) };
+  return { w, explorer, assign, session, stream: seen.stream, leadId: id(seen.claimed.id), heldId: id(seen.bare.id) };
 }
 
 /** The agent's check of the app lands: the screen after sign-in is blank, and the job ends blocked for it. */
@@ -66,6 +69,22 @@ async function healthVerdictLands(s: Awaited<ReturnType<typeof recorded>>): Prom
   const job = (await s.w.api('GET', `/api/v1/jobs/${s.assign.job.id}`)).body;
   expect(job.ended_at).toBeNull();
   expect(job.app_instance?.id).not.toBe('app-1');
+}
+
+/** Control holds the step of the session in which the trigger input was made, as it does for an agent that sends its steps. */
+function stepOfTheSession(s: Awaited<ReturnType<typeof recorded>>): void {
+  const step = fixtures().steps[0];
+  if (!step) throw new Error('the fixtures have no step');
+  s.w.ctl.store.putStep({
+    ...step,
+    id: 'stp_01M8YHNVZABBAS1PVED8GR3CEY',
+    session_id: s.session.id,
+    job_id: s.assign.job.id,
+    run_id: s.assign.job.run_id,
+    project_id: PROJECT,
+    started_at: '2026-12-01T09:59:58.000Z',
+    ended_at: '2026-12-01T10:00:02.000Z',
+  });
 }
 
 const replayJobs = (w: World) =>
@@ -107,6 +126,7 @@ describe.each(CHECKERS)(
     it('class: a lead whose check already confirmed it is closed all the same, and the verdict stays on its check', async () => {
       const s = await recorded(checker);
       const { w } = s;
+      stepOfTheSession(s);
       await pass(w);
       // The check runs to its verdict on another instance before the explorer has looked at its own.
       const verifier = await connect(w, 'verifier');
@@ -127,6 +147,11 @@ describe.each(CHECKERS)(
       expect(inboxItem(w, s.leadId)).toMatchObject({ status: 'reproduced' });
       const confirmed = w.leads.checksOf(PROJECT, s.leadId).at(-1)?.verdict;
       expect(confirmed?.verdict).toEqual({ type: 'reproduced' });
+      // The confirmed lead is a finding by now.
+      w.ctl.findings.followVerdicts();
+      const findingId = w.leads.get(PROJECT, s.leadId)?.finding_id;
+      if (!findingId) throw new Error('the confirmed lead has no finding');
+      expect(w.ctl.findings.get(findingId).status).toBe('reproduced');
 
       await healthVerdictLands(s);
       // Confirmed on a healthy instance or not: it came from an instance that failed its check, so it is no lead.
@@ -135,9 +160,54 @@ describe.each(CHECKERS)(
       // What the checker said is kept as sent, on the check.
       expect(w.leads.checksOf(PROJECT, s.leadId).at(-1)).toMatchObject({ state: 'judged', verdict: confirmed });
       expect(await shownAsSent(w, s.leadId)).toMatchObject(CLOSED);
+      // Its finding goes with it: no lead holds it any more, and it is rejected with the reason, for good.
+      for (let i = 0; i < 2; i++) {
+        w.ctl.findings.followVerdicts();
+        expect(w.leads.get(PROJECT, s.leadId)?.finding_id).toBeNull();
+        const finding = w.ctl.findings.get(findingId);
+        expect(finding.status).toBe('rejected');
+        expect(finding.history.at(-1)?.note).toContain('app instance that failed a check');
+      }
       await pass(w);
       expect(w.leads.checksOf(PROJECT, s.leadId)).toHaveLength(1);
       expect(inboxItem(w, s.leadId)).toMatchObject(CLOSED);
+      expect(protocolErrors(w)).toEqual([]);
+    });
+  },
+);
+
+describe.each(CHECKERS)(
+  'a job that lost its agent and starts again on another app instance that fails its check, with the %s checker',
+  (checker) => {
+    it('class: the leads of the try on the first instance are kept, and only the streams made on the failed instance are thrown away', async () => {
+      const s = await recorded(checker);
+      const { w } = s;
+      await pass(w);
+      expect(inboxItem(w, s.leadId)).toMatchObject({ status: 'checking' });
+      expect(inboxItem(w, s.heldId)).toMatchObject({ status: 'open' });
+
+      // The agent is gone without a word about the app. Its job waits again, beside the replay of its lead.
+      if (!s.explorer.agentId) throw new Error('the explorer has no id');
+      w.ctl.runs.onExecutorLost(s.explorer.agentId, s.assign.job.id, 'its host went offline');
+      const replay = await takeJob(s.explorer);
+      expect(replay).toMatchObject({ job: { kind: 'repro' }, app: { instance_id: 'app-1' } });
+      const second = await connect(w, 'second');
+      const again = await takeJob(second);
+      expect(again.job.id).toBe(s.assign.job.id);
+      expect(again.app?.instance_id).toBe('app-2');
+
+      // The second instance is blank after sign-in. What was seen on the first is not from it.
+      await beginSession(w, second, again);
+      const late = discovered(again);
+      await sendRecords(w, second, again.job.id, late.records);
+      await reportsBlankStart(w, second, again);
+      await endsBlockedByApp(w, second, again);
+      await pass(w);
+      const thrown = w.ctl.db.prepare('SELECT stream FROM discarded_streams ORDER BY stream').all() as { stream: string }[];
+      expect(thrown.map((r) => r.stream)).toEqual([late.stream]);
+      expect(inboxItem(w, s.leadId)).toMatchObject({ status: 'checking' });
+      expect(inboxItem(w, s.heldId)).toMatchObject({ status: 'open' });
+      expect(w.leads.checksOf(PROJECT, s.leadId).map((c) => c.state)).not.toContain('stopped');
       expect(protocolErrors(w)).toEqual([]);
     });
   },
