@@ -788,7 +788,10 @@ export class Runs {
     const at = (where: string, ...args: (string | number)[]) =>
       one<{ id: string; idx: number }>(this.db, `SELECT id, idx FROM sessions WHERE ${where}`, ...args);
     const held = at('job_id = ? AND idx = ?', s.job_id, s.index);
-    if (!held || held.id === s.id) return this.store.putSession(s);
+    if (!held || held.id === s.id) {
+      this.store.putSession(s);
+      return;
+    }
     // The same session sent again keeps the place it was given the first time.
     const stored = at('id = ?', s.id);
     const last = one<{ n: number }>(this.db, 'SELECT MAX(idx) AS n FROM sessions WHERE job_id = ?', s.job_id)?.n ?? 0;

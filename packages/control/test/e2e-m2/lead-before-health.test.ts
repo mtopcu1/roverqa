@@ -1,0 +1,163 @@
+// The order nobody can rule out: a lead reaches control first, and the check that says its app instance is unhealthy
+// lands after it. An agent sends what it records as it goes, and its check of the app comes when it has looked; a
+// checker may raise a lead from the inputs in between. Whatever the order, nothing from an instance that failed a
+// check is a lead (src/health/instances.ts). Classes covered, each named in its test, for both checkers:
+// - the lead is being checked when the health verdict lands: it is closed with the reason, its check stops without
+//   a verdict and the replay nobody has taken is cancelled;
+// - the lead already has a verdict that confirmed it: it is closed all the same, and the verdict stays on its check;
+// - the lead is read from the checker only after the health verdict landed: it is stored closed and never checked.
+// The usual order (the health verdict first) is in unhealthy-instance.test.ts.
+import { SentLeads } from '@roverqa/shared';
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  attempted,
+  beginSession,
+  CHECKERS,
+  type Checker,
+  closeAll,
+  connect,
+  discovered,
+  endJob,
+  endsBlockedByApp,
+  engineJudges,
+  engineRaises,
+  forwarded,
+  inbox,
+  inboxItem,
+  PROJECT,
+  pass,
+  protocolErrors,
+  reportsBlankStart,
+  sendRecords,
+  start,
+  takeJob,
+  type World,
+} from './scenario.js';
+
+afterEach(closeAll);
+
+const CLOSED = { status: 'closed', status_reason: 'app_unhealthy' };
+
+/** An agent records a session on the first instance and has not checked the app yet; nothing is read from the checker. */
+async function recorded(checker: Checker) {
+  const w = await start(checker, { instances: 3 });
+  const explorer = await connect(w, 'explorer');
+  const assign = await takeJob(explorer);
+  expect(assign.app?.instance_id).toBe('app-1');
+  await beginSession(w, explorer, assign);
+  const seen = discovered(assign);
+  await sendRecords(w, explorer, assign.job.id, seen.records);
+  if (checker === 'engine') {
+    await forwarded(w);
+    engineRaises(w);
+  }
+  const id = (report: string) => (checker === 'engine' ? `lead:${report}` : `lead:${report.replace('_', ':')}`);
+  return { w, explorer, assign, leadId: id(seen.claimed.id), heldId: id(seen.bare.id) };
+}
+
+/** The agent's check of the app lands: the screen after sign-in is blank, and the job ends blocked for it. */
+async function healthVerdictLands(s: Awaited<ReturnType<typeof recorded>>): Promise<void> {
+  await reportsBlankStart(s.w, s.explorer, s.assign);
+  await endsBlockedByApp(s.w, s.explorer, s.assign);
+  await pass(s.w);
+  // The job itself starts again on a fresh instance, as in the usual order.
+  const job = (await s.w.api('GET', `/api/v1/jobs/${s.assign.job.id}`)).body;
+  expect(job.ended_at).toBeNull();
+  expect(job.app_instance?.id).not.toBe('app-1');
+}
+
+const replayJobs = (w: World) =>
+  w.ctl.db.prepare("SELECT id, status FROM jobs WHERE kind = 'repro' ORDER BY created_at, id").all() as { id: string; status: string }[];
+
+async function shownAsSent(w: World, leadId: string) {
+  const shown = await w.api('GET', `/api/v1/projects/${PROJECT}/leads/sent`);
+  return SentLeads.parse(shown.body).leads.find((l) => l.lead_id === leadId);
+}
+
+describe.each(CHECKERS)(
+  'a lead that reaches control before the health verdict of its app instance, checked by the %s checker',
+  (checker) => {
+    it('class: a lead that is being checked is closed with the reason, its check stops without a verdict and its waiting replay is cancelled', async () => {
+      const s = await recorded(checker);
+      const { w } = s;
+      await pass(w);
+      // The lead is in the inbox and its check began: a replay job waits for an agent.
+      expect(inboxItem(w, s.leadId)).toMatchObject({ status: 'checking', job_id: s.assign.job.id });
+      expect(inboxItem(w, s.heldId)).toMatchObject({ status: 'open' });
+      expect(replayJobs(w).map((j) => j.status)).toEqual(['queued']);
+
+      await healthVerdictLands(s);
+      for (const id of [s.leadId, s.heldId]) expect(inboxItem(w, id)).toMatchObject(CLOSED);
+      const [check] = w.leads.checksOf(PROJECT, s.leadId);
+      expect(check).toMatchObject({ state: 'stopped', verdict: null });
+      expect(replayJobs(w).map((j) => j.status)).toEqual(['cancelled']);
+      expect(await shownAsSent(w, s.leadId)).toMatchObject({ ...CLOSED, verdict: null });
+
+      // Nothing starts again by itself: no new check, no new replay, and the lead stays closed.
+      await pass(w);
+      await pass(w);
+      expect(w.leads.checksOf(PROJECT, s.leadId)).toHaveLength(1);
+      expect(replayJobs(w)).toHaveLength(1);
+      expect(inbox(w).map((l) => l.status)).toEqual(['closed', 'closed']);
+      expect(protocolErrors(w)).toEqual([]);
+    });
+
+    it('class: a lead whose check already confirmed it is closed all the same, and the verdict stays on its check', async () => {
+      const s = await recorded(checker);
+      const { w } = s;
+      await pass(w);
+      // The check runs to its verdict on another instance before the explorer has looked at its own.
+      const verifier = await connect(w, 'verifier');
+      for (let n = 0; w.leads.checksOf(PROJECT, s.leadId).at(-1)?.state !== 'judged'; n++) {
+        if (n >= 5) throw new Error(`the check of ${s.leadId} has no verdict after ${n} replays`);
+        const replay = await takeJob(verifier);
+        if (!replay.plan) throw new Error(`the job ${replay.job.id} reached the agent without a plan`);
+        expect(replay.app?.instance_id).not.toBe('app-1');
+        await beginSession(w, verifier, replay);
+        await sendRecords(w, verifier, replay.job.id, attempted(replay).records);
+        await endJob(w, verifier, replay.job.id);
+        if (checker === 'engine') {
+          await forwarded(w);
+          engineJudges(w, replay.job.id, replay.plan);
+        }
+        await pass(w);
+      }
+      expect(inboxItem(w, s.leadId)).toMatchObject({ status: 'reproduced' });
+      const confirmed = w.leads.checksOf(PROJECT, s.leadId).at(-1)?.verdict;
+      expect(confirmed?.verdict).toEqual({ type: 'reproduced' });
+
+      await healthVerdictLands(s);
+      // Confirmed on a healthy instance or not: it came from an instance that failed its check, so it is no lead.
+      expect(inboxItem(w, s.leadId)).toMatchObject(CLOSED);
+      expect(inbox(w).filter((l) => l.status !== 'closed')).toEqual([]);
+      // What the checker said is kept as sent, on the check.
+      expect(w.leads.checksOf(PROJECT, s.leadId).at(-1)).toMatchObject({ state: 'judged', verdict: confirmed });
+      expect(await shownAsSent(w, s.leadId)).toMatchObject(CLOSED);
+      await pass(w);
+      expect(w.leads.checksOf(PROJECT, s.leadId)).toHaveLength(1);
+      expect(inboxItem(w, s.leadId)).toMatchObject(CLOSED);
+      expect(protocolErrors(w)).toEqual([]);
+    });
+  },
+);
+
+describe('a lead the checker still sends after the health verdict of its app instance landed', () => {
+  it('class: it is stored closed with the reason and is never checked', async () => {
+    // The engine got the records and raised its lead, but control has not read its leads yet.
+    const s = await recorded('engine');
+    const { w } = s;
+    expect(inbox(w)).toEqual([]);
+    await healthVerdictLands(s);
+    // The engine was told nothing new since: it still sends the lead.
+    expect((w.engine.leads.get(PROJECT) ?? []).map((l) => l.id)).toContain(s.leadId);
+    for (const id of [s.leadId, s.heldId]) expect(inboxItem(w, id)).toMatchObject(CLOSED);
+    expect(w.leads.checksOf(PROJECT, s.leadId)).toEqual([]);
+    expect(replayJobs(w)).toEqual([]);
+    // Sent again (a checker sends a lead again when it has more of it), it stays closed.
+    await pass(w);
+    await pass(w);
+    expect(inbox(w).map((l) => l.status)).toEqual(['closed', 'closed']);
+    expect(w.leads.checksOf(PROJECT, s.leadId)).toEqual([]);
+    expect(protocolErrors(w)).toEqual([]);
+  });
+});

@@ -37,6 +37,7 @@ import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import { CLUSTER_STATUSES } from '../findings/dedupe.js';
 import type { Findings } from '../findings/findings.js';
+import { DISCARDED_LEAD_REASON, leadDiscarded } from '../health/instances.js';
 import type { StoredLead as SentLead } from '../store/leads.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
@@ -720,7 +721,11 @@ export class SentLeads {
       // the next time, and a lead control already has is written again as sent.
       this.d.db.transaction(() => {
         for (const lead of answer.value.items) {
-          const fresh = store.leads.put(lead, { project_id: projectId, checker, ...this.cameFrom(projectId, lead.trigger.input_id) }, at);
+          const from = this.cameFrom(projectId, lead.trigger.input_id);
+          const fresh = store.leads.put(lead, { project_id: projectId, checker, run_id: from.run_id, job_id: from.job_id }, at);
+          // Its app instance failed a check before the lead came: it is no lead, and is stored as closed for that.
+          if (fresh && from.stream && leadDiscarded(this.d.db, from.stream))
+            store.leads.setStatus(projectId, lead.id, 'closed', DISCARDED_LEAD_REASON, at);
           const stored = store.leads.get(projectId, lead.id);
           if (stored) taken.push({ lead: stored, fresh });
         }
@@ -734,11 +739,11 @@ export class SentLeads {
     return null;
   }
 
-  /** The run and job of the input that triggered a lead, when control holds that input for this project. */
-  private cameFrom(projectId: string, inputId: string): { run_id: string | null; job_id: string | null } {
+  /** The run, job and stream of the input that triggered a lead, when control holds that input for this project. */
+  private cameFrom(projectId: string, inputId: string): { run_id: string | null; job_id: string | null; stream: string | null } {
     const input = this.d.store.records.byId('input', inputId);
-    if (!input || input.project_id !== projectId) return { run_id: null, job_id: null };
-    return { run_id: input.run_id, job_id: input.job_id };
+    if (!input || input.project_id !== projectId) return { run_id: null, job_id: null, stream: null };
+    return { run_id: input.run_id, job_id: input.job_id, stream: input.stream };
   }
 
   private tell(lead: SentLead, fresh: boolean): void {
