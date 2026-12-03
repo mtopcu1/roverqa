@@ -4989,3 +4989,33 @@ fieldset.seg {
     gap: 2px;
   }
 }
+
+/* Leads as sent (Leads, view "As sent"): one block per lead. */
+.sent-leads {
+  padding: 4px 16px;
+  min-width: 0;
+}
+.sent-lead {
+  display: grid;
+  gap: 4px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-default);
+  min-width: 0;
+}
+.sent-lead:last-child {
+  border-bottom: 0;
+}
+.sent-lead-sightings ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: var(--size-meta);
+}
+.health-instances {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  overflow-wrap: anywhere;
+}
+.run-assignments {
+  margin: 0 0 16px;
+  overflow-wrap: anywhere;
+}

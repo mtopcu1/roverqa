@@ -200,6 +200,14 @@ export const RunMetrics = named(
       avg_steps_after: 0,
       findings: [],
     }),
+    /**
+     * The targets the checker assigned in this run, by what came of them, counted from the results the agents sent.
+     * `skipped_by` has the skips per reason code (ASSIGNMENT_SKIP_REASONS). `follow_rate` = executed / (executed +
+     * skipped), null while no assignment has a result. Missing on snapshots from older controls.
+     */
+    assignments: z
+      .object({ open: count, executed: count, skipped: count, skipped_by: z.record(z.string(), count), follow_rate: ratio.nullable() })
+      .optional(),
   }),
 );
 export type RunMetrics = z.infer<typeof RunMetrics>;

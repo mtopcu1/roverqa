@@ -41,6 +41,7 @@ import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { fixtureLeads } from './fixture-leads.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { fixtureRuleset } from './fixture-ruleset.js';
+import { fixtureSentLeads } from './fixture-sent-leads.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
 
 export interface FixtureOptions {
@@ -194,7 +195,12 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       if (area) area_steps.set(area, (area_steps.get(area) ?? 0) + 1);
     }
     const sessions = new Set(data.sessions.filter((s) => jobIds.has(s.job_id)).map((s) => s.id));
-    return computeRunMetrics({
+    // A run that ended has its assigned targets counted, the skips by reason; a live one has none yet.
+    const assignments =
+      run.ended_at === null
+        ? undefined
+        : { open: 0, executed: 14, skipped: 3, skipped_by: { not_visible: 2, no_route: 1 }, follow_rate: 14 / 17 };
+    const computed = computeRunMetrics({
       run,
       now: iso,
       final: run.ended_at !== null,
@@ -206,6 +212,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
       findings: data.findings.filter((f) => sessions.has(f.reported_session_id) && f.reported_at <= iso),
       usage: data.usage_records.filter((u) => u.job_id !== null && jobIds.has(u.job_id) && u.at <= iso),
     });
+    return assignments ? { ...computed, assignments } : computed;
   }
 
   function mapSnapshot(): ApiResponse<'getMap'> {
@@ -574,6 +581,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     getSettings: () => settings,
     ...fixtureGitHub(() => data.project, opts.github),
     ...fixtureLeads(() => data, now),
+    ...fixtureSentLeads(now),
     ...fixtureRuleset(
       () => data.project.id,
       () => data.runs,
@@ -692,6 +700,7 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
         id: nextId('run'),
         project_id: data.project.id,
         status: 'queued' as const,
+        checker: 'engine' as const,
         fleet: a.body.fleet,
         build_id: a.body.build_id,
         changelog: a.body.changelog,

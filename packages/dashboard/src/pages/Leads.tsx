@@ -1,7 +1,8 @@
 // Leads: one inbox for what the engine raised, from all three oracle layers (a written rule broken, the app acting
 // unlike itself, a judgement). Chips filter by layer and by status, a select sorts; leads about the same thing are one
 // row with an observation count. The selected row (`?lead=`) opens beside the list (below it on narrow screens). Leads
-// never go into Findings: sending one to verification makes a finding, which Findings shows from then on.
+// never go into Findings: sending one to verification makes a finding, which Findings shows from then on. The view
+// "As sent" (`?view=sent`) lists the leads as their checker sent them, the held ones included (SentLeads.tsx).
 import {
   LEAD_INBOX_STATUSES,
   LEAD_SORTS,
@@ -11,8 +12,10 @@ import {
   ORACLE_LAYERS,
   type OracleLayer,
 } from '@roverqa/shared';
+import type { ReactNode } from 'react';
 import { Navigate, useLocation, useSearchParams } from 'react-router';
 import { LeadDetail } from '../components/leads/LeadDetail.js';
+import { SentLeads } from '../components/leads/SentLeads.js';
 import { Badge, Card, chipToggle, Empty, PageHead, QueryState } from '../components/ui.js';
 import { relTime } from '../data/format.js';
 import { useNow, useProjectId, useQ } from '../data/hooks.js';
@@ -28,7 +31,10 @@ export function LeadsPage() {
   const status: LeadInboxStatus = pick(LEAD_INBOX_STATUSES, params.get('status')) ?? 'new';
   const layer: OracleLayer | undefined = pick(ORACLE_LAYERS, params.get('layer'));
   const sort: LeadSort = pick(LEAD_SORTS, params.get('sort')) ?? 'newest';
-  const q = useQ('listLeads', projectId ? { params: { project_id: projectId }, query: { status, layer, sort } } : null);
+  const q = useQ(
+    'listLeads',
+    projectId && params.get('view') !== 'sent' ? { params: { project_id: projectId }, query: { status, layer, sort } } : null,
+  );
   const groups = q.data?.groups ?? [];
   // `lead` is a group's key, or one lead's id (from a step's lead badge): the group holding it.
   const wanted = params.get('lead');
@@ -41,6 +47,9 @@ export function LeadsPage() {
     if (!keep) next.delete('lead');
     setParams(next);
   };
+  const sent = params.get('view') === 'sent';
+  const views = <ViewChips sent={sent} onView={(v) => set('view', v)} />;
+  if (sent) return <SentView projectId={projectId} views={views} />;
   return (
     <>
       <PageHead
@@ -48,6 +57,7 @@ export function LeadsPage() {
         sub="What the engine noticed, from every layer. Send a lead to verification to make it a finding, or dismiss it."
       />
       <div className="lead-filters">
+        {views}
         <fieldset className="chips" data-testid="layer-chips">
           <legend className="sr-only">Layer</legend>
           <button type="button" {...chipToggle(!layer)} onClick={() => set('layer', null)}>
@@ -100,6 +110,31 @@ export function LeadsPage() {
           </div>
         )}
       </QueryState>
+    </>
+  );
+}
+
+/** Inbox (the leads grouped, to act on) or As sent (every lead as its checker sent it). */
+function ViewChips({ sent, onView }: { sent: boolean; onView: (view: string | null) => void }) {
+  return (
+    <fieldset className="chips" data-testid="view-chips">
+      <legend className="sr-only">View</legend>
+      <button type="button" {...chipToggle(!sent)} onClick={() => onView(null)}>
+        Inbox
+      </button>
+      <button type="button" {...chipToggle(sent)} onClick={() => onView('sent')}>
+        As sent
+      </button>
+    </fieldset>
+  );
+}
+
+function SentView({ projectId, views }: { projectId: string | null; views: ReactNode }) {
+  return (
+    <>
+      <PageHead title="Leads" sub="Every lead as its checker sent it: warnings, what its check said, and where else it was seen." />
+      <div className="lead-filters">{views}</div>
+      <SentLeads projectId={projectId} />
     </>
   );
 }

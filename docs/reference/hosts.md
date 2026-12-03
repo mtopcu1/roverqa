@@ -193,7 +193,7 @@ The check loads the URL with no redirects followed (a redirect is an answer) and
 | No host reaches it | `fail`: `not reachable from X (reason)` |
 | An agent couldn't reach it at job start | `fail`, or `warn` when a host reached it before. Shows for 15 min, or until a host reaches the app again |
 | No report in the last 3 intervals (`APP_HEALTH_STALE_INTERVALS`) | `unknown` with "no host checked it yet" (or "no host checks apps yet"). Never `warn` or `fail` |
-| An instance of the app failed a health check | `fail`: `instance X failed its start screen check (what failed), said the agent at T`. See [Health per app instance](#health-per-app-instance) |
+| An instance of the app failed a health check | `fail`: `instance X failed its start screen check`, and under it what was found, who said so and when. See [Health per app instance](#health-per-app-instance) |
 
 Each row says who checked it (`source`: host or agent, with the time) and which projects use the app (`used_by`).
 
@@ -216,6 +216,8 @@ What control does with an unhealthy instance:
 | Two fresh instances in a row fail too (`FRESH_INSTANCES_TO_BLOCK`) | The job ends `blocked` with the check that failed. The other jobs of that run are not started again after a failed check |
 | Two instances in a row start on the same screen the project does not know | The app changed, not the instance: the second instance is healthy and the job goes on |
 | The job needs an instance | One no check failed on is taken first. An unhealthy one is taken only when no other is free (the agent resets it at the start) |
+
+On **Settings → Health**, the row of the app lists each unhealthy instance under its detail: the instance, the check that failed with what was found, who said so and how long ago. The same list is `unhealthy` on the row in `GET /api/v1/health/checks`.
 
 > [!NOTE]
 > The start screen answer of the engine reaches control after the first records of a stream were sent, so the job is stopped first and started again when its agent has answered the stop.

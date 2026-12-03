@@ -693,6 +693,8 @@ describe('API contract', () => {
     await op('listLeads', `/api/v1/projects/${P}/leads?status=open`, { expect: 400 });
     await op('listLeads', '/api/v1/projects/prj_nope/leads', { expect: 404 });
     await op('leadAction', `/api/v1/projects/${P}/leads/actions`, { body: { action: 'dismiss', lead_ids: ['led_nope'] }, expect: 404 });
+    expect(await op('listSentLeads', `/api/v1/projects/${P}/leads/sent`)).toEqual({ leads: [], waiting: [] });
+    await op('listSentLeads', '/api/v1/projects/prj_nope/leads/sent', { expect: 404 });
     const counts = await op('getNavCounts', `/api/v1/projects/${P}/nav-counts`);
     expect(counts).toMatchObject({ leads_new: 0, findings_open: expect.any(Number) });
   });

@@ -213,6 +213,11 @@ From the `RunMetrics` schema in `packages/shared/src/model/runs.ts`.
 | `area_shares[].area` | `string` |
 | `area_shares[].share` | `number` |
 | `area_shares[].steps` | `integer` |
+| `assignments.executed` | `integer` |
+| `assignments.follow_rate` | `number \| null` |
+| `assignments.open` | `integer` |
+| `assignments.skipped` | `integer` |
+| `assignments.skipped_by` | `record<integer>` |
 | `brain.cache_read_tokens` | `integer` |
 | `brain.cache_write_tokens` | `integer` |
 | `brain.calls` | `integer` |

@@ -16,6 +16,7 @@ const PAGES = [
   '/findings/fnd_tb0004',
   '/leads',
   '/leads?layer=ruleset',
+  '/leads?view=sent',
   '/leads?status=at_verification',
   '/leads?status=confirmed',
   '/leads?status=dismissed',
