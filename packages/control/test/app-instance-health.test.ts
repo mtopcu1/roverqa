@@ -147,11 +147,11 @@ describe('an app instance that fails the start check', () => {
       'app instance app-1 failed its start screen check (the app shows a blank page); starting again on a fresh instance',
     );
     expect(c.ctl.store.run(c.run.id).ended_at).toBeNull();
-    await c.ctl.engineLeads.sent?.sync();
+    await c.ctl.sentLeads.sync();
     expect(c.ctl.store.leads.list(P)).toEqual([]);
     // What it sends from the fresh instance counts.
     session(c, 10);
-    await c.ctl.engineLeads.sent?.sync();
+    await c.ctl.sentLeads.sync();
     expect(c.ctl.store.leads.list(P)).toHaveLength(1);
   });
 
@@ -159,7 +159,7 @@ describe('an app instance that fails the start check', () => {
     const c = setup();
     c.ctl.runs.tick();
     session(c);
-    await c.ctl.engineLeads.sent?.sync();
+    await c.ctl.sentLeads.sync();
     expect(c.ctl.store.leads.list(P)).toHaveLength(1);
     blankStart(c);
     expect(c.ctl.store.leads.list(P)).toMatchObject([{ status: 'closed', status_reason: 'app_unhealthy' }]);

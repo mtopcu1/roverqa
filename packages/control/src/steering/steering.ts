@@ -35,7 +35,7 @@ import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import { agentFrames } from '../ws/records.js';
-import { CandidateCache, type MapTables, OWN_MAP_TABLES, type SteeringMap } from './candidates.js';
+import { CandidateCache, type SteeringMap } from './candidates.js';
 import {
   DEFAULT_FRONTIER,
   elementKey,
@@ -92,10 +92,6 @@ export class Steering {
 
   private now() {
     return this.clock.now().toISOString();
-  }
-
-  private get t(): MapTables {
-    return this.map.tables ?? OWN_MAP_TABLES;
   }
 
   private job(jobId: string): Job & { agent_name: string | null } {
@@ -246,8 +242,8 @@ export class Steering {
     for (const r of all<{ area: string; n: number }>(
       this.db,
       `SELECT sc.key_area AS area, COUNT(*) AS n FROM steps s
-         JOIN ${this.t.members} m ON m.observation_id = json_extract(s.observation_ids_json, '$[#-1]')
-         JOIN ${this.t.screens} sc ON sc.id = m.screen_id
+         JOIN screen_members m ON m.observation_id = json_extract(s.observation_ids_json, '$[#-1]')
+         JOIN screens sc ON sc.id = m.screen_id
         WHERE s.job_id IN (${jobIds.map(() => '?').join(',')}) GROUP BY sc.key_area ORDER BY sc.key_area`,
       ...jobIds,
     )) {
@@ -373,9 +369,7 @@ export class Steering {
     const t = c.target;
     // A target from before a rebuild may name a retired screen: assign and claim it under today's id.
     const screenId = t ? (this.map.ids.resolve(t.screen_id) ?? t.screen_id) : null;
-    const screen = screenId
-      ? one<{ key_area: string }>(this.db, `SELECT key_area FROM ${this.t.screens} WHERE id = ?`, screenId)
-      : undefined;
+    const screen = screenId ? one<{ key_area: string }>(this.db, `SELECT key_area FROM screens WHERE id = ?`, screenId) : undefined;
     const area = screen?.key_area ?? t?.area ?? null;
     const key = t ? t.target_id.slice(t.screen_id.length + 1) : null;
     const now = this.now();
@@ -513,7 +507,7 @@ export class Steering {
     }
     const open_suspects = all<{ title: string; name: string | null }>(
       this.db,
-      `SELECT f.title, s.name FROM findings f LEFT JOIN ${this.t.screens} s ON s.id = f.screen_id
+      `SELECT f.title, s.name FROM findings f LEFT JOIN screens s ON s.id = f.screen_id
         WHERE f.project_id = ? AND f.status IN (${OPEN_SUSPECT_STATUSES.map(() => '?').join(',')}) ORDER BY f.reported_at DESC LIMIT 20`,
       projectId,
       ...OPEN_SUSPECT_STATUSES,
@@ -572,7 +566,7 @@ export class Steering {
     const steps = [...stepsOf.values()].reduce((a, b) => a + b, 0);
     // Screens visited: observations of the run's sessions that the map assigned to a screen (observations_session).
     const VISITED = `FROM jobs j JOIN sessions s ON s.job_id = j.id JOIN observations o ON o.session_id = s.id
-      JOIN ${this.t.members} m ON m.observation_id = o.id WHERE j.run_id = ?`;
+      JOIN screen_members m ON m.observation_id = o.id WHERE j.run_id = ?`;
     const visited = one<{ n: number }>(this.db, `SELECT COUNT(DISTINCT m.screen_id) AS n ${VISITED}`, runId)!.n;
     const visitedOf = new Map(
       all<{ job_id: string; n: number }>(
@@ -583,7 +577,7 @@ export class Steering {
     );
     const known = one<{ n: number }>(
       this.db,
-      `SELECT COUNT(*) AS n FROM ${this.t.screens} WHERE project_id = ? AND seed_only = 0`,
+      `SELECT COUNT(*) AS n FROM screens WHERE project_id = ? AND seed_only = 0`,
       run.project_id,
     )!.n;
     // Steps per area per job (the screen each step ended on); the run total is their sum, merged like `areaSteps`.
@@ -592,8 +586,8 @@ export class Steering {
     for (const r of all<{ job_id: string; area: string; n: number }>(
       this.db,
       `SELECT s.job_id, sc.key_area AS area, COUNT(*) AS n FROM jobs j JOIN steps s ON s.job_id = j.id
-         JOIN ${this.t.members} m ON m.observation_id = json_extract(s.observation_ids_json, '$[#-1]')
-         JOIN ${this.t.screens} sc ON sc.id = m.screen_id
+         JOIN screen_members m ON m.observation_id = json_extract(s.observation_ids_json, '$[#-1]')
+         JOIN screens sc ON sc.id = m.screen_id
         WHERE j.run_id = ? GROUP BY s.job_id, sc.key_area ORDER BY sc.key_area`,
       runId,
     )) {

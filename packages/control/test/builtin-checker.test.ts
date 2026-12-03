@@ -277,7 +277,7 @@ describe('the built-in checker', () => {
     const leads = x.ctl.store.leads;
     const replayed: string[] = [];
     for (let pass = 0; pass < 6; pass++) {
-      await x.ctl.engineLeads.sent?.sync();
+      await x.ctl.sentLeads.sync();
       for (let i = 0; i < 3; i++) await checks?.advance();
       const [check] = leads.checksOf(PROJECT, s.leadId);
       const last = leads.plansOf(check?.id ?? '').at(-1);

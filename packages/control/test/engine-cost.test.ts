@@ -1,11 +1,11 @@
 // The Overview's Engine cost card through the API: API spend, brain tokens and perception CPU time per confirmed bug,
-// and the leads raised per layer, over the last days.
+// and the leads per layer, over the last days. The leads counted are the ones stored before leads were kept as sent.
 import { afterEach, describe, expect, it } from 'vitest';
 import { seedFixtures } from '../src/seed.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
-import { FakeEngine, rulesetLead, sampleFact, sampleLead } from './helpers/fake-engine.js';
+import { FakeEngine } from './helpers/fake-engine.js';
 
 const ENGINE_URL = 'http://engine.test:8700';
 const PROJECT = 'prj_taskboard';
@@ -48,11 +48,15 @@ async function setup(o: { engine?: boolean; usage?: boolean } = {}) {
   ev.run(findings[0]?.id, '2026-11-30T12:00:00.000Z'); // confirmed again: counts once
   ev.run(findings[1]?.id, '2026-11-28T09:00:00.000Z');
   ev.run(findings[2]?.id, '2026-11-01T09:00:00.000Z'); // first confirmed before the window
-  t.ctl.engineFacts.take(sampleFact({ id: 'afc_lead000001' }));
-  engine.raise(sampleLead({ id: 'led_warn0001', fact_id: 'afc_lead000001', raised_at: '2026-11-30T09:00:00.000Z' }));
-  engine.raise(rulesetLead('led_rule0001', 'afc_lead000001', { raised_at: '2026-11-30T09:02:00.000Z' }));
-  engine.raise(rulesetLead('led_rule0002', 'afc_lead000001', { raised_at: '2026-11-30T09:04:00.000Z' }));
-  if (o.engine !== false) await t.ctl.engineLeads.poll();
+  const lead = db.prepare(
+    `INSERT INTO engine_leads (lead_id, project_id, status, finding_id, lead_json, raised_at, pulled_at, updated_at)
+     VALUES (?, ?, 'new', NULL, ?, ?, ?, ?)`,
+  );
+  const stored = (id: string, layer: string, at: string) => lead.run(id, PROJECT, JSON.stringify({ oracle: { layer } }), at, at, at);
+  stored('led_warn0001', 'app_vs_itself', '2026-11-30T09:00:00.000Z');
+  stored('led_rule0001', 'ruleset', '2026-11-30T09:02:00.000Z');
+  stored('led_rule0002', 'ruleset', '2026-11-30T09:04:00.000Z');
+  stored('led_rule0000', 'ruleset', '2026-11-01T09:00:00.000Z'); // before the window
   return { engine, t };
 }
 
@@ -97,7 +101,6 @@ describe('engine cost', () => {
     expect((await b.call('GET', url())).body).toMatchObject({
       perception: null,
       perception_reason: 'The engine is off: nothing ran perception.',
-      leads_by_layer: { ruleset: 0, app_vs_itself: 0, intuition: 0 },
     });
   });
 

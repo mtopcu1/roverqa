@@ -29,8 +29,7 @@ import { IMAGE_MIMES } from '../blobs.js';
 import type { Control } from '../context.js';
 import { secretHandlers } from '../credentials/http.js';
 import { leadHandlers } from '../engine/inbox-http.js';
-import { findingVerificationView } from '../engine/verification.js';
-import { listWarnings, warningView } from '../engine/warnings.js';
+import { findingVerificationView } from '../engine/verify-views.js';
 import { LiveQueue } from '../events.js';
 import { noGitHubRepo } from '../github/errors.js';
 import { healthHandlers } from '../health/http.js';
@@ -412,7 +411,7 @@ export const handlers: Handlers = {
     return ctl.mapProvider.snapshot(params.project_id);
   },
   getScreen: (ctl, { params }) => ctl.mapProvider.screen(params.screen_id),
-  // The engine's views of a screen: read only while the engine serves the map (engine/views.ts).
+  // The engine's views of a screen: read only for a screen of a snapshot the engine sent (engine/views.ts).
   listScreenElements: (ctl, { params }) => ctl.engineViews.screenElements(params.screen_id),
   getElement: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
@@ -461,7 +460,7 @@ export const handlers: Handlers = {
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
   getFindingVerification: (ctl, { params }) => {
     ctl.findings.get(params.finding_id);
-    return findingVerificationView(ctl.db, params.finding_id, ctl.engine.enabled ? (id) => ctl.engine.report(id) : undefined);
+    return findingVerificationView(ctl.db, params.finding_id);
   },
   exportReproLog: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
@@ -505,10 +504,11 @@ export const handlers: Handlers = {
   },
   findingAction: (ctl, { params, body }) => ctl.findings.action(params.finding_id, body.action, body.note),
 
-  // --- warnings (the engine's app-versus-itself leads)
-  listWarnings: (ctl, { params, query }) => {
+  // --- warnings: a lead below its gate is a lead as sent with a held gate (engine/inbox-http.ts). These two routes of
+  // the list control kept beside it stay in the API and read empty.
+  listWarnings: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
-    return { items: listWarnings(ctl.engineLeads, params.project_id, query.status) };
+    return { items: [] };
   },
   getProjectRuleset: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
@@ -522,13 +522,10 @@ export const handlers: Handlers = {
     projectExists(ctl, params.project_id);
     return ctl.rulesets.test(params.project_id, body.rule);
   },
-  warningAction: async (ctl, { params, body }) => {
+  warningAction: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
-    const s =
-      body.action === 'file'
-        ? await ctl.engineLeads.promote(params.project_id, params.lead_id)
-        : await ctl.engineLeads.dismiss(params.project_id, params.lead_id);
-    return warningView(s);
+    // No warning is listed any more (a held lead is shown with the leads as sent), so none named here is known.
+    throw notFound('warning', params.lead_id);
   },
 
   ...leadHandlers,

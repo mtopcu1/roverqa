@@ -321,7 +321,7 @@ describe('the records of a try that the engine takes only after the job moved to
     await sendRecords(w, explorer, first.job.id, seen.records);
     // Control tried and gave up for now: the records are kept, and are offered again later. Every round that began
     // while they came in is over, so no request made before the check of the instance is still on its way.
-    for (let i = 0; i < 3; i++) expect((await w.ctl.engineFacts.records?.flush())?.stopped).toEqual(expect.any(String));
+    for (let i = 0; i < 3; i++) expect((await w.ctl.recordForwarder.flush())?.stopped).toEqual(expect.any(String));
     await reportsBlankStart(w, explorer, first);
     await endsBlockedByApp(w, explorer, first);
     // The job is on the fresh instance, which nobody has checked, when the engine answers again.

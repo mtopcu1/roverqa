@@ -9,17 +9,7 @@
 // verdict, as ReproLayers does in repro_layer_jobs) and syncs it in the background; it reads the map only through
 // the `map` it is given (map/provider.ts).
 
-import type {
-  Finding,
-  FindingsPolicy,
-  Job,
-  JobAssignment,
-  ReproAnalysisRequest,
-  ReproAnalysisResult,
-  ReproAttempt,
-  VerifyAssignment,
-  VerifyAttempt,
-} from '@roverqa/shared';
+import type { Finding, FindingsPolicy, Job, JobAssignment, ReproAnalysisRequest, ReproAnalysisResult } from '@roverqa/shared';
 import { isTerminalJobStatus } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
@@ -38,8 +28,6 @@ export type ReproPlan = NonNullable<JobAssignment['repro']>;
 
 /** What control asks of a verification engine. Every call is synchronous and atomic: a throw leaves nothing behind. */
 export interface VerificationEngine {
-  /** The engine this one hands every finding it doesn't verify itself to, when it has one. */
-  readonly fallback?: VerificationEngine;
   /** Start verifying a lead: a finding control moved to `repro_queued`. The verdict comes later (`verdict`). */
   verify(findingId: string): void;
   /** Shorten the repro path of a confirmed or filed finding (`force`: again, even when it was done). */
@@ -50,13 +38,6 @@ export interface VerificationEngine {
   plan(job: Job): ReproPlan | null;
   /** The brain request of an analysis job for its JobAssignment; null for every other job. */
   analysisRequest(job: Job): ReproAnalysisRequest | null;
-  /** An engine replay job's plan and strategy for its JobAssignment; null (or missing) for every other job. */
-  verifyAssignment?(job: Job): VerifyAssignment | null;
-  /**
-   * An agent's attempt of an engine replay job (`verify.attempt`): kept for the engine, and returned as the finding's
-   * repro attempt for control to store. Null when it is not one of the engine's jobs.
-   */
-  onAttempt?(attempt: VerifyAttempt): ReproAttempt | null;
   /** One of the engine's jobs changed (started, ended). The attempts of a replay are stored before it ends. */
   onJob(job: Job): void;
   /** The brain's answer to an analysis job (`repro.analysis`). */

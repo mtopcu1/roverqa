@@ -21,11 +21,11 @@ import type {
   ReproAnalysisRequest,
   ReproAnalysisResult,
   ReproAttempt,
-  VerifyAttempt,
 } from '@roverqa/shared';
 import { errorMessage, isTerminalJobStatus } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
+import { storedEngineReport } from '../engine/verify-views.js';
 import type { EventBus } from '../events.js';
 import { CREATE_ISSUE_BUTTON, GITHUB_SETTINGS } from '../github/errors.js';
 import { INTENDED_LABEL } from '../github/evidence.js';
@@ -47,6 +47,7 @@ import { backfillSelection, type ReproLayers, type ReproMap } from './repro-laye
 import { buildReproPath, phashLookup, sessionSteps } from './repro-plan.js';
 import { confirmNeed } from './timing.js';
 import { LayeredVerification, layeredVerification, type VerificationEngine, type VerificationEngineFactory } from './verification.js';
+import type { VerificationReport } from './verification-report.js';
 
 type ReproPlan = NonNullable<JobAssignment['repro']>;
 export interface IssueSyncResult {
@@ -123,10 +124,14 @@ export class FindingsPipeline implements FindingsFlow {
     for (const p of all<Pick<RowOf<'projects'>, 'id'>>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
   }
 
+  /** What every view shows of a finding's verification: the report stored for a finding of before the checks of leads, else the engine's. */
+  report(f: Finding): VerificationReport {
+    return storedEngineReport(this.d.db, f) ?? this.engine.report(f);
+  }
+
   /** The default engine's layers (tests reach into them); a throw with any other engine. */
   get layers(): ReproLayers {
-    const e = this.engine.fallback ?? this.engine;
-    if (e instanceof LayeredVerification) return e.layers;
+    if (this.engine instanceof LayeredVerification) return this.engine.layers;
     throw new Error('the verification engine is not the layered one');
   }
 
@@ -272,23 +277,15 @@ export class FindingsPipeline implements FindingsFlow {
     return this.engine.analysisRequest(job);
   }
 
-  /** A repro job's share of its JobAssignment: the plan, the analysis request and, for an engine replay, its plan. */
-  jobAssignment(job: Job): Pick<JobAssignment, 'repro' | 'repro_analysis' | 'verify' | 'plan'> {
-    const verify = this.engine.verifyAssignment?.(job) ?? null;
+  /** A repro job's share of its JobAssignment: the repro plan, the analysis request and, for the check of a lead, its plan. */
+  jobAssignment(job: Job): Pick<JobAssignment, 'repro' | 'repro_analysis' | 'plan'> {
     // The replay job of a lead's check carries the plan as its checker sent it (store/leads.ts).
     const plan = this.d.store.leads.planOfJob(job.id)?.plan;
     return {
       repro: this.reproAssignment(job),
       repro_analysis: this.reproAnalysis(job),
-      ...(verify ? { verify } : {}),
       ...(plan ? { plan } : {}),
     };
-  }
-
-  /** An attempt of an engine replay job (`verify.attempt`): the engine keeps it; it is stored as a repro attempt. */
-  async onVerifyAttempt(a: VerifyAttempt): Promise<void> {
-    const attempt = this.engine.onAttempt?.(a) ?? null;
-    if (attempt) await this.f.storeReproResult(a.finding_id, attempt);
   }
 
   // ------------------------------------------------------------------------------------------ steps
@@ -579,7 +576,7 @@ export class FindingsPipeline implements FindingsFlow {
     // changed something (F16), and the round that confirmed the finding.
     const link = await this.d.filer.file(project, f, note, {
       ...issueContext(this.d.db, this.d.map, project, f),
-      report: this.engine.report(f),
+      report: this.report(f),
     });
     this.f.patch(id, { issue: link });
     return this.f.transition(id, 'filed', 'control', `issue #${link.number}`);
@@ -593,7 +590,7 @@ export class FindingsPipeline implements FindingsFlow {
     if (!project.github) return;
     const link = await this.d.filer.updateRepro(project, f, {
       ...issueContext(this.d.db, this.d.map, project, f),
-      report: this.engine.report(f),
+      report: this.report(f),
     });
     if (link) this.f.patch(id, { issue: link });
   }

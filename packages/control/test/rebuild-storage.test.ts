@@ -396,7 +396,7 @@ describe('what was there before', () => {
       if (added.length) expect([table, added]).toEqual(expect.arrayContaining([expect.stringMatching(/^(runs|jobs)$/)]));
     }
     expect(columns(after, 'runs').at(-1)).toBe('checker TEXT 0');
-    expect(columns(after, 'jobs').slice(-2)).toEqual(['home_area TEXT 0', 'outcome_json TEXT 0']);
+    expect(columns(after, 'jobs').slice(-3)).toEqual(['home_area TEXT 0', 'outcome_json TEXT 0', 'note_kind TEXT 0']);
     rmSync(dir, { recursive: true, force: true });
   });
 });

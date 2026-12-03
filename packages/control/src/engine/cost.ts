@@ -9,7 +9,7 @@ import type { EngineClient } from './client.js';
 
 export interface EngineCostDeps {
   db: Db;
-  engine: Pick<EngineClient, 'serves' | 'usage'>;
+  engine: Pick<EngineClient, 'hello' | 'serves' | 'usage'>;
   engineEnabled: boolean;
   now: Date;
 }
@@ -66,9 +66,11 @@ async function perceptionMs(
   to: string,
 ): Promise<{ cpu_ms: number | null; reason: string | null }> {
   if (!d.engineEnabled) return { cpu_ms: null, reason: 'The engine is off: nothing ran perception.' };
-  if (!d.engine.serves('usage'))
-    return { cpu_ms: null, reason: "The engine doesn't report its CPU time (it doesn't offer the usage capability)." };
   try {
+    // Agrees on a contract first, so a fresh control knows what the engine offers.
+    await d.engine.hello();
+    if (!d.engine.serves('usage'))
+      return { cpu_ms: null, reason: "The engine doesn't report its CPU time (it doesn't offer the usage capability)." };
     return { cpu_ms: (await d.engine.usage(projectId, from, to)).perception.cpu_ms, reason: null };
   } catch (e) {
     return { cpu_ms: null, reason: `The engine didn't say: ${errorMessage(e)}` };

@@ -83,7 +83,6 @@ type StartRunBody = ApiBody<'startRun'>;
 type StopReason = 'timeout' | 'manual_stop' | 'usage_cap';
 /** A repro job (all its attempts) is stopped after this long; its layer counts it as inconclusive. */
 export const REPRO_JOB_MAX_MINUTES = 60;
-const REPRO_TIMEOUT_NOTE = 'repro timed out after';
 /** A job rejected by this many different agents fails. */
 export const REJECTIONS_TO_FAIL = 3;
 /** A job that lost the agent running it this many times (its host went offline, its container never ran) fails. */
@@ -96,7 +95,7 @@ export class Runs {
   onRunEnded?: (runId: string) => void;
   link: AgentLink | null = null;
   /** A repro job's share of its JobAssignment (findings flow): the plan, the analysis request, the engine's plan. */
-  reproAssignment: ((job: Job) => Pick<JobAssignment, 'repro' | 'repro_analysis' | 'verify'>) | null = null;
+  reproAssignment: ((job: Job) => Pick<JobAssignment, 'repro' | 'repro_analysis' | 'plan'>) | null = null;
   /**
    * Jobs that fail instead of going back to the queue when an agent rejects them. Repro cause analysis jobs: an
    * agent without the analysis rejects them, and requeueing would offer them to every agent (and host) in turn.
@@ -560,8 +559,8 @@ export class Runs {
       agent_id: agentId,
       status: 'assigned',
       app_instance: instance,
-      // The "waiting for another agent" note of an earlier rejection is no longer true.
-      ...(job.outcome_summary?.startsWith('rejected by ') ? { outcome_summary: null } : {}),
+      // The note of a job that waited for another agent is no longer true. A job that starts again keeps its note.
+      ...(this.noteKind(job.id) === 'waiting' ? { outcome_summary: null } : {}),
     };
     const payload = this.assignment(assigned);
     // The job.assign outbox row is written in the same transaction: if it can't be, nothing changed (the agent stays
@@ -678,8 +677,8 @@ export class Runs {
         this.stopJob(job, 'timeout');
         if (job.kind === 'repro')
           this.db
-            .prepare('UPDATE jobs SET outcome_summary = ? WHERE id = ?')
-            .run(`${REPRO_TIMEOUT_NOTE} ${REPRO_JOB_MAX_MINUTES} min`, job.id);
+            .prepare("UPDATE jobs SET outcome_summary = ?, note_kind = 'stop' WHERE id = ?")
+            .run(`repro timed out after ${REPRO_JOB_MAX_MINUTES} min`, job.id);
       }
     }
   }
@@ -712,7 +711,7 @@ export class Runs {
     } else {
       // Shown on the queued job: why it is waiting again.
       const why = paused ? null : `rejected by ${rejections} agent${rejections === 1 ? '' : 's'}: ${reason}; waiting for another agent`;
-      this.requeue(job, agentId, why, paused ? 'paused' : 'online');
+      this.requeue(job, agentId, why, paused ? 'paused' : 'online', 'waiting');
     }
     this.tick();
   }
@@ -740,8 +739,16 @@ export class Runs {
     return one<{ n: number }>(this.db, 'SELECT COUNT(*) AS n FROM job_executor_losses WHERE job_id = ?', jobId)?.n ?? 0;
   }
 
-  /** Back to the queue: the agent is freed (as `agentStatus`), `why` (if any) is shown on the waiting job. */
-  private requeue(job: Job, agentId: string, why: string | null, agentStatus: 'online' | 'paused'): void {
+  /** The kind of the note control wrote on a job that has not ended (jobs.note_kind); null for any other note. */
+  private noteKind(jobId: string): string | null {
+    return one<Pick<RowOf<'jobs'>, 'note_kind'>>(this.db, 'SELECT note_kind FROM jobs WHERE id = ?', jobId)?.note_kind ?? null;
+  }
+
+  /**
+   * Back to the queue: the agent is freed (as `agentStatus`), `why` (if any) is shown on the waiting job. `kind`
+   * `waiting`: the note only says what the job waits for, and goes when the job is assigned.
+   */
+  private requeue(job: Job, agentId: string, why: string | null, agentStatus: 'online' | 'paused', kind: 'waiting' | null = null): void {
     this.placer?.release(job.id);
     this.db.transaction(() => {
       this.store.putJob({
@@ -751,6 +758,7 @@ export class Runs {
         app_instance: null,
         ...(why ? { outcome_summary: why.slice(0, 500) } : {}),
       });
+      if (why) this.db.prepare('UPDATE jobs SET note_kind = ? WHERE id = ?').run(kind, job.id);
       this.db
         .prepare('UPDATE agents SET current_job_id = NULL, status = ? WHERE id = ? AND current_job_id = ?')
         .run(agentStatus, agentId, job.id);
@@ -765,7 +773,7 @@ export class Runs {
     if (job.agent_id !== agentId || TERMINAL.includes(job.status)) return;
     if (isTerminalJobStatus(status)) {
       // Keep control's own reason for a stop (a repro deadline) and add what the agent said.
-      const note = job.status === 'stopping' && job.outcome_summary?.startsWith(REPRO_TIMEOUT_NOTE) ? job.outcome_summary : null;
+      const note = job.status === 'stopping' && this.noteKind(job.id) === 'stop' ? job.outcome_summary : null;
       const summary = note ? `${note}${detail ? ` (${detail})` : ''}` : detail;
       const app = this.instances?.ended(job, status, infra) ?? null;
       if (app?.type === 'again') this.requeue(job, agentId, app.why, 'online');
