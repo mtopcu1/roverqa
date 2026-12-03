@@ -17,6 +17,7 @@ import {
 import type { Verdict } from '../findings/pending-verdict.js';
 import type { ReproPlan } from '../findings/verification.js';
 import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
+import type { LeadStore, StoredLeadCheck, StoredLeadPlan } from '../store/leads.js';
 import { sha256Hex } from '../util/ids.js';
 
 /** The suspect a stored finding is: what it was reported with, the engine's lead included when it came from one. */
@@ -163,4 +164,29 @@ export function engineReport(f: Finding, r: VerifyReport): VerificationReport {
         }
       : {}),
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Leads as sent: the checks of a lead
+
+/**
+ * One check of a lead, as stored: its plans as the checker sent them, why it waits, and its verdict as sent, with
+ * the judgement of every attempt. Nothing here is computed from them.
+ */
+export interface LeadCheckView extends StoredLeadCheck {
+  plans: Pick<StoredLeadPlan, 'plan_id' | 'plan' | 'job_id' | 'job_end' | 'created_at'>[];
+}
+
+/** The checks of a lead, oldest first. */
+export function leadCheckViews(leads: Pick<LeadStore, 'checksOf' | 'plansOf'>, projectId: string, leadId: string): LeadCheckView[] {
+  return leads.checksOf(projectId, leadId).map((check) => ({
+    ...check,
+    plans: leads.plansOf(check.id).map((p) => ({
+      plan_id: p.plan_id,
+      plan: p.plan,
+      job_id: p.job_id,
+      job_end: p.job_end,
+      created_at: p.created_at,
+    })),
+  }));
 }

@@ -18,18 +18,26 @@ import {
   FINDING_VERIFICATION_STATES,
   type Finding,
   type FindingVerification,
+  isTerminalJobStatus,
   type Job,
+  type JobStatus,
   Lead,
   type ReproAnalysisRequest,
   type ReproAnalysisResult,
   type ReproAttempt,
   RoundEndedRequest,
+  type Verdict as SentVerdict,
   SessionEnvironment,
+  type Unknown,
+  unknown,
   type VerifyAssignment,
   VerifyAttempt,
   VerifyPlan,
+  type VerifyPlanV2,
   VerifyReport,
 } from '@roverqa/shared';
+import type { CheckerOf } from '../checker/checkers.js';
+import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import { clearPendingVerdict, pendingVerdict, setPendingVerdict, type Verdict } from '../findings/pending-verdict.js';
 import {
@@ -40,9 +48,12 @@ import {
   type VerificationEngineFactory,
 } from '../findings/verification.js';
 import type { VerificationReport } from '../findings/verification-report.js';
+import type { LeadStatus, StoredLead as SentLead, StoredLeadCheck, StoredLeadPlan } from '../store/leads.js';
 import { all, json, one, type RowOf } from '../store/rows.js';
+import { conflict, notFound } from '../util/errors.js';
+import { newId, ulid } from '../util/ids.js';
 import type { EngineClient } from './client.js';
-import { leadFindingId } from './leads.js';
+import { leadFindingId, sentLeads } from './leads.js';
 import { engineReport, engineReproAttempt, findingSuspect, reportVerdict, strategyReproPlan } from './verify-views.js';
 
 /**
@@ -454,4 +465,274 @@ export async function findingVerificationView(
     error,
     updated_at: r.updated_at,
   };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Leads as sent: the check of a lead
+//
+// A check is asked for by lead id and nothing else. Its checker (the one of the run that produced the lead) answers
+// with the plan to replay; control stores the plan as sent, queues one replay job that carries it, and when that
+// job has ended asks for the verdict. The verdict and the judgement of every attempt are stored as sent, and the
+// lead takes the status of the verdict one to one. Control judges nothing and builds no record of its own.
+//
+// A checker that cannot answer makes the check wait, with the reason, for as long as it takes: nothing is given up
+// and no other checker is asked in its place. A lead with a held gate is never checked.
+
+export const LEAD_CHECKS_EVERY_MS = 5_000;
+
+/** The status a lead takes from the verdict of its check, one to one. Could not check: open again, with the reason. */
+const STATUS_OF: Record<SentVerdict['verdict']['type'], LeadStatus> = {
+  reproduced: 'reproduced',
+  not_reproduced: 'not_reproduced',
+  flaky: 'flaky',
+  could_not_check: 'open',
+};
+
+/** A reason as sent, in one line: the reason code and the detail when there is one. */
+const reasonText = (u: Unknown) => (u.detail ? `${u.reason}: ${u.detail}` : u.reason);
+
+export class LeadChecks {
+  private readonly chains = new Map<string, Promise<void>>();
+
+  constructor(private readonly d: Pick<CheckerHost, 'checkers' | 'store' | 'db' | 'clock' | 'bus' | 'log'>) {}
+
+  /**
+   * A lead was read from its checker. One that passed the gate, is open and was never checked gets its check; a
+   * held lead never does, whatever else is true of it.
+   */
+  onLead(lead: SentLead): void {
+    if (lead.lead.gate.type !== 'passed' || lead.status !== 'open') return;
+    if (this.d.store.leads.checksOf(lead.project_id, lead.lead_id).length > 0) return;
+    this.open(lead);
+  }
+
+  /**
+   * A person asks for the check of a lead. A lead that is being checked keeps its check. A held lead is refused
+   * with the reason it is held for, and so is one that was set aside.
+   */
+  request(projectId: string, leadId: string): StoredLeadCheck {
+    const lead = this.d.store.leads.get(projectId, leadId);
+    if (!lead) throw notFound('lead', leadId);
+    if (lead.lead.gate.type === 'held')
+      throw conflict(`lead ${leadId} is held (${lead.lead.gate.reason}): it is not sent to verification`, {
+        gate: lead.lead.gate,
+      });
+    if (lead.status === 'dismissed' || lead.status === 'closed') throw conflict(`lead ${leadId} is ${lead.status}: it is not checked`);
+    return this.openCheckOf(lead) ?? this.open(lead);
+  }
+
+  /** A person sets a lead aside: its open check stops, and a replay job that has not started is cancelled. */
+  dismiss(projectId: string, leadId: string): SentLead {
+    const { store } = this.d;
+    if (!store.leads.get(projectId, leadId)) throw notFound('lead', leadId);
+    const at = this.now();
+    const cancelled: Job[] = [];
+    const lead = this.d.db.transaction(() => {
+      for (const check of store.leads.checksOf(projectId, leadId)) {
+        if (check.state !== 'requested' && check.state !== 'running') continue;
+        store.leads.stopCheck(check.id, at);
+        for (const plan of store.leads.plansOf(check.id)) {
+          if (!plan.job_id || plan.job_end || this.jobStatus(plan.job_id) !== 'queued') continue;
+          const job: Job = { ...store.job(plan.job_id), status: 'cancelled', ended_at: at, outcome_summary: 'the lead was dismissed' };
+          store.putJob(job);
+          store.leads.endPlanJob(job.id, at);
+          cancelled.push(job);
+        }
+      }
+      return store.leads.setStatus(projectId, leadId, 'dismissed', null, at);
+    })();
+    for (const job of cancelled) this.d.bus.publish(job.project_id, { type: 'job.updated', job });
+    return lead;
+  }
+
+  /** One step of every open check. Resolves when each has taken its step. */
+  async advance(): Promise<void> {
+    await Promise.all(this.d.store.leads.openChecks().map((check) => this.later(check.id)));
+  }
+
+  /** The plan a replay job carries, as its checker sent it; null for a job that replays none. */
+  planOfJob(jobId: string): VerifyPlanV2 | null {
+    return this.d.store.leads.planOfJob(jobId)?.plan ?? null;
+  }
+
+  private openCheckOf(lead: SentLead): StoredLeadCheck | null {
+    const checks = this.d.store.leads.checksOf(lead.project_id, lead.lead_id);
+    return checks.find((c) => c.state === 'requested' || c.state === 'running') ?? null;
+  }
+
+  private open(lead: SentLead): StoredLeadCheck {
+    const { store } = this.d;
+    const at = this.now();
+    const check = this.d.db.transaction(() => {
+      const opened = store.leads.openCheck(`chk_${ulid()}`, lead.project_id, lead.lead_id, at);
+      store.leads.setStatus(lead.project_id, lead.lead_id, 'checking', null, at);
+      return opened;
+    })();
+    void this.later(check.id);
+    return check;
+  }
+
+  /** The steps of one check run one after the other. A step that throws is logged; the next pass tries again. */
+  private later(checkId: string): Promise<void> {
+    const run = (this.chains.get(checkId) ?? Promise.resolve())
+      .then(() => this.step(checkId))
+      .catch((e) => {
+        this.d.log('error', 'a step of a lead check failed', { check_id: checkId, error: errorMessage(e) });
+      });
+    this.chains.set(checkId, run);
+    void run.then(() => {
+      if (this.chains.get(checkId) === run) this.chains.delete(checkId);
+    });
+    return run;
+  }
+
+  private async step(checkId: string): Promise<void> {
+    const { store } = this.d;
+    const check = this.openCheck(checkId);
+    if (!check) return;
+    const of = this.d.checkers.forLead(check.project_id, check.lead_id);
+    const plans = store.leads.plansOf(check.id);
+    const last = plans.at(-1);
+    if (!last) return this.planNext(check, of, plans);
+    // A plan without a job: control stopped between storing the plan and queueing its replay.
+    if (!last.job_id) return this.queue(check, last);
+    if (!last.job_end) {
+      const status = this.jobStatus(last.job_id);
+      if (status !== null && !isTerminalJobStatus(status)) return;
+      store.leads.endPlanJob(last.job_id, this.now());
+    }
+    const answer = await of.leads.verdict(check.project_id, last.plan_id);
+    if (answer.known) return this.judge(check.id, answer.value);
+    this.wait(check.id, answer);
+    // No verdict yet. A checker that answered may want another plan replayed first; one that could not be reached
+    // is asked again on the next pass.
+    if (answer.reason !== 'infra') await this.planNext(check, of, plans);
+  }
+
+  /** Asks the checker for the plan to replay next. A plan this check already has means: nothing new to replay. */
+  private async planNext(check: StoredLeadCheck, of: CheckerOf, had: readonly StoredLeadPlan[]): Promise<void> {
+    const { store } = this.d;
+    const planned = await of.leads.verify(check.project_id, check.lead_id);
+    if (!this.openCheck(check.id)) return;
+    if (!planned.known) {
+      // With a replay behind it, the check waits for its verdict, and that reason is the one kept.
+      if (had.length === 0) this.wait(check.id, planned);
+      return;
+    }
+    const plan = planned.value;
+    if (had.some((p) => p.plan_id === plan.plan_id)) return;
+    const other = store.leads.plan(check.project_id, plan.plan_id);
+    if (plan.lead_id !== check.lead_id || other) {
+      const why = plan.lead_id !== check.lead_id ? `a plan for the lead ${plan.lead_id}` : 'a plan that belongs to another check';
+      this.d.log('error', 'the checker answered the check of a lead with a plan that is not its own: not replayed', {
+        check_id: check.id,
+        lead_id: check.lead_id,
+        plan_id: plan.plan_id,
+      });
+      this.wait(check.id, unknown('not_applicable', `the checker answered with ${why}`));
+      return;
+    }
+    const stored = store.leads.addPlan(check.id, plan, this.now());
+    this.queue(check, stored);
+  }
+
+  /** One replay job for the plan: an ordinary queued repro job of no run and no finding, placed like any other. */
+  private queue(check: StoredLeadCheck, plan: StoredLeadPlan): void {
+    const { store } = this.d;
+    const persona = this.persona(check);
+    if (!persona) {
+      this.wait(check.id, unknown('not_applicable', 'the project has no persona to replay the plan as'));
+      return;
+    }
+    const t = this.d.clock.now();
+    const job: Job = {
+      id: newId('job', t.getTime()),
+      project_id: check.project_id,
+      run_id: null,
+      kind: 'repro',
+      persona_id: persona,
+      mode: null,
+      finding_id: null,
+      agent_id: null,
+      status: 'queued',
+      created_at: t.toISOString(),
+      started_at: null,
+      ended_at: null,
+      outcome_summary: null,
+    };
+    this.d.db.transaction(() => {
+      store.putJob(job);
+      store.leads.setPlanJob(check.project_id, plan.plan_id, job.id);
+    })();
+    this.d.bus.publish(job.project_id, { type: 'job.updated', job });
+  }
+
+  /** The persona of the job the lead came from, while the project still has it; else the project's first. */
+  private persona(check: StoredLeadCheck): string | null {
+    const personas = this.d.store.project(check.project_id).personas;
+    const from = this.d.store.leads.get(check.project_id, check.lead_id)?.job_id ?? null;
+    const seen = from
+      ? (one<{ persona_id: string }>(this.d.db, 'SELECT persona_id FROM jobs WHERE id = ?', from)?.persona_id ?? null)
+      : null;
+    return personas.find((p) => p.id === seen)?.id ?? personas[0]?.id ?? null;
+  }
+
+  /** Stores the verdict as sent; the lead takes its status one to one. */
+  private judge(checkId: string, verdict: SentVerdict): void {
+    const { store } = this.d;
+    const check = this.openCheck(checkId);
+    if (!check) return;
+    if (verdict.lead_id !== check.lead_id) {
+      this.d.log('error', 'the checker answered the check of a lead with the verdict of another lead: not stored', {
+        check_id: check.id,
+        lead_id: check.lead_id,
+        verdict_lead_id: verdict.lead_id,
+      });
+      this.wait(check.id, unknown('not_applicable', `the checker answered with the verdict of the lead ${verdict.lead_id}`));
+      return;
+    }
+    const at = this.now();
+    const result = verdict.verdict;
+    this.d.db.transaction(() => {
+      store.leads.judge(check.id, verdict, at);
+      // A lead a person set aside while it was checked stays set aside; its verdict is kept on the check.
+      if (store.leads.get(check.project_id, check.lead_id)?.status !== 'checking') return;
+      const reason = result.type === 'could_not_check' ? reasonText(result.reason) : null;
+      store.leads.setStatus(check.project_id, check.lead_id, STATUS_OF[result.type], reason, at);
+    })();
+  }
+
+  private wait(checkId: string, why: Unknown): void {
+    const check = this.openCheck(checkId);
+    if (!check || JSON.stringify(check.waiting) === JSON.stringify(why)) return;
+    this.d.store.leads.setWaiting(checkId, why, this.now());
+  }
+
+  private openCheck(checkId: string): StoredLeadCheck | null {
+    const check = this.d.store.leads.check(checkId);
+    return check && (check.state === 'requested' || check.state === 'running') ? check : null;
+  }
+
+  private jobStatus(jobId: string): JobStatus | null {
+    return one<{ status: JobStatus }>(this.d.db, 'SELECT status FROM jobs WHERE id = ?', jobId)?.status ?? null;
+  }
+
+  private now(): string {
+    return this.d.clock.now().toISOString();
+  }
+}
+
+const perControl = new WeakMap<object, LeadChecks>();
+
+/** Control wires the module to the checker seam: leads that passed the gate are checked, and open checks move on. */
+export function register(host: CheckerHost): void {
+  const checks = new LeadChecks(host);
+  perControl.set(host, checks);
+  sentLeads(host)?.listen((lead) => checks.onLead(lead));
+  host.every('engine.lead_checks', LEAD_CHECKS_EVERY_MS, () => checks.advance());
+}
+
+/** The lead checks of the control this host belongs to; null before control wired the module. */
+export function leadChecks(host: object): LeadChecks | null {
+  return perControl.get(host) ?? null;
 }
