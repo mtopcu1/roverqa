@@ -19,7 +19,7 @@ const rect = { left: 10, top: 20, width: 100, height: 30 };
 const confidence = { score: 0.9, reason_code: 'identity_match:0.9' };
 
 const effect = {
-  fact_id: 'afc_abcd1',
+  input_id: 'inp_abcd1',
   step_id: 'stp_abcd1',
   seq: 3,
   summary: "Removed the row 'Buy milk'",

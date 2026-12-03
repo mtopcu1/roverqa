@@ -20,7 +20,6 @@ import {
   RunPreflight,
   RunQueueHold,
   TERMINAL_JOB_STATUSES,
-  VERIFY_REASON_CODES,
   VisionEndpoint,
   WaitReason,
 } from '../src/index.js';
@@ -114,9 +113,6 @@ describe('outcomes', () => {
     expect(ReproAttempt.parse(a).outcome).toBe('infra_error');
   });
 
-  it('a verify attempt says infra_error as its reason code', () => {
-    expect(VERIFY_REASON_CODES).toContain('infra_error');
-  });
 });
 
 describe('the run queue hold', () => {

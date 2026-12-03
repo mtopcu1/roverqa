@@ -7,7 +7,8 @@
 import { z } from 'zod';
 import { ImageRef, id, named, Rect, Timestamp } from '../common.js';
 import type { EngineRouteDef } from '../route-def.js';
-import { FactTimings, OutcomeClass, SettleResult } from './act-parts.js';
+import { ActTimings, OutcomeClass, SettleResult } from './act-parts.js';
+import { InputId } from '../ids.js';
 import { Code, EngineId, openEnum } from './open.js';
 import { ENGINE_API_PREFIX } from './service.js';
 
@@ -71,7 +72,7 @@ export type InvolvedElement = z.infer<typeof InvolvedElement>;
 export const ActEffect = named(
   'ActEffect',
   z.object({
-    fact_id: id('actionFact'),
+    input_id: InputId,
     /** The step the act belonged to; null when it was part of none. */
     step_id: id('step').nullable(),
     /** The act's seq in its session. */
@@ -87,7 +88,7 @@ export const ActEffect = named(
     after: ImageRef.nullable(),
     regions: z.array(EffectRegion).default([]),
     records: z.array(EffectRecord).default([]),
-    timings: FactTimings,
+    timings: ActTimings,
     elements: z.array(InvolvedElement).default([]),
   }),
   'What one act did on the screen, as the engine measured it.',
@@ -138,7 +139,7 @@ export type ElementList = z.infer<typeof ElementList>;
 export const ElementUse = named(
   'ElementUse',
   z.object({
-    fact_id: id('actionFact'),
+    input_id: InputId,
     session_id: id('session').nullable(),
     step_id: id('step').nullable(),
     acted_at: Timestamp,
@@ -179,7 +180,7 @@ export type ElementPattern = z.infer<typeof ElementPattern>;
 /** A use that broke a pattern: the lead the engine raised about it. */
 export const ElementDeviation = named(
   'ElementDeviation',
-  z.object({ lead_id: EngineId, fact_id: id('actionFact'), summary: z.string().min(1), raised_at: Timestamp }),
+  z.object({ lead_id: EngineId, input_id: InputId, summary: z.string().min(1), raised_at: Timestamp }),
 );
 export type ElementDeviation = z.infer<typeof ElementDeviation>;
 
@@ -255,7 +256,7 @@ export type RevisitChangeKind = z.infer<typeof RevisitChangeKind>;
 export const ChangeCause = named(
   'ChangeCause',
   z.object({
-    fact_id: id('actionFact'),
+    input_id: InputId,
     session_id: id('session').nullable(),
     step_id: id('step').nullable(),
     acted_at: Timestamp,

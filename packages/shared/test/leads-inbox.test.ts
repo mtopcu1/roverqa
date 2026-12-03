@@ -1,5 +1,5 @@
-// The Leads inbox contract (model/leads.ts), and the engine fields it reads: health components, the usage route,
-// contrast colours on a lead's measurement, and the warm pool on a host's heartbeat.
+// The leads of a project as the API shows them (model/leads.ts, model/finding-verification.ts), and the engine fields
+// beside them: health components, the usage route, and the warm pool on a host's heartbeat.
 import { describe, expect, it } from 'vitest';
 import {
   ENGINE_CAPABILITIES,
@@ -10,80 +10,95 @@ import {
   EngineUsage,
   HostMessage,
   KNOWN_ENGINE_COMPONENTS,
-  LEAD_INBOX_STATUSES,
-  Lead,
+  FindingVerification,
   LeadActionRequest,
-  LeadGroup,
-  LeadInbox,
   NavCounts,
   parseStrict,
+  SentLead,
+  SentLeads,
 } from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 
-const lead = () => Lead.parse(engineFixture('lead'));
-const item = (over: Record<string, unknown> = {}) => ({
-  lead_id: lead().id,
-  project_id: lead().project_id,
-  status: 'new',
+const lead = () => ({
+  id: 'lead:1',
+  oracle: 'rule',
+  defect_key: { class: 'text_overflow', anchor: { type: 'element', value: 'el:save' }, screen_id: 'scr:settings' },
+  key: 'k:9f2c',
+  expectation: { id: 'exp:fits', text: 'a label fits its control' },
+  observed: { text: 'the label is cut off' },
+  trigger: { input_id: 'inp_0001', seen_at_input_id: 'inp_0001', setup: [] },
+  screen_id: 'scr:settings',
+  state_id: 'st:settings:dialog-open',
+  confidence: 0.8,
+  reason_code: 'label_cut',
+  gate: { type: 'passed' },
+  sightings: [],
+});
+const sent = (over: Record<string, unknown> = {}) => ({
+  lead_id: 'lead:1',
+  checker: 'engine',
+  run_id: null,
+  status: 'open',
+  status_reason: null,
+  gate: { held: false, reason: null },
+  verdict: null,
+  waiting: null,
   finding_id: null,
-  finding_status: null,
-  note: null,
-  pulled_at: lead().raised_at,
-  dismissal: null,
+  read_only: false,
+  received_at: '2026-12-01T10:00:00.000Z',
+  updated_at: '2026-12-01T10:00:00.000Z',
   lead: lead(),
   ...over,
 });
-const group = (over: Record<string, unknown> = {}) => ({
-  key: 'app_vs_itself:abc',
-  layer: 'app_vs_itself',
-  status: 'new',
-  title: lead().observed.effect,
-  severity: null,
-  observations: 1,
-  first_raised_at: lead().raised_at,
-  last_raised_at: lead().raised_at,
-  items: [item()],
-  ...over,
-});
-const zero = { new: 0, at_verification: 0, confirmed: 0, not_confirmed: 0, dismissed: 0 };
 
-describe('Leads inbox', () => {
-  it('lists five statuses, the four of the design plus not confirmed', () => {
-    expect(LEAD_INBOX_STATUSES).toEqual(['new', 'at_verification', 'confirmed', 'not_confirmed', 'dismissed']);
+describe('Leads', () => {
+  it('a lead in the list is the lead as sent, with where it is', () => {
+    const l = parseStrict(SentLead, sent({ status: 'reproduced', verdict: { type: 'reproduced' }, finding_id: 'fnd_0001' }));
+    expect(l.lead.id).toBe('lead:1');
+    expect(SentLead.safeParse(sent({ status: 'new' })).success).toBe(false);
+    expect(SentLead.safeParse(sent({ lead: { ...lead(), fact_id: 'afc_0001', key: undefined } })).success).toBe(false);
   });
 
-  it('parses an inbox with counts per status and per layer, and whether rules can be turned off', () => {
-    const inbox = parseStrict(LeadInbox, {
-      groups: [group()],
-      counts: { status: { ...zero, new: 1 }, layer: { ruleset: 0, app_vs_itself: 1, intuition: 0 } },
-      disable_rule: { available: false, reason: 'not yet' },
-    });
-    expect(inbox.groups[0]!.items[0]!.lead.id).toBe(lead().id);
+  it('a warning is a lead with a held gate, and a lead of before is read only', () => {
+    const held = { ...lead(), gate: { type: 'held', reason: 'expectation_unknown' } };
+    expect(SentLead.parse(sent({ gate: { held: true, reason: 'expectation_unknown' }, lead: held })).gate.held).toBe(true);
+    expect(SentLead.parse(sent({ read_only: true, status: 'closed', status_reason: 'kept from before' })).read_only).toBe(true);
+    const { read_only: _, ...without } = sent();
+    expect(SentLead.safeParse(without).success).toBe(false);
   });
 
-  it('a group has at least one observation and a known layer', () => {
-    expect(LeadGroup.safeParse(group({ items: [] })).success).toBe(false);
-    expect(LeadGroup.safeParse(group({ observations: 0 })).success).toBe(false);
-    expect(LeadGroup.safeParse(group({ layer: 'gut_feeling' })).success).toBe(false);
+  it('the list says which checker could not be read', () => {
+    const waiting = [{ checker: 'engine', unknown: { known: false, reason: 'infra', infra: { service: 'engine', kind: 'outage' } } }];
+    expect(parseStrict(SentLeads, { leads: [sent()], waiting }).waiting).toHaveLength(1);
   });
 
-  it('a status count is missing: refused', () => {
-    const { dismissed: _, ...partial } = zero;
-    const r = LeadInbox.safeParse({
-      groups: [],
-      counts: { status: partial, layer: { ruleset: 0, app_vs_itself: 0, intuition: 0 } },
-      disable_rule: { available: true, reason: null },
-    });
-    expect(r.success).toBe(false);
-  });
-
-  it('an action names 1 to 200 leads', () => {
-    expect(LeadActionRequest.safeParse({ action: 'promote', lead_ids: ['led_1'] }).success).toBe(true);
+  it('an action is check or dismiss, and names 1 to 200 leads', () => {
+    expect(LeadActionRequest.safeParse({ action: 'check', lead_ids: ['lead:1'] }).success).toBe(true);
     expect(LeadActionRequest.safeParse({ action: 'dismiss', lead_ids: [] }).success).toBe(false);
-    expect(LeadActionRequest.safeParse({ action: 'dismiss', lead_ids: Array.from({ length: 201 }, (_, i) => `led_${i}`) }).success).toBe(
+    expect(LeadActionRequest.safeParse({ action: 'dismiss', lead_ids: Array.from({ length: 201 }, (_, i) => `lead:${i}`) }).success).toBe(
       false,
     );
-    expect(LeadActionRequest.safeParse({ action: 'file', lead_ids: ['led_1'] }).success).toBe(false);
+    expect(LeadActionRequest.safeParse({ action: 'promote', lead_ids: ['lead:1'] }).success).toBe(false);
+    expect(LeadActionRequest.safeParse({ action: 'file', lead_ids: ['lead:1'] }).success).toBe(false);
+  });
+
+  it('the verification of a finding is its checks, each with the verdict as sent or none', () => {
+    const check = {
+      lead_id: 'lead:1',
+      state: 'judged',
+      waiting: null,
+      strategies: ['full_path'],
+      verdict: { lead_id: 'lead:1', verdict: { type: 'not_reproduced' }, attempts: [{ attempt_id: 'att:1', strategy: 'full_path', judgement: { result: 'clear', confidence: 0.9 } }] },
+      requested_at: '2026-12-01T10:00:00.000Z',
+      updated_at: '2026-12-01T10:00:05.000Z',
+    };
+    const v = parseStrict(FindingVerification, { finding_id: 'fnd_0001', checks: [check], read_only: false });
+    expect(v.checks[0]?.verdict?.verdict.type).toBe('not_reproduced');
+    expect(FindingVerification.parse({ finding_id: 'fnd_0001', checks: [], read_only: false }).checks).toEqual([]);
+    // A verdict its attempts do not carry is refused here like anywhere else.
+    const unsupported = { ...check, verdict: { ...check.verdict, verdict: { type: 'reproduced' } } };
+    expect(FindingVerification.safeParse({ finding_id: 'fnd_0001', checks: [unsupported], read_only: false }).success).toBe(false);
+    expect(FindingVerification.safeParse({ finding_id: 'fnd_0001', checks: [{ ...check, state: 'planning' }], read_only: false }).success).toBe(false);
   });
 
   it('nav counts are two non-negative numbers', () => {
@@ -101,7 +116,7 @@ describe('engine cost', () => {
     brain: { tokens: 900_000, per_confirmed_tokens: 450_000 },
     perception: { cpu_ms: 120_000, per_confirmed_ms: 60_000 },
     perception_reason: null,
-    leads_by_layer: { ruleset: 4, app_vs_itself: 2, intuition: 1 },
+    leads_by_oracle: { rule: 4, history: 2, claim: 1 },
   };
 
   it('parses, with perception null when the engine does not report it', () => {
@@ -147,19 +162,6 @@ describe('engine fields behind the inbox, Health and the cost card', () => {
       perception: { cpu_ms: 5000, frames: 120 },
     });
     expect(u.perception.frames).toBe(120);
-  });
-
-  it('a contrast measurement may carry the two colours, as #rrggbb', () => {
-    const l = engineFixture('lead') as { observed: Record<string, unknown> };
-    const at = (colors: unknown) =>
-      Lead.safeParse({
-        ...l,
-        observed: { effect: 'low contrast', measurement: { metric: 'contrast_ratio', value: 2.9, unit: ':1', colors } },
-      });
-    expect(at({ foreground: '#9aa0a6', background: '#ffffff' }).success).toBe(true);
-    expect(at(null).success).toBe(true);
-    expect(at({ foreground: 'grey', background: '#ffffff' }).success).toBe(false);
-    expect(Lead.safeParse(l).success).toBe(true);
   });
 
   it('a heartbeat may carry the warm pool; older supervisors send none', () => {

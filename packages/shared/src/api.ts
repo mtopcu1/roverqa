@@ -57,7 +57,6 @@ import {
   VisionHealth,
 } from './model/settings.js';
 import { UsageRecord, UsageSummary } from './model/usage.js';
-import { Warning, WarningActionRequest, WarningList, WarningStatus } from './model/warnings.js';
 import { FindingPriorityRequest, Pipeline } from './pipeline.js';
 import { AGENT_BLOB_PATH, AGENT_WS_PATH, AgentStatus } from './protocol.js';
 import { ReproLogEntry } from './repro-analysis.js';
@@ -258,7 +257,6 @@ export type { HttpMethod, RouteDef } from './route-def.js';
 
 const P = {
   project: z.object({ project_id: id('project') }),
-  warning: z.object({ project_id: id('project'), lead_id: z.string().min(1).max(128) }),
   run: z.object({ run_id: id('run') }),
   job: z.object({ job_id: id('job') }),
   session: z.object({ session_id: id('session') }),
@@ -999,27 +997,7 @@ export const API_ROUTES = [
     ),
   },
 
-  // --- warnings
-  {
-    method: 'get',
-    path: v1('/projects/{project_id}/warnings'),
-    operationId: 'listWarnings',
-    summary: "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
-    tag: 'findings',
-    params: P.project,
-    query: z.object({ status: WarningStatus.default('open') }),
-    response: WarningList,
-  },
-  {
-    method: 'post',
-    path: v1('/projects/{project_id}/warnings/{lead_id}/actions'),
-    operationId: 'warningAction',
-    summary: 'File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it',
-    tag: 'findings',
-    params: P.warning,
-    body: WarningActionRequest,
-    response: Warning,
-  },
+  // --- leads (a warning is a lead with a held gate)
   ...LEAD_ROUTES,
   // --- usage
   ...ENGINE_COST_ROUTES,

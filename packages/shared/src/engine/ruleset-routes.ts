@@ -33,7 +33,7 @@ export const ENGINE_RULESET_ROUTES = [
     method: 'post',
     path: e('/ruleset/test'),
     operationId: 'engineTestRule',
-    summary: "Try a user rule on a run's facts",
+    summary: "Try a user rule on a run's inputs",
     tag: 'engine',
     body: RuleTestRequest,
     response: RuleTestResult,

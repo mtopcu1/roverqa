@@ -7,8 +7,12 @@
 // raises is a `ruleset` lead whose `oracle.rule_id` is the user rule's id and whose `oracle.limit` is the rule's limit.
 import { z } from 'zod';
 import { ImageRef, id, named, Timestamp } from '../common.js';
-import { Lead, RuleId } from './lead.js';
+import { InputId } from '../ids.js';
 import { openEnum } from './open.js';
+import { LeadV2 } from './results.js';
+
+/** A rule id: the shipped ruleset's (`r-count`, `p-undo`) or a user's own. */
+export const RuleId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/, 'expected a rule id');
 
 const project = id('project');
 
@@ -193,7 +197,7 @@ export const RULE_TEST_MAX_SESSIONS = 1000;
 /** Hits a trial answers with at most; `hits` still counts all of them. */
 export const RULE_TEST_MAX_SAMPLES = 20;
 
-/** Try a user rule on the facts of these sessions (a project's last run), without saving it or raising leads. */
+/** Try a user rule on the inputs of these sessions (a project's last run), without saving it or raising leads. */
 export const RuleTestRequest = named(
   'RuleTestRequest',
   z.object({
@@ -204,14 +208,14 @@ export const RuleTestRequest = named(
 );
 export type RuleTestRequest = z.infer<typeof RuleTestRequest>;
 
-/** One action the rule would have raised a lead on: where, what was observed, and a frame that shows it. */
+/** One input the rule would have raised a lead at: where, what was observed (as a lead says it), and a frame that shows it. */
 export const RuleTestHit = named(
   'RuleTestHit',
   z.object({
-    fact_id: id('actionFact'),
+    input_id: InputId,
     screen_id: id('screen').nullable(),
     screen_name: z.string().nullable(),
-    observed: Lead.shape.observed,
+    observed: LeadV2.shape.observed,
     frame: ImageRef.nullable(),
   }),
 );

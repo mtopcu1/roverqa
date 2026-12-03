@@ -2,7 +2,7 @@
 // they have done, the project's own rules, the intuition judge, and whether the engine has the latest settings.
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
-import { RuleId } from '../engine/lead.js';
+import { RuleId } from '../engine/ruleset.js';
 import { checkRulesetChoices, IntuitionSettings, RulesetChoices, RuleTestResult, ShippedRule, UserRule } from '../engine/ruleset.js';
 
 /** A rule is flagged noisy once this share (or more) of its judged hits were false alarms. */

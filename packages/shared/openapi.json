@@ -3212,7 +3212,7 @@
     "/api/v1/findings/{finding_id}/verification": {
       "get": {
         "operationId": "getFindingVerification",
-        "summary": "The finding's verification by the engine: its state, the planned strategies in order and the engine's report (verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it",
+        "summary": "The checks of the leads the finding was made of: the strategies planned and the verdict as sent, attempt by attempt; no checks when no lead of the finding was checked",
         "tags": [
           "findings"
         ],
@@ -3229,7 +3229,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The finding's verification by the engine: its state, the planned strategies in order and the engine's report (verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it",
+            "description": "The checks of the leads the finding was made of: the strategies planned and the verdict as sent, attempt by attempt; no checks when no lead of the finding was checked",
             "content": {
               "application/json": {
                 "schema": {
@@ -3575,213 +3575,10 @@
         }
       }
     },
-    "/api/v1/projects/{project_id}/warnings": {
-      "get": {
-        "operationId": "listWarnings",
-        "summary": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
-        "tags": [
-          "findings"
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "default": "open",
-              "type": "string",
-              "enum": [
-                "open",
-                "promoted",
-                "dismissed",
-                "unmapped"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/WarningList"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/warnings/{lead_id}/actions": {
-      "post": {
-        "operationId": "warningAction",
-        "summary": "File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it",
-        "tags": [
-          "findings"
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-            }
-          },
-          {
-            "name": "lead_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Warning"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        },
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WarningActionRequest"
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/projects/{project_id}/leads": {
       "get": {
         "operationId": "listLeads",
-        "summary": "The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer",
-        "tags": [
-          "findings"
-        ],
-        "parameters": [
-          {
-            "name": "project_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-            }
-          },
-          {
-            "name": "status",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "default": "new",
-              "type": "string",
-              "enum": [
-                "new",
-                "at_verification",
-                "confirmed",
-                "not_confirmed",
-                "dismissed"
-              ]
-            }
-          },
-          {
-            "name": "layer",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "enum": [
-                "ruleset",
-                "app_vs_itself",
-                "intuition"
-              ]
-            }
-          },
-          {
-            "name": "sort",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "default": "newest",
-              "type": "string",
-              "enum": [
-                "newest",
-                "severity"
-              ]
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/LeadInbox"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ApiError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/projects/{project_id}/leads/sent": {
-      "get": {
-        "operationId": "listSentLeads",
-        "summary": "The leads as their checkers sent them: held or passed, sightings, and the verdict of the last check",
+        "summary": "The leads as their checkers sent them: held or passed, sightings, the verdict of the last check and the finding",
         "tags": [
           "findings"
         ],
@@ -3798,7 +3595,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The leads as their checkers sent them: held or passed, sightings, and the verdict of the last check",
+            "description": "The leads as their checkers sent them: held or passed, sightings, the verdict of the last check and the finding",
             "content": {
               "application/json": {
                 "schema": {
@@ -3823,7 +3620,7 @@
     "/api/v1/projects/{project_id}/leads/actions": {
       "post": {
         "operationId": "leadAction",
-        "summary": "Send leads to verification, or dismiss them",
+        "summary": "Ask for the check of leads, or dismiss them",
         "tags": [
           "findings"
         ],
@@ -3840,7 +3637,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Send leads to verification, or dismiss them",
+            "description": "Ask for the check of leads, or dismiss them",
             "content": {
               "application/json": {
                 "schema": {
@@ -3875,7 +3672,7 @@
     "/api/v1/projects/{project_id}/nav-counts": {
       "get": {
         "operationId": "getNavCounts",
-        "summary": "The sidebar's counts: new leads and open findings",
+        "summary": "The sidebar's counts: open leads and open findings",
         "tags": [
           "findings"
         ],
@@ -3892,7 +3689,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The sidebar's counts: new leads and open findings",
+            "description": "The sidebar's counts: open leads and open findings",
             "content": {
               "application/json": {
                 "schema": {
@@ -3917,7 +3714,7 @@
     "/api/v1/projects/{project_id}/engine-cost": {
       "get": {
         "operationId": "getEngineCost",
-        "summary": "API spend, brain tokens and perception CPU time per confirmed bug, and leads per layer, over the last days",
+        "summary": "API spend, brain tokens and perception CPU time per confirmed bug, and leads per oracle, over the last days",
         "tags": [
           "usage"
         ],
@@ -3945,7 +3742,7 @@
         ],
         "responses": {
           "200": {
-            "description": "API spend, brain tokens and perception CPU time per confirmed bug, and leads per layer, over the last days",
+            "description": "API spend, brain tokens and perception CPU time per confirmed bug, and leads per oracle, over the last days",
             "content": {
               "application/json": {
                 "schema": {
@@ -5191,9 +4988,8 @@
       "ActEffect": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "step_id": {
             "anyOf": [
@@ -5266,7 +5062,7 @@
             }
           },
           "timings": {
-            "$ref": "#/components/schemas/FactTimings"
+            "$ref": "#/components/schemas/ActTimings"
           },
           "elements": {
             "default": [],
@@ -5277,7 +5073,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "step_id",
           "seq",
           "summary",
@@ -5313,23 +5109,61 @@
         "type": "string",
         "pattern": "^act_[0-9A-Za-z]{4,40}$"
       },
-      "ActionKind": {
-        "type": "string",
-        "enum": [
-          "click",
-          "double_click",
-          "right_click",
-          "hover",
-          "type",
-          "key",
-          "scroll",
-          "drag",
-          "browser_back",
-          "browser_reload",
-          "browser_resize",
-          "wait",
-          "other"
-        ]
+      "ActTimings": {
+        "type": "object",
+        "properties": {
+          "acted_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "first_reaction_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_look_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "long_operation_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "acted_at",
+          "first_reaction_at",
+          "settled_at"
+        ],
+        "additionalProperties": false
       },
       "ActVerification": {
         "type": "object",
@@ -8531,105 +8365,6 @@
         "type": "string",
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
       },
-      "BeforeState": {
-        "type": "object",
-        "properties": {
-          "screen_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "state_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EngineId"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "screen_name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "overlay": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "view": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ViewState"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "causes": {
-            "default": [],
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "fact_id": {
-                  "type": "string",
-                  "pattern": "^afc_[0-9A-Za-z]{4,40}$"
-                },
-                "summary": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "confidence": {
-                  "anyOf": [
-                    {
-                      "type": "number",
-                      "minimum": 0,
-                      "maximum": 1
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "fact_id",
-                "summary",
-                "confidence"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "conditions": {
-            "default": [],
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "screen_id",
-          "screen_name",
-          "causes",
-          "conditions"
-        ],
-        "additionalProperties": false
-      },
       "BlobRef": {
         "type": "object",
         "properties": {
@@ -8910,9 +8645,8 @@
       "ChangeCause": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "session_id": {
             "anyOf": [
@@ -8945,7 +8679,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "session_id",
           "step_id",
           "acted_at",
@@ -11032,9 +10766,8 @@
           "lead_id": {
             "$ref": "#/components/schemas/EngineId"
           },
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "summary": {
             "type": "string",
@@ -11046,7 +10779,7 @@
         },
         "required": [
           "lead_id",
-          "fact_id",
+          "input_id",
           "summary",
           "raised_at"
         ],
@@ -11055,41 +10788,6 @@
       "ElementId": {
         "type": "string",
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
-      },
-      "ElementIdentity": {
-        "type": "object",
-        "properties": {
-          "element_id": {
-            "$ref": "#/components/schemas/EngineId"
-          },
-          "match_score": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "match_level": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MatchLevel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "element_id",
-          "match_score"
-        ],
-        "additionalProperties": false
       },
       "ElementList": {
         "type": "object",
@@ -11409,9 +11107,8 @@
       "ElementUse": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "session_id": {
             "anyOf": [
@@ -11457,7 +11154,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "session_id",
           "step_id",
           "acted_at",
@@ -11692,29 +11389,29 @@
               "null"
             ]
           },
-          "leads_by_layer": {
+          "leads_by_oracle": {
             "type": "object",
             "properties": {
-              "ruleset": {
+              "rule": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
-              "app_vs_itself": {
+              "history": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
               },
-              "intuition": {
+              "claim": {
                 "type": "integer",
                 "minimum": 0,
                 "maximum": 9007199254740991
               }
             },
             "required": [
-              "ruleset",
-              "app_vs_itself",
-              "intuition"
+              "rule",
+              "history",
+              "claim"
             ],
             "additionalProperties": false
           }
@@ -11727,7 +11424,7 @@
           "brain",
           "perception",
           "perception_reason",
-          "leads_by_layer"
+          "leads_by_oracle"
         ],
         "additionalProperties": false
       },
@@ -12151,186 +11848,6 @@
           }
         ]
       },
-      "FactAction": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/ActionKind"
-          },
-          "instruction": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "target": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "element": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ElementIdentity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "input": {
-            "type": "object",
-            "properties": {
-              "text": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "key": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "scroll": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "direction": {
-                        "type": "string",
-                        "enum": [
-                          "up",
-                          "down",
-                          "left",
-                          "right"
-                        ]
-                      },
-                      "distance_px": {
-                        "anyOf": [
-                          {
-                            "type": "integer",
-                            "minimum": -9007199254740991,
-                            "maximum": 9007199254740991
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      }
-                    },
-                    "required": [
-                      "direction",
-                      "distance_px"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "to_target": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "wait_ms": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "text",
-              "key",
-              "scroll"
-            ],
-            "additionalProperties": false
-          },
-          "credential_refs": {
-            "default": [],
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/CredentialName"
-            }
-          }
-        },
-        "required": [
-          "kind",
-          "instruction",
-          "target",
-          "input",
-          "credential_refs"
-        ],
-        "additionalProperties": false
-      },
-      "FactTimings": {
-        "type": "object",
-        "properties": {
-          "acted_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "first_reaction_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "first_look_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "settled_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "long_operation_ms": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "acted_at",
-          "first_reaction_at",
-          "settled_at"
-        ],
-        "additionalProperties": false
-      },
       "Finding": {
         "type": "object",
         "properties": {
@@ -12604,6 +12121,67 @@
         },
         "required": [
           "action"
+        ],
+        "additionalProperties": false
+      },
+      "FindingCheck": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "$ref": "#/components/schemas/LeadId"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "running",
+              "judged",
+              "stopped"
+            ]
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Unknown"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "strategies": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "requested_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          }
+        },
+        "required": [
+          "lead_id",
+          "state",
+          "waiting",
+          "strategies",
+          "verdict",
+          "requested_at",
+          "updated_at"
         ],
         "additionalProperties": false
       },
@@ -13182,73 +12760,22 @@
             "type": "string",
             "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
           },
-          "state": {
-            "$ref": "#/components/schemas/FindingVerificationState"
-          },
-          "plan_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EngineId"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "strategies": {
+          "checks": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/VerifyStrategy"
+              "$ref": "#/components/schemas/FindingCheck"
             }
           },
-          "report": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/VerifyReport"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "updated_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "read_only": {
+            "type": "boolean"
           }
         },
         "required": [
           "finding_id",
-          "state",
-          "plan_id",
-          "strategies",
-          "report",
-          "error",
-          "updated_at"
+          "checks",
+          "read_only"
         ],
         "additionalProperties": false
-      },
-      "FindingVerificationState": {
-        "type": "string",
-        "enum": [
-          "none",
-          "planning",
-          "running",
-          "done",
-          "failed",
-          "stopped"
-        ]
       },
       "FleetEntry": {
         "type": "object",
@@ -13380,38 +12907,6 @@
         "type": "string",
         "pattern": "^[0-9a-f]{64}$"
       },
-      "FreshStartMethod": {
-        "anyOf": [
-          {
-            "type": "string",
-            "enum": [
-              "reset",
-              "warm",
-              "restore"
-            ]
-          },
-          {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-          }
-        ]
-      },
-      "FullPathStep": {
-        "type": "object",
-        "properties": {
-          "step": {
-            "$ref": "#/components/schemas/ReproStep"
-          },
-          "in_shortest": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "step",
-          "in_shortest"
-        ],
-        "additionalProperties": false
-      },
       "Gap": {
         "type": "object",
         "properties": {
@@ -13477,13 +12972,6 @@
                 "type": "null"
               }
             ]
-          },
-          "facts": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^afc_[0-9A-Za-z]{4,40}$"
-            }
           },
           "passed": {
             "type": "boolean"
@@ -17706,207 +17194,13 @@
           }
         ]
       },
-      "Lead": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/EngineId"
-          },
-          "project_id": {
-            "type": "string",
-            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-          },
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
-          },
-          "kind": {
-            "$ref": "#/components/schemas/LeadKind"
-          },
-          "status": {
-            "$ref": "#/components/schemas/LeadStatus"
-          },
-          "promoted_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "severity": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Severity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "action": {
-            "$ref": "#/components/schemas/FactAction"
-          },
-          "before": {
-            "$ref": "#/components/schemas/BeforeState"
-          },
-          "expected": {
-            "type": "object",
-            "properties": {
-              "effect": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "effect"
-            ],
-            "additionalProperties": false
-          },
-          "observed": {
-            "type": "object",
-            "properties": {
-              "effect": {
-                "type": "string",
-                "minLength": 1
-              },
-              "measurement": {
-                "type": "object",
-                "properties": {
-                  "metric": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-                  },
-                  "value": {
-                    "type": [
-                      "number",
-                      "string",
-                      "boolean",
-                      "null"
-                    ]
-                  },
-                  "unit": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "colors": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/MeasuredColors"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "metric",
-                  "value",
-                  "unit"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "effect",
-              "measurement"
-            ],
-            "additionalProperties": false
-          },
-          "evidence": {
-            "type": "object",
-            "properties": {
-              "before": {
-                "$ref": "#/components/schemas/ImageRef"
-              },
-              "after": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ImageRef"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "frames": {
-                "default": [],
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ImageRef"
-                }
-              },
-              "timings": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/FactTimings"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "before",
-              "after",
-              "frames"
-            ],
-            "additionalProperties": false
-          },
-          "confidence": {
-            "type": "object",
-            "properties": {
-              "score": {
-                "type": "number",
-                "minimum": 0,
-                "maximum": 1
-              },
-              "reason_code": {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-              }
-            },
-            "required": [
-              "score",
-              "reason_code"
-            ],
-            "additionalProperties": false
-          },
-          "oracle": {
-            "$ref": "#/components/schemas/LeadOracle"
-          },
-          "raised_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          }
-        },
-        "required": [
-          "id",
-          "project_id",
-          "fact_id",
-          "action",
-          "before",
-          "expected",
-          "observed",
-          "evidence",
-          "confidence",
-          "oracle",
-          "raised_at"
-        ],
-        "additionalProperties": false
-      },
       "LeadActionRequest": {
         "type": "object",
         "properties": {
           "action": {
             "type": "string",
             "enum": [
-              "promote",
+              "check",
               "dismiss"
             ]
           },
@@ -17933,68 +17227,11 @@
           "items": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/LeadItem"
+              "$ref": "#/components/schemas/SentLead"
             }
           }
         },
         "required": [
-          "items"
-        ],
-        "additionalProperties": false
-      },
-      "LeadGroup": {
-        "type": "object",
-        "properties": {
-          "key": {
-            "type": "string"
-          },
-          "layer": {
-            "$ref": "#/components/schemas/OracleLayer"
-          },
-          "status": {
-            "$ref": "#/components/schemas/LeadInboxStatus"
-          },
-          "title": {
-            "type": "string"
-          },
-          "severity": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Severity"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "observations": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          },
-          "first_raised_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "last_raised_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "items": {
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LeadItem"
-            }
-          }
-        },
-        "required": [
-          "key",
-          "layer",
-          "status",
-          "title",
-          "severity",
-          "observations",
-          "first_raised_at",
-          "last_raised_at",
           "items"
         ],
         "additionalProperties": false
@@ -18002,301 +17239,6 @@
       "LeadId": {
         "type": "string",
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
-      },
-      "LeadInbox": {
-        "type": "object",
-        "properties": {
-          "groups": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/LeadGroup"
-            }
-          },
-          "counts": {
-            "type": "object",
-            "properties": {
-              "status": {
-                "type": "object",
-                "properties": {
-                  "new": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "at_verification": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "confirmed": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "not_confirmed": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "dismissed": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "required": [
-                  "new",
-                  "at_verification",
-                  "confirmed",
-                  "not_confirmed",
-                  "dismissed"
-                ],
-                "additionalProperties": false
-              },
-              "layer": {
-                "type": "object",
-                "properties": {
-                  "ruleset": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "app_vs_itself": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "intuition": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "required": [
-                  "ruleset",
-                  "app_vs_itself",
-                  "intuition"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "status",
-              "layer"
-            ],
-            "additionalProperties": false
-          },
-          "disable_rule": {
-            "type": "object",
-            "properties": {
-              "available": {
-                "type": "boolean"
-              },
-              "reason": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              }
-            },
-            "required": [
-              "available",
-              "reason"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "required": [
-          "groups",
-          "counts",
-          "disable_rule"
-        ],
-        "additionalProperties": false
-      },
-      "LeadInboxStatus": {
-        "type": "string",
-        "enum": [
-          "new",
-          "at_verification",
-          "confirmed",
-          "not_confirmed",
-          "dismissed"
-        ]
-      },
-      "LeadItem": {
-        "type": "object",
-        "properties": {
-          "lead_id": {
-            "type": "string"
-          },
-          "project_id": {
-            "type": "string",
-            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-          },
-          "status": {
-            "$ref": "#/components/schemas/LeadInboxStatus"
-          },
-          "finding_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "finding_status": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FindingStatus"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "pulled_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "dismissal": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/WarningDismissal"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lead": {
-            "$ref": "#/components/schemas/Lead"
-          }
-        },
-        "required": [
-          "lead_id",
-          "project_id",
-          "status",
-          "finding_id",
-          "finding_status",
-          "note",
-          "pulled_at",
-          "dismissal",
-          "lead"
-        ],
-        "additionalProperties": false
-      },
-      "LeadKind": {
-        "type": "string",
-        "enum": [
-          "suspect",
-          "warning"
-        ]
-      },
-      "LeadOracle": {
-        "oneOf": [
-          {
-            "type": "object",
-            "properties": {
-              "layer": {
-                "type": "string",
-                "const": "ruleset"
-              },
-              "rule_id": {
-                "type": "string",
-                "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-              },
-              "limit": {
-                "type": "object",
-                "properties": {
-                  "value": {
-                    "type": "number"
-                  },
-                  "unit": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "value",
-                  "unit"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "layer",
-              "rule_id",
-              "limit"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "layer": {
-                "type": "string",
-                "const": "app_vs_itself"
-              },
-              "match_level": {
-                "$ref": "#/components/schemas/MatchLevel"
-              },
-              "history": {
-                "type": "object",
-                "properties": {
-                  "seen": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "agreeing": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "required": [
-                  "seen",
-                  "agreeing"
-                ],
-                "additionalProperties": false
-              }
-            },
-            "required": [
-              "layer",
-              "match_level",
-              "history"
-            ],
-            "additionalProperties": false
-          },
-          {
-            "type": "object",
-            "properties": {
-              "layer": {
-                "type": "string",
-                "const": "intuition"
-              },
-              "question": {
-                "type": "string",
-                "minLength": 1
-              }
-            },
-            "required": [
-              "layer",
-              "question"
-            ],
-            "additionalProperties": false
-          }
-        ]
       },
       "LeadPageV2": {
         "type": "object",
@@ -18316,29 +17258,6 @@
           "items"
         ],
         "additionalProperties": false
-      },
-      "LeadSort": {
-        "type": "string",
-        "enum": [
-          "newest",
-          "severity"
-        ]
-      },
-      "LeadStatus": {
-        "anyOf": [
-          {
-            "type": "string",
-            "enum": [
-              "open",
-              "promoted",
-              "dismissed"
-            ]
-          },
-          {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-          }
-        ]
       },
       "LeadV2": {
         "type": "object",
@@ -19149,23 +18068,6 @@
         ],
         "additionalProperties": false
       },
-      "MatchLevel": {
-        "anyOf": [
-          {
-            "type": "string",
-            "enum": [
-              "same_element_same_state",
-              "same_element_other_state",
-              "same_kind_elsewhere",
-              "similar_meaning"
-            ]
-          },
-          {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-          }
-        ]
-      },
       "Me": {
         "type": "object",
         "properties": {
@@ -19188,24 +18090,6 @@
           "user",
           "via",
           "first_start"
-        ],
-        "additionalProperties": false
-      },
-      "MeasuredColors": {
-        "type": "object",
-        "properties": {
-          "foreground": {
-            "type": "string",
-            "pattern": "^#[0-9a-fA-F]{6}$"
-          },
-          "background": {
-            "type": "string",
-            "pattern": "^#[0-9a-fA-F]{6}$"
-          }
-        },
-        "required": [
-          "foreground",
-          "background"
         ],
         "additionalProperties": false
       },
@@ -19509,14 +18393,6 @@
           "ok"
         ],
         "additionalProperties": false
-      },
-      "OracleLayer": {
-        "type": "string",
-        "enum": [
-          "ruleset",
-          "app_vs_itself",
-          "intuition"
-        ]
       },
       "OutcomeClass": {
         "type": "string",
@@ -23296,9 +22172,8 @@
       "RuleTestHit": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "screen_id": {
             "anyOf": [
@@ -23320,53 +22195,17 @@
           "observed": {
             "type": "object",
             "properties": {
-              "effect": {
+              "text": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 4000
               },
               "measurement": {
-                "type": "object",
-                "properties": {
-                  "metric": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-                  },
-                  "value": {
-                    "type": [
-                      "number",
-                      "string",
-                      "boolean",
-                      "null"
-                    ]
-                  },
-                  "unit": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "colors": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/MeasuredColors"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "metric",
-                  "value",
-                  "unit"
-                ],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/MeasurementRef"
               }
             },
             "required": [
-              "effect",
-              "measurement"
+              "text"
             ],
             "additionalProperties": false
           },
@@ -23382,7 +22221,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "screen_id",
           "screen_name",
           "observed",
@@ -25499,6 +24338,20 @@
               }
             ]
           },
+          "finding_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_only": {
+            "type": "boolean"
+          },
           "received_at": {
             "$ref": "#/components/schemas/Timestamp"
           },
@@ -25518,6 +24371,8 @@
           "gate",
           "verdict",
           "waiting",
+          "finding_id",
+          "read_only",
           "received_at",
           "updated_at",
           "lead"
@@ -27137,13 +25992,6 @@
                 "type": "null"
               }
             ]
-          },
-          "facts": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "pattern": "^afc_[0-9A-Za-z]{4,40}$"
-            }
           }
         },
         "required": [
@@ -30270,445 +29118,6 @@
           }
         ]
       },
-      "VerifyAttempt": {},
-      "VerifyCondition": {
-        "anyOf": [
-          {
-            "oneOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "before_after"
-                  },
-                  "outcome": {
-                    "$ref": "#/components/schemas/OutcomeClass"
-                  },
-                  "region": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/Rect"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "description": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "outcome",
-                  "region",
-                  "description"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "element_fact"
-                  },
-                  "target": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "element": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/ElementIdentity"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "property": {
-                    "type": "string",
-                    "enum": [
-                      "visible",
-                      "enabled",
-                      "text",
-                      "value",
-                      "count"
-                    ]
-                  },
-                  "op": {
-                    "type": "string",
-                    "enum": [
-                      "eq",
-                      "ne",
-                      "lt",
-                      "gt",
-                      "contains"
-                    ]
-                  },
-                  "value": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "target",
-                  "property",
-                  "op",
-                  "value"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "response_time"
-                  },
-                  "expect": {
-                    "type": "string",
-                    "enum": [
-                      "slow_response",
-                      "no_reaction",
-                      "first_click"
-                    ]
-                  },
-                  "slow_response_ms": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "grace_ms": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  "check_ms": {
-                    "type": "integer",
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "required": [
-                  "kind",
-                  "expect",
-                  "slow_response_ms",
-                  "grace_ms",
-                  "check_ms"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "rule"
-                  },
-                  "rule_id": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-                  },
-                  "limit": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "value": {
-                            "type": "number"
-                          },
-                          "unit": {
-                            "type": [
-                              "string",
-                              "null"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "value",
-                          "unit"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "region": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/Rect"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "rule_id",
-                  "limit",
-                  "region"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "action_pair"
-                  },
-                  "rule_id": {
-                    "type": "string",
-                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
-                  },
-                  "second": {
-                    "minItems": 1,
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/ReproStep"
-                    }
-                  },
-                  "relation": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "enum": [
-                          "returns_to_start",
-                          "returns_to_previous_screen",
-                          "unchanged",
-                          "persists",
-                          "count_increments"
-                        ]
-                      },
-                      {
-                        "type": "string",
-                        "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-                      }
-                    ]
-                  },
-                  "description": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "rule_id",
-                  "second",
-                  "relation",
-                  "description"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "const": "visual_question"
-                  },
-                  "question": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "symptom_kind": {
-                    "$ref": "#/components/schemas/SymptomKind"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "question",
-                  "symptom_kind"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          {
-            "type": "object",
-            "properties": {
-              "kind": {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-              }
-            },
-            "required": [
-              "kind"
-            ],
-            "additionalProperties": {}
-          }
-        ]
-      },
-      "VerifyConditionResult": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "before_after",
-                  "element_fact",
-                  "response_time",
-                  "rule",
-                  "action_pair",
-                  "visual_question"
-                ]
-              },
-              {
-                "type": "string",
-                "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-              }
-            ]
-          },
-          "met": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
-          "detail": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "measured": {
-            "type": [
-              "number",
-              "string",
-              "boolean",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "kind",
-          "met",
-          "detail",
-          "measured"
-        ],
-        "additionalProperties": false
-      },
-      "VerifyEnvironment": {
-        "type": "object",
-        "properties": {
-          "app_version": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "viewport": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Viewport"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "fresh_start": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FreshStartMethod"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "host_load": {
-            "anyOf": [
-              {
-                "type": "number",
-                "minimum": 0
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "app_version",
-          "viewport",
-          "fresh_start",
-          "host_load"
-        ],
-        "additionalProperties": false
-      },
-      "VerifyEvidencePlan": {
-        "type": "object",
-        "properties": {
-          "show_path": {
-            "type": "string",
-            "enum": [
-              "shortest",
-              "full"
-            ]
-          },
-          "images": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "image": {
-                  "$ref": "#/components/schemas/ImageRef"
-                },
-                "caption": {
-                  "type": "string"
-                },
-                "role": {
-                  "type": "string",
-                  "enum": [
-                    "symptom",
-                    "symptom_before",
-                    "repro",
-                    "step",
-                    "timing"
-                  ]
-                },
-                "step": {
-                  "anyOf": [
-                    {
-                      "type": "integer",
-                      "minimum": 0,
-                      "maximum": 9007199254740991
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                }
-              },
-              "required": [
-                "image",
-                "caption",
-                "role",
-                "step"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "show_path",
-          "images"
-        ],
-        "additionalProperties": false
-      },
       "VerifyLeadRequest": {
         "type": "object",
         "properties": {
@@ -30719,248 +29128,6 @@
         },
         "required": [
           "project_id"
-        ],
-        "additionalProperties": false
-      },
-      "VerifyPlan": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "$ref": "#/components/schemas/EngineId"
-          },
-          "finding_id": {
-            "type": "string",
-            "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
-          },
-          "lead_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EngineId"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "oracle_layer": {
-            "$ref": "#/components/schemas/OracleLayer"
-          },
-          "target": {
-            "type": "object",
-            "properties": {
-              "project_id": {
-                "type": "string",
-                "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-              },
-              "url": {
-                "anyOf": [
-                  {
-                    "type": "string",
-                    "format": "uri"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "reset": {
-                "type": "object",
-                "properties": {
-                  "url": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "format": "uri"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "command": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "url",
-                  "command"
-                ],
-                "additionalProperties": false
-              },
-              "viewport": {
-                "$ref": "#/components/schemas/Viewport"
-              },
-              "app_version": {
-                "type": [
-                  "string",
-                  "null"
-                ]
-              },
-              "fresh_start": {
-                "$ref": "#/components/schemas/FreshStartMethod"
-              }
-            },
-            "required": [
-              "project_id",
-              "url",
-              "reset",
-              "viewport",
-              "app_version"
-            ],
-            "additionalProperties": false
-          },
-          "setup": {
-            "default": [],
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReproStep"
-            }
-          },
-          "before_state": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/BeforeState"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "trigger": {
-            "type": "object",
-            "properties": {
-              "steps": {
-                "minItems": 1,
-                "type": "array",
-                "items": {
-                  "$ref": "#/components/schemas/ReproStep"
-                }
-              },
-              "from_screen": {
-                "type": "object",
-                "properties": {
-                  "screen_id": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^scr_[0-9A-Za-z]{4,40}$"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "name": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "phash": {
-                    "anyOf": [
-                      {
-                        "type": "string",
-                        "pattern": "^[0-9a-f]{16}$"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "screen_id",
-                  "name",
-                  "phash"
-                ],
-                "additionalProperties": false
-              },
-              "element": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/ElementIdentity"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "steps",
-              "from_screen"
-            ],
-            "additionalProperties": false
-          },
-          "strategies": {
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/VerifyStrategy"
-            }
-          },
-          "conditions": {
-            "minItems": 1,
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/VerifyCondition"
-            }
-          },
-          "limits": {
-            "type": "object",
-            "properties": {
-              "deadline_at": {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              "max_host_load": {
-                "anyOf": [
-                  {
-                    "type": "number",
-                    "exclusiveMinimum": 0
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "max_steps": {
-                "anyOf": [
-                  {
-                    "type": "integer",
-                    "exclusiveMinimum": 0,
-                    "maximum": 9007199254740991
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "deadline_at",
-              "max_host_load"
-            ],
-            "additionalProperties": false
-          },
-          "created_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          }
-        },
-        "required": [
-          "id",
-          "finding_id",
-          "lead_id",
-          "oracle_layer",
-          "target",
-          "setup",
-          "trigger",
-          "strategies",
-          "conditions",
-          "limits",
-          "created_at"
         ],
         "additionalProperties": false
       },
@@ -31045,174 +29212,6 @@
         ],
         "additionalProperties": false
       },
-      "VerifyReasonCode": {
-        "anyOf": [
-          {
-            "type": "string",
-            "enum": [
-              "confirmed",
-              "partial",
-              "symptom_absent",
-              "path_broken",
-              "wrong_screen",
-              "job_lost",
-              "host_busy",
-              "deadline",
-              "app_unavailable",
-              "conflict",
-              "infra_error",
-              "error"
-            ]
-          },
-          {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-          }
-        ]
-      },
-      "VerifyReport": {},
-      "VerifyRoundLog": {
-        "type": "object",
-        "properties": {
-          "strategy": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "kind": {
-            "$ref": "#/components/schemas/VerifyStrategyKind"
-          },
-          "hypothesis_id": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/EngineId"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "summary": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "attempts": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "reproduced": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "verdict": {
-            "$ref": "#/components/schemas/VerifyVerdict"
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "strategy",
-          "kind",
-          "hypothesis_id",
-          "summary",
-          "attempts",
-          "reproduced",
-          "verdict",
-          "note"
-        ],
-        "additionalProperties": false
-      },
-      "VerifyStrategy": {
-        "type": "object",
-        "properties": {
-          "kind": {
-            "$ref": "#/components/schemas/VerifyStrategyKind"
-          },
-          "path": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ReproStep"
-            }
-          },
-          "attempts": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          },
-          "confirm_min": {
-            "type": "integer",
-            "exclusiveMinimum": 0,
-            "maximum": 9007199254740991
-          },
-          "hypothesis": {
-            "default": null,
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "$ref": "#/components/schemas/EngineId"
-                  },
-                  "summary": {
-                    "type": "string",
-                    "minLength": 1
-                  }
-                },
-                "required": [
-                  "id",
-                  "summary"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "kind",
-          "path",
-          "attempts",
-          "confirm_min",
-          "hypothesis"
-        ],
-        "additionalProperties": false
-      },
-      "VerifyStrategyKind": {
-        "anyOf": [
-          {
-            "type": "string",
-            "enum": [
-              "shortened_full_path",
-              "shortest_visible_path",
-              "brain_hypothesis",
-              "full_path"
-            ]
-          },
-          {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-          }
-        ]
-      },
-      "VerifyVerdict": {
-        "type": "string",
-        "enum": [
-          "reproduced",
-          "flaky",
-          "not_reproduced",
-          "inconclusive"
-        ]
-      },
       "ViewConfidence": {
         "type": "object",
         "properties": {
@@ -31281,72 +29280,6 @@
             "type": "number",
             "exclusiveMinimum": 0,
             "maximum": 4
-          }
-        },
-        "additionalProperties": false
-      },
-      "ViewState": {
-        "type": "object",
-        "properties": {
-          "filter": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "tab": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "sort": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "scroll": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "x": {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  },
-                  "y": {
-                    "type": "integer",
-                    "minimum": -9007199254740991,
-                    "maximum": 9007199254740991
-                  }
-                },
-                "required": [
-                  "x",
-                  "y"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "role": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "other": {
-            "type": "object",
-            "propertyNames": {
-              "type": "string"
-            },
-            "additionalProperties": {
-              "type": "string"
-            }
           }
         },
         "additionalProperties": false
@@ -31910,145 +29843,6 @@
           "claim_p95_ms"
         ],
         "additionalProperties": false
-      },
-      "Warning": {
-        "type": "object",
-        "properties": {
-          "lead_id": {
-            "type": "string"
-          },
-          "project_id": {
-            "type": "string",
-            "pattern": "^prj_[0-9A-Za-z]{4,40}$"
-          },
-          "status": {
-            "$ref": "#/components/schemas/WarningStatus"
-          },
-          "finding_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^fnd_[0-9A-Za-z]{4,40}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "note": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "pulled_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "dismissal": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/WarningDismissal"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lead": {
-            "$ref": "#/components/schemas/Lead"
-          }
-        },
-        "required": [
-          "lead_id",
-          "project_id",
-          "status",
-          "finding_id",
-          "note",
-          "pulled_at",
-          "lead"
-        ],
-        "additionalProperties": false
-      },
-      "WarningActionRequest": {
-        "type": "object",
-        "properties": {
-          "action": {
-            "type": "string",
-            "enum": [
-              "file",
-              "dismiss"
-            ]
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "additionalProperties": false
-      },
-      "WarningDismissal": {
-        "type": "object",
-        "properties": {
-          "state": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "failed",
-              "sent"
-            ]
-          },
-          "attempts": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "error": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "last_tried_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "state",
-          "attempts",
-          "error",
-          "last_tried_at"
-        ],
-        "additionalProperties": false
-      },
-      "WarningList": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/Warning"
-            }
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "additionalProperties": false
-      },
-      "WarningStatus": {
-        "type": "string",
-        "enum": [
-          "open",
-          "promoted",
-          "dismissed",
-          "unmapped"
-        ]
       }
     },
     "securitySchemes": {
