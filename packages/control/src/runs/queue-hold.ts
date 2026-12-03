@@ -12,6 +12,7 @@ import { all } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import type { Preflight } from './preflight.js';
+import { notEnded } from './run-report.js';
 
 /** How often held runs are checked for an automatic resume. */
 export const AUTO_RESUME_EVERY_MS = 5 * 60_000;
@@ -102,7 +103,7 @@ export class QueueHolds {
       this.d.store.putRun(next);
       for (const job of this.d.store.jobsOfRun(runId)) {
         if (job.status !== 'blocked') continue;
-        const again: Job = { ...job, status: 'queued', agent_id: null, app_instance: null, ended_at: null, infra_error: null };
+        const again: Job = { ...notEnded(job), status: 'queued', agent_id: null, app_instance: null, ended_at: null, infra_error: null };
         this.d.store.putJob(again);
         this.d.emitJob(again);
       }
