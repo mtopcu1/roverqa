@@ -443,6 +443,12 @@ export interface TableRows {
     snapshot_json: string;
     fetched_at: string;
   };
+  memory_resets: {
+    project_id: string;
+    state: string;
+    at: string | null;
+    counts_json: string | null;
+  };
   observation_hints: {
     observation_id: string;
     predicted_anchor_observation_id: string | null;
