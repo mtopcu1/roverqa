@@ -779,8 +779,20 @@ export class Runs {
     this.saveJob(next);
   }
 
+  /**
+   * A job that starts again (its agent was lost, or its app instance failed a check) is run from the start, so its
+   * agent counts the sessions from 1 again. The sessions of the earlier tries stay as they were stored: a session
+   * whose place is taken by another one is stored at the next free place of the job.
+   */
   onSessionStarted(s: AgentSession): void {
-    this.store.putSession(s);
+    const at = (where: string, ...args: (string | number)[]) =>
+      one<{ id: string; idx: number }>(this.db, `SELECT id, idx FROM sessions WHERE ${where}`, ...args);
+    const held = at('job_id = ? AND idx = ?', s.job_id, s.index);
+    if (!held || held.id === s.id) return this.store.putSession(s);
+    // The same session sent again keeps the place it was given the first time.
+    const stored = at('id = ?', s.id);
+    const last = one<{ n: number }>(this.db, 'SELECT MAX(idx) AS n FROM sessions WHERE job_id = ?', s.job_id)?.n ?? 0;
+    this.store.putSession({ ...s, index: stored?.idx ?? last + 1 });
   }
 
   onSessionEnded(p: {
