@@ -100,7 +100,7 @@ Something that looks wrong and is not checked yet (`LeadV2`, from `GET /engine/v
 | `sightings` | Where else it was seen: `input_id` and `state_id` |
 
 > [!NOTE]
-> A lead with `gate: held` is what the dashboard calls a warning. It is checked only when a person asks for it.
+> A lead with `gate: held` is what the dashboard calls a warning. It is shown and never checked.
 
 ## Verification plan
 

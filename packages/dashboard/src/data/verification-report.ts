@@ -84,8 +84,8 @@ export interface CheckRow {
   line: string;
   /** Why the check waits for its checker, in plain words; null when it does not wait. */
   waiting: string | null;
-  /** The strategy of each plan, in the order they came. */
-  strategies: string[];
+  /** The strategy of each plan, in the order they came: its place (from 1) and its name in words. */
+  strategies: { n: number; name: string }[];
   attempts: AttemptRow[];
 }
 
@@ -102,7 +102,7 @@ export function checkRows(v: Pick<FindingVerification, 'checks'>): CheckRow[] {
       tone: text.tone,
       line: text.meaning,
       waiting: c.waiting ? `Waiting for the checker: ${unknownWords(c.waiting)}` : null,
-      strategies: c.strategies.map(strategyName),
+      strategies: c.strategies.map((s, i) => ({ n: i + 1, name: strategyName(s) })),
       attempts: (c.verdict?.attempts ?? []).map(attemptRow),
     };
   });

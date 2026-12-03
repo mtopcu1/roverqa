@@ -53,14 +53,12 @@ function Strategies({ check: c }: { check: CheckRow }) {
   if (!c.strategies.length) return null;
   return (
     <ol className="verify-strategies" data-testid="verify-strategies" aria-label="Strategies, in the order they came">
-      {c.strategies.map((name, i) => (
-        // A strategy can come twice: its place in the order is what names it.
-        // biome-ignore lint/suspicious/noArrayIndexKey: the list is the order the plans came in and never reorders
-        <li key={i} data-testid="verify-strategy">
+      {c.strategies.map((s) => (
+        <li key={s.n} data-testid="verify-strategy">
           <span className="verify-strategy-n" aria-hidden>
-            {i + 1}
+            {s.n}
           </span>
-          <span className="verify-strategy-name wrap-anywhere">{name}</span>
+          <span className="verify-strategy-name wrap-anywhere">{s.name}</span>
         </li>
       ))}
     </ol>

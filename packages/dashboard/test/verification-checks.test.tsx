@@ -52,7 +52,9 @@ async function show(check: Record<string, unknown>, over: Record<string, unknown
   const v = FindingVerification.parse({
     finding_id: 'fnd_t0000001',
     read_only: false,
-    checks: [{ lead_id: 'lead:1', state: 'requested', waiting: null, strategies: [], verdict: null, requested_at: T, updated_at: T, ...check }],
+    checks: [
+      { lead_id: 'lead:1', state: 'requested', waiting: null, strategies: [], verdict: null, requested_at: T, updated_at: T, ...check },
+    ],
     ...over,
   });
   await act(async () => {
@@ -98,7 +100,13 @@ describe('the checks of a finding, on its page', () => {
     expect(link).toHaveLength(1);
     expect(link[0]?.textContent).toMatch(/^Issue #42/);
     expect(text('[data-testid="verify-strategy"]')).toHaveLength(3);
-    expect($$('[data-testid="verify-attempt"]').map((tr) => cells(tr)[1])).toEqual(['Clear', 'Clear', expect.stringMatching(/^Violated/), expect.stringMatching(/^Violated/), 'Clear']);
+    expect($$('[data-testid="verify-attempt"]').map((tr) => cells(tr)[1])).toEqual([
+      'Clear',
+      'Clear',
+      expect.stringMatching(/^Violated/),
+      expect.stringMatching(/^Violated/),
+      'Clear',
+    ]);
   });
 
   it('two checks of one lead are two banners, oldest first: could not check with its reason, then flaky', async () => {
@@ -155,7 +163,9 @@ describe('a check, as sent', () => {
 
   it('a stopped check says it ended without a verdict; a check that does not wait has no waiting line', async () => {
     await show({ state: 'stopped', strategies: ['full_path'] });
-    expect(text('[data-testid="verdict-meaning"]')).toEqual(['Ended without a verdict: the lead was held back, dismissed or closed meanwhile.']);
+    expect(text('[data-testid="verdict-meaning"]')).toEqual([
+      'Ended without a verdict: the lead was held back, dismissed or closed meanwhile.',
+    ]);
     expect($$('[data-testid="check-waiting"]')).toHaveLength(0);
     expect(text('[data-testid="verify-strategy"]')).toEqual(['1Full recorded path']);
   });

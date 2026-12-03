@@ -90,7 +90,6 @@ describe('leads as sent', () => {
     expect(closedLine({ status: 'dismissed', status_reason: 'by a person' })).toBe('Dismissed: by a person');
     expect(closedLine({ status: 'open', status_reason: 'diverged' })).toBeNull();
   });
-
 });
 
 describe('reasons for unknown, in plain words', () => {

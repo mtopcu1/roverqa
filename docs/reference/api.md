@@ -51,7 +51,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/findings/{finding_id}` | session or API token | `getFinding` | Get a finding |
 | `POST` | `/api/v1/findings/{finding_id}/actions` | session or API token | `findingAction` | User action on a finding |
 | `GET` | `/api/v1/findings/{finding_id}/repro.pdf` | session or API token | `getFindingReproPdf` | The repro as one PDF: a cover page and one page per step with its screenshot (cached by evidence hash) |
-| `GET` | `/api/v1/findings/{finding_id}/verification` | session or API token | `getFindingVerification` | The finding's verification by the engine: its state, the planned strategies in order and the engine's report (verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it |
+| `GET` | `/api/v1/findings/{finding_id}/verification` | session or API token | `getFindingVerification` | The checks of the leads the finding was made of: the strategies planned and the verdict as sent, attempt by attempt; no checks when no lead of the finding was checked |
 | `GET` | `/api/v1/health` | none | `getHealth` | Liveness, version and protocol version |
 | `GET` | `/api/v1/health/checks` | session or API token | `getHealthChecks` | Latest result of every system health check (re-run every 60 s) |
 | `POST` | `/api/v1/health/run` | session or API token | `runHealthChecks` | Run all health checks now, or one (check_id), and return the report |
@@ -84,7 +84,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `DELETE` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `deleteCredential` | Delete a credential |
 | `PUT` | `/api/v1/projects/{project_id}/credentials/{name}` | session or API token | `putCredential` | Set a test credential value (write-only) |
 | `GET` | `/api/v1/projects/{project_id}/elements/{element_id}` | session or API token | `getElement` | One element: identity and where each part comes from, uses, similar elements, learned patterns, deviations |
-| `GET` | `/api/v1/projects/{project_id}/engine-cost` | session or API token | `getEngineCost` | API spend, brain tokens and perception CPU time per confirmed bug, and leads per layer, over the last days |
+| `GET` | `/api/v1/projects/{project_id}/engine-cost` | session or API token | `getEngineCost` | API spend, brain tokens and perception CPU time per confirmed bug, and leads per oracle, over the last days |
 | `GET` | `/api/v1/projects/{project_id}/events` | session or API token | `streamEvents` | Live feed (Server-Sent Events). Each event data is a LiveEvent. |
 | `GET` | `/api/v1/projects/{project_id}/findings` | session or API token | `listFindings` | Findings, newest first, without their repro paths (getFinding has them) |
 | `POST` | `/api/v1/projects/{project_id}/findings/{finding_id}/priority` | session or API token | `setFindingPriority` | Move a finding in the queue (next, up, down, default, or a priority); its queued and future jobs follow |
@@ -92,13 +92,12 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `GET` | `/api/v1/projects/{project_id}/findings/paths` | session or API token | `listFindingPaths` | Each finding's direct and full repro path, in the order and with the filters of the findings list (the map's Flows view) |
 | `GET` | `/api/v1/projects/{project_id}/findings/repro-log` | session or API token | `exportReproLog` | Hypothesis logs of the repro cause analysis, one entry per analysed finding (the metadata dataset) |
 | `POST` | `/api/v1/projects/{project_id}/findings/sync-issues` | session or API token | `syncIssues` | Read the labels and state of Rover-filed issues now (also runs periodically) |
-| `GET` | `/api/v1/projects/{project_id}/leads` | session or API token | `listLeads` | The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer |
-| `POST` | `/api/v1/projects/{project_id}/leads/actions` | session or API token | `leadAction` | Send leads to verification, or dismiss them |
-| `GET` | `/api/v1/projects/{project_id}/leads/sent` | session or API token | `listSentLeads` | The leads as their checkers sent them: held or passed, sightings, and the verdict of the last check |
+| `GET` | `/api/v1/projects/{project_id}/leads` | session or API token | `listLeads` | The leads as their checkers sent them: held or passed, sightings, the verdict of the last check and the finding |
+| `POST` | `/api/v1/projects/{project_id}/leads/actions` | session or API token | `leadAction` | Ask for the check of leads, or dismiss them |
 | `GET` | `/api/v1/projects/{project_id}/map` | session or API token | `getMap` | Current derived map: screens, transitions, flows |
 | `POST` | `/api/v1/projects/{project_id}/map/recompute` | session or API token | `recomputeMap` | Recompute the derived layer from raw observations and corrections |
 | `POST` | `/api/v1/projects/{project_id}/missions/split` | session or API token | `splitChangelog` | Split a free-text changelog into missions for review (spec §19) |
-| `GET` | `/api/v1/projects/{project_id}/nav-counts` | session or API token | `getNavCounts` | The sidebar's counts: new leads and open findings |
+| `GET` | `/api/v1/projects/{project_id}/nav-counts` | session or API token | `getNavCounts` | The sidebar's counts: open leads and open findings |
 | `GET` | `/api/v1/projects/{project_id}/observations` | session or API token | `listObservations` | Raw observations with their current assignment |
 | `GET` | `/api/v1/projects/{project_id}/persona-stats` | session or API token | `listPersonaStats` | Runs, confirmed bugs, last run and running-now per persona, plus its last 3 confirmed findings |
 | `DELETE` | `/api/v1/projects/{project_id}/personas/{persona_id}` | session or API token | `deletePersona` | Delete a persona |
@@ -113,8 +112,6 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/projects/{project_id}/runs/preflight` | session or API token | `preflightRun` | Check the balance of the vision endpoints a run would use (docs/reference/infra-errors.md#budget-preflight) |
 | `GET` | `/api/v1/projects/{project_id}/uncertain-pairs` | session or API token | `listUncertainPairs` | Review list of uncertain screen matches |
 | `GET` | `/api/v1/projects/{project_id}/usage/records` | session or API token | `listUsageRecords` | Raw usage records |
-| `GET` | `/api/v1/projects/{project_id}/warnings` | session or API token | `listWarnings` | Unusual-behaviour warnings from the engine, oldest first (default: the open ones); Leads' App vs itself layer |
-| `POST` | `/api/v1/projects/{project_id}/warnings/{lead_id}/actions` | session or API token | `warningAction` | File a warning (the engine marks it promoted and it is verified like a suspect) or dismiss it |
 | `GET` | `/api/v1/runs/{run_id}` | session or API token | `getRun` | Run with its jobs and sessions |
 | `GET` | `/api/v1/runs/{run_id}/metrics` | session or API token | `getRunMetrics` | Stored metrics of a run (latest snapshot; computed and stored now if there is none yet) |
 | `POST` | `/api/v1/runs/{run_id}/resume` | session or API token | `resumeRun` | Lift the run's queue hold (docs/reference/infra-errors.md#circuit-breaker) and start its blocked jobs again |

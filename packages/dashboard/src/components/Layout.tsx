@@ -12,7 +12,7 @@ import { isTyping, LAUNCH_PARAM, parseLaunchParam, useOpenLaunch } from './launc
 import { LoadError, Loading } from './ui.js';
 import { useModal } from './useModal.js';
 
-// Leads sits right above Findings: a lead sent to verification becomes a finding. Both show a count (new leads, open
+// Leads sits right above Findings: a finding comes from a lead. Both show a count (new leads, open
 // findings) from getNavCounts.
 const NAV = [
   ['/', 'Overview'],

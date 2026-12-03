@@ -25,7 +25,9 @@ const one = (check: Record<string, unknown>) =>
   FindingVerification.parse({
     finding_id: 'fnd_t0000001',
     read_only: false,
-    checks: [{ lead_id: 'lead:1', state: 'judged', waiting: null, strategies: [], verdict: null, requested_at: T, updated_at: T, ...check }],
+    checks: [
+      { lead_id: 'lead:1', state: 'judged', waiting: null, strategies: [], verdict: null, requested_at: T, updated_at: T, ...check },
+    ],
   });
 const verdict = (v: Record<string, unknown>, judgements: Record<string, unknown>[]) => ({
   lead_id: 'lead:1',
@@ -105,7 +107,7 @@ describe('a check without a verdict', () => {
   it('the fixture finding still being checked has its strategy and no attempts', () => {
     expect(first(checkRows(verification('fnd_tb0003')))).toMatchObject({
       state: 'running',
-      strategies: ['Shortened path from what Rover learned'],
+      strategies: [{ n: 1, name: 'Shortened path from what Rover learned' }],
       attempts: [],
     });
   });
@@ -113,15 +115,15 @@ describe('a check without a verdict', () => {
 
 describe('strategies and attempts', () => {
   it('strategies keep the order they came in; a name without words here is shown in its own words', () => {
-    expect(first(checkRows(verification('fnd_tb0001'))).strategies).toEqual([
+    expect(first(checkRows(verification('fnd_tb0001'))).strategies.map((s) => s.name)).toEqual([
       'Shortened path from what Rover learned',
       'Shortest visible path',
       'Path from a cause hypothesis',
     ]);
     expect(first(checkRows(one({ state: 'running', strategies: ['full_path', 'state_reset_path', 'full_path'] }))).strategies).toEqual([
-      'Full recorded path',
-      'State reset path',
-      'Full recorded path',
+      { n: 1, name: 'Full recorded path' },
+      { n: 2, name: 'State reset path' },
+      { n: 3, name: 'Full recorded path' },
     ]);
   });
 

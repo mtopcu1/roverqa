@@ -116,11 +116,7 @@ describe('Overview engine cost card', () => {
     expect(text).toContain('Perception locally on CPU');
     expect(text).toContain('Brain on your Claude plan');
     expect(text).toMatch(/per confirmed bug/);
-    expect([...(card?.querySelectorAll('.cost-layer') ?? [])].map((r) => r.firstChild?.textContent)).toEqual([
-      'Rule',
-      'History',
-      'Claim',
-    ]);
+    expect([...(card?.querySelectorAll('.cost-layer') ?? [])].map((r) => r.firstChild?.textContent)).toEqual(['Rule', 'History', 'Claim']);
     expect(card?.querySelector('a[href="/leads"]')?.textContent).toBe('open Leads');
   });
 });

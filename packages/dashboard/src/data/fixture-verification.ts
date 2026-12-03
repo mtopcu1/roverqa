@@ -79,7 +79,13 @@ const SPECS: Record<string, { checks: CheckSpec[]; read_only?: boolean }> = {
   fnd_tb0006: {
     read_only: true,
     checks: [
-      { lead: 'led_run0a1x011', state: 'judged', strategies: ['full_path'], verdict: { type: 'reproduced' }, attempts: [['full_path', 'violated']] },
+      {
+        lead: 'led_run0a1x011',
+        state: 'judged',
+        strategies: ['full_path'],
+        verdict: { type: 'reproduced' },
+        attempts: [['full_path', 'violated']],
+      },
     ],
   },
 };

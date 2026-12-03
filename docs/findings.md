@@ -233,29 +233,18 @@ Check it works: the finding's badge reads **Finding the shortest path**, then a 
 > [!NOTE]
 > Layers 2 and 3 ask the brain, which runs on an agent. Each analysis is one brain call, recorded under **Usage**. Turn the analysis off with `findings.repro_layers.enabled` ([settings](reference/findings.md#settings)).
 
-### Read the engine's verification
+### Read the check of a lead
 
-With an engine enabled, a finding shows how the engine verified it, right under its title.
+A finding made from a lead shows the check of that lead, right under its title. A finding with no lead behind it shows nothing here.
 
 | Part | What you see |
 |---|---|
-| **Verdict** | Reproduced, Flaky, Not reproduced or Inconclusive, with how many attempts on a fresh app showed the bug. **What the verdicts mean** explains all four. |
-| **Cause** | The reason in plain words, the trigger step and, when one won, the cause hypothesis. **Details** shows the reason as stored. |
-| **Strategies** | Each strategy in the order the engine tries them: **Used**, **Tried**, **Skipped**, or **Running** while it verifies. |
-| **Attempts** | One row per fresh app copy: steps reached, result and host load. A busy host is flagged. |
-| **Broken step** | Only when a step could not be done: which step, the strategies tried after it, and whether one got past it. |
-| **Trigger: before and after** | The app right before and right after the trigger step. |
+| **Verdict** | **Reproduced**, **Flaky**, **Not reproduced** or **Could not check**, with what it means in one line. While a check is open: **Requested**, **Running** or **Stopped**, and why it waits. |
+| **Strategies** | The strategies of the check's plans, in the order they came |
+| **Attempts** | One row per attempt: its strategy, the judgement (**Violated**, **Clear** or **Unknown** with the reason) and the confidence |
+| **From before** | The check was stored before leads were kept as sent. It is read-only. |
 
-The engine's shortest steps are the direct path until a cause analysis finds one. The full path stays collapsed. On a phone, **Open issue** (or **Create GitHub issue**) and **Re-run repro** stay at the bottom of the screen.
-
-Read the same data with the API (bash):
-
-```bash
-curl -s "<CONTROL_URL>/api/v1/findings/<FINDING_ID>/verification" -H "authorization: Bearer <API_TOKEN>" | jq '.state, .report.verdict'
-```
-- `<FINDING_ID>`: the finding's id, from its URL in the dashboard.
-
-`state` is `none` when the engine did not verify the finding.
+On a phone, **Open issue** (or **Create GitHub issue**) and **Re-run repro** stay at the bottom of the screen.
 
 ## Download the repro as PDF
 
@@ -354,68 +343,53 @@ curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/pipeline" -H "authorization:
 
 ## Leads
 
-With an engine enabled, Rover gets **leads**: things the engine noticed that may be bugs. **Leads** in the sidebar (right above **Findings**) is one inbox for all of them. Its count is the number of new leads; the **Findings** count is the open findings.
+A **lead** is something a checker noticed that may be a bug. The checker is the engine, or the checks built into Rover. **Leads** in the sidebar (right above **Findings**) lists every lead the way its checker sent it, newest first. Nothing is grouped or left out. Its count is the number of open leads; the **Findings** count is the open findings.
 
-A lead is not a finding. Only a lead sent to verification becomes one, and from then on **Findings** shows it. Suspect leads go to verification on their own, up to the project's cap per screen and run. The rest wait in **New** for you, with every **App vs itself** lead.
+A lead is not a finding. A lead becomes a finding once a check of it has a verdict, and from then on the lead links to it with **Open its finding**.
 
-| Layer | The engine noticed |
+| Raised by | The checker noticed |
 |---|---|
-| **Ruleset** | A written rule was broken, for example text contrast below 4.5:1 |
-| **App vs itself** | The app did something other than it usually does after the same action |
-| **Intuition** | Something looks wrong, with no rule and no history: a judgement |
+| **Rule** | A written rule was broken, for example text contrast below 4.5:1 |
+| **History** | The app did something other than it usually does after the same action |
+| **Claim** | An agent reported that something looks wrong |
 
 | Status | Meaning |
 |---|---|
-| **New** | Waiting for you |
-| **At verification** | Sent to verification: a finding that is being reproduced |
-| **Confirmed** / **Not confirmed** | What verification found |
+| **Open** | Not checked yet, or the check could not say |
+| **Being checked** | A check is running |
+| **Reproduced** / **Not reproduced** / **Flaky** | What the check found |
 | **Dismissed** | You dismissed it |
+| **Closed** | Rover closed it, with the reason |
 
-1. Open **Leads** in the sidebar. Pick a layer and a status with the chips, and sort by **Newest first** or **Most severe first**.
-2. Click a row. Leads about the same thing are one row, with the number of observations.
-3. Read the detail: the status path and the measured value against the rule's limit. Contrast leads show a gauge and the two colours. Below are **Expected** against **Observed**, the evidence frames, confidence, layer and element.
-4. Click **Send to verification** to verify the newest observation like any suspect, or **Dismiss** to dismiss every observation in the row.
-
-> [!NOTE]
-> Old **Unusual behaviour** links (`/warnings`) open **Leads** on the **App vs itself** layer.
-
-**Disable this rule for the project** shows on ruleset leads, switched off: it needs a ruleset setting that control doesn't have yet, and the switch says so.
-
-### Leads as sent
-
-**As sent**, next to **Inbox** at the top of **Leads**, lists every lead the way its checker sent it. The checker is the engine, or the checks built into Rover. Nothing is grouped or left out.
+1. Open **Leads** in the sidebar. Pick **All**, **Open** or **Warnings** with the chips.
+2. Read a row: what was observed, what was expected, who raised it and which checker sent it.
+3. Click **Check lead** to have the lead's checker replay it on a fresh app, or **Dismiss** to set it aside.
 
 | You see | It means |
 |---|---|
-| **Warning** and `Not sure this is clickable` | The checker saw something odd but nobody knows what the element should do. It is not verified. |
-| **Held back** and a reason | The checker sent the lead below its own limit, with its reason. It is not verified. |
+| **Warning** and `Not sure this is clickable` | The checker saw something odd but nobody knows what the element should do. It is not checked. |
+| **Held back** and a reason | The checker sent the lead below its own limit, with its reason. It is not checked. |
 | `Could not check:` and a reason | The check ran and could not say. The lead is open again, and the reason says why in plain words. For example, the replay did not reach the place where it was seen. |
 | `Waiting for the checker:` and a reason | The check can't start yet, for example because a service is down. |
 | **Seen again N times** | The same defect was seen at other moments. Open it to list them. |
 | `Closed:` and a reason | Rover closed the lead, for example because the app was not healthy when it was seen. |
+| **From before** | The lead was stored before leads were kept as sent. It is read-only: no **Check lead**, no **Dismiss**. |
+
+> [!NOTE]
+> Old **Unusual behaviour** links (`/warnings`) open **Leads** on the **Warnings** chip.
 
 A run says who checks it: the run's page shows `checked by the engine` or `checked by the built-in checks`, and the **Runs** list shows it after the kind of run. A job that ended **blocked** says why under the run's title. **Assigned targets** on a run's page counts the targets the checker gave the agents: done, skipped by reason, and still open.
-
-### Dismissals and the engine
-
-Rover tells the engine about a dismissed **App vs itself** lead, so the engine never verifies it. A dismissed lead shows how that went:
-
-| Shows | Meaning |
-|---|---|
-| `The engine has the dismissal` | Done. |
-| `Dismissed here, not sent to the engine yet: …` | The engine doesn't take dismissals yet (an older engine), or is off. Rover sends it once the engine can take it. |
-| `Dismissed here, but the engine didn't take it (N tries …): …` | The last try failed with that error. Rover tries again on its own, waiting longer each time (up to an hour). **Try again now** sends it at once. |
 
 Check it works:
 
 ```bash
-curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/leads?status=new" -H "authorization: Bearer <API_TOKEN>" | jq '.groups[] | {layer, title, observations}'
-curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/leads/actions" -H "authorization: Bearer <API_TOKEN>" -H "content-type: application/json" -d '{"action":"promote","lead_ids":["<LEAD_ID>"]}' | jq '.items[] | {status, finding_id}'
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/leads" -H "authorization: Bearer <API_TOKEN>" | jq '.leads[] | {lead_id, status, read_only, finding_id}'
+curl -s -X POST "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/leads/actions" -H "authorization: Bearer <API_TOKEN>" -H "content-type: application/json" -d '{"action":"check","lead_ids":["<LEAD_ID>"]}' | jq '.items[] | {lead_id, status}'
 ```
 
-- `<LEAD_ID>`: a `lead_id` from the first call's `.groups[].items[]`.
+- `<LEAD_ID>`: a `lead_id` from the first call with `"status": "open"` and `"read_only": false`.
 
-The first call lists the new leads. The second answers `"status": "at_verification"` and the finding it became.
+The first call lists the leads. The second answers `"status": "checking"`.
 
 ### What the engine costs
 
@@ -427,12 +401,12 @@ The **Overview** has an **Engine cost** card for the last 7 days. It counts the 
 | **Perception** | Locally on the engine's CPU | The engine's CPU time, when the engine offers the `usage` capability. Otherwise the card says why there is none |
 | **Brain** | On your Claude plan, not paid per call | The brain's tokens in the usage records |
 
-Under the parts, the card shows the leads the engine raised in those 7 days, per layer, with a link to **Leads**.
+Under the parts, the card shows the leads raised in those 7 days by rules, by the app's history and by agents' claims, with a link to **Leads**.
 
 Check it works:
 
 ```bash
-curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/engine-cost?days=7" -H "authorization: Bearer <API_TOKEN>" | jq '{confirmed_bugs, api, perception, perception_reason, leads_by_layer}'
+curl -s "<CONTROL_URL>/api/v1/projects/<PROJECT_ID>/engine-cost?days=7" -H "authorization: Bearer <API_TOKEN>" | jq '{confirmed_bugs, api, perception, perception_reason, leads_by_oracle}'
 ```
 
 You see the same numbers as the card. `days` is 1 to 90.
@@ -475,11 +449,9 @@ You should see the issue URLs. **Settings → Health** shows the GitHub row `ok`
 | Finding stays `reproduced`, history says "confirmation step failed: …" | A step after the verification failed (often the embedder). Nothing is lost: the sweep runs it again every 10 minutes. Fix the cause the message names. |
 | Finding is `inconclusive`: "verification lost: no repro job is running …" | Its repro job vanished (a crash or a manual cleanup). It is retried like any `inconclusive` finding, or press **Re-run repro** now. |
 | Finding is `inconclusive`: "verification failed: handling the end of repro job … failed: …" | Control hit an error while handling the job's result; the error is in the note and in control's log. It is retried like any `inconclusive` finding. If it repeats, report it with that log line. |
-| **Leads** stays empty | No engine is enabled, or it has seen too little of the app to know what it usually does. **Settings → Health** shows the engine row. |
-| `503 the engine could not promote the warning: …` on **Send to verification** | The engine is unreachable; the message names the cause. The lead stays new: fix the engine and click **Send to verification** again. |
-| A dismissed lead keeps saying `the engine didn't take it` | Check the **Engine** health row, then click **Try again now**. Until the engine has it, the dismissal still holds in Rover. |
-| Control's log says `engine leads capped for a screen in a run` | The engine raised more leads on one screen in one run than the project verifies (**Settings → Agents & hosts → Engine leads verified per run and screen**, default 5). The rest are kept, not verified. Raise the number if you want them verified. |
-| A lead sent to verification shows **unmapped** | Rover can't place it in a session yet (the note says why). It tries again every 10 s for 7 days. |
+| **Leads** stays empty | No run has sent a lead yet. With an engine, **Settings → Health** shows the engine row. |
+| `409 … is held …` or `409 … it is read only` on **Check lead** | A warning is never checked, and a lead from before is read-only. Nothing to do. |
+| `503 the checks of leads are not running yet` | Control is still starting. Try again in a few seconds. |
 | Many `flaky` findings | The app isn't deterministic: pin the clock and data seed in **Settings → Target app**. |
 | A finding stays **Not analysed yet** | It was confirmed before the upgrade, or the analysis stopped with an error. Click **Find shortest path**, or **Analyse N older findings**. |
 | Analysis error `the brain did not answer within <N> s` | The agent's Claude CLI hung or was too slow. The agent stops it, and kills it 5 s later if it is still running. Check the CLI's login on that agent, then click **Find shortest path** again. |

@@ -198,7 +198,11 @@ describe('Leads page', () => {
 
   it('a filter with nothing to show says so', async () => {
     const api = make();
-    const empty: Api = { ...api, call: ((op: string, args: unknown) => (op === 'listLeads' ? Promise.resolve({ leads: [], waiting: [] }) : api.call(op as never, args as never))) as Api['call'] };
+    const empty: Api = {
+      ...api,
+      call: ((op: string, args: unknown) =>
+        op === 'listLeads' ? Promise.resolve({ leads: [], waiting: [] }) : api.call(op as never, args as never)) as Api['call'],
+    };
     await renderApp('/leads?show=warnings', empty);
     expect($('[data-testid="sent-leads-empty"]')?.textContent).toBe('No warnings. A warning is a lead its checker held back.');
   });

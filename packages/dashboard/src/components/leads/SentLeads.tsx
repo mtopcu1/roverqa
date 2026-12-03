@@ -123,7 +123,7 @@ function SentLeadRow({ lead: l, projectId, selected }: { lead: SentLead; project
   );
 }
 
-/** The finding of the lead, and Check and Dismiss where they apply. A request control refused says why, in place. */
+/** The finding of the lead, and Check lead and Dismiss where they apply. A request control refused says why, in place. */
 function LeadActions({ lead: l, projectId }: { lead: SentLead; projectId: string | null }) {
   const act = useM('leadAction');
   const can = leadActions(l);
@@ -136,7 +136,7 @@ function LeadActions({ lead: l, projectId }: { lead: SentLead; projectId: string
       <div className="row sent-lead-actions">
         {can.check && (
           <button type="button" className="btn primary sm" disabled={act.isPending} onClick={() => run('check')} data-testid="lead-check">
-            Check
+            Check lead
           </button>
         )}
         {can.dismiss && (
