@@ -30,7 +30,14 @@ function assignment(label: string, element: Known<ElementId> = known(ELEMENT, 1,
   return Assignment.parse({
     id: newRecordId('assignment'),
     job_id: 'job_test0001',
-    target: { id: `target ${label}`, screen_id: 'screen-1', state_id: 'state-1', element: { element_id: element }, label, why: { type: 'untried' } },
+    target: {
+      id: `target ${label}`,
+      screen_id: 'screen-1',
+      state_id: 'state-1',
+      element: { element_id: element },
+      label,
+      why: { type: 'untried' },
+    },
   });
 }
 
@@ -84,6 +91,8 @@ class Scripted extends FakeHands {
     this.acts.push(instruction);
     if (opts) this.actOpts.push(opts);
     const next = this.plan.shift();
+    // As the real port does: say each device action right before it reaches the page.
+    for (const d of next?.devices ?? []) await opts?.onInput?.(d.action_type ?? undefined);
     if (next) this.current = next.after;
     return {
       status: 'ok',
@@ -106,19 +115,32 @@ beforeAll(async () => {
 });
 afterAll(() => vision.stop());
 
-function session(list: Assignment[], plan: { devices: SubStep[]; after: Buffer }[]) {
+/**
+ * A session that has its first assignment: it comes with the answer to the first act, so one act (a key that changes
+ * nothing) is made first. `inputs` and `acts` are the ones made after it.
+ */
+async function session(list: Assignment[], plan: { devices: SubStep[]; after: Buffer }[]) {
   const assignments = port(list);
   const link = new FakeLink({ 'screen.identify': memoryMatcher().identify });
+  const first = { devices: [action('KeyboardPress', null, { key_name: 'Escape' })], after: SCREENS.list };
   const host = new SessionHost(
     sessionContext({ mode: 'discovery', appInstance: 'inst_sample_1', assignments }),
-    new Scripted(plan),
+    new Scripted([first, ...plan]),
     new VisionClient(visionEndpoint(vision.url)),
     link,
     async () => {},
   );
+  await host.call('look', {});
+  await host.call('act', { instruction: 'press Escape' });
   const records = () => (link.of('stream.record') as { record: unknown }[]).map((p) => StreamRecord.parse(p.record));
-  const inputs = (): Input[] => records().flatMap((r) => (r.type === 'input' ? [r.input] : []));
-  const acts = () => records().flatMap((r) => (r.type === 'act' ? [r.act] : []));
+  const inputs = (): Input[] =>
+    records()
+      .flatMap((r) => (r.type === 'input' ? [r.input] : []))
+      .slice(1);
+  const acts = () =>
+    records()
+      .flatMap((r) => (r.type === 'act' ? [r.act] : []))
+      .slice(1);
   return { host, link, assignments, inputs, acts };
 }
 
@@ -127,23 +149,23 @@ const press = (said: string) => ({ devices: [action('Tap', said)], after: SCREEN
 describe('an agent that does something other than its assignment', () => {
   it('answers skipped, and its inputs carry no assignment', async () => {
     const a = assignment('Archive');
-    const { host, assignments, inputs, acts, link } = session([a], [press('Settings link')]);
-    await host.call('look', {});
+    const { host, assignments, inputs, acts, link } = await session([a], [press('Settings link')]);
     const out = await host.call('act', { instruction: 'click the Settings link' });
     // The act ran: nothing is refused because of an assignment.
     expect(out.rejected ?? null).toBeNull();
     expect(inputs()).toHaveLength(1);
     expect(inputs()[0]!.target).not.toHaveProperty('element_id');
     expect(acts()[0]).not.toHaveProperty('assignment_id');
-    expect(assignments.results).toEqual([{ assignment_id: a.id, result: { type: 'skipped', reason_code: 'other', said: expect.any(String) } }]);
+    expect(assignments.results).toEqual([
+      { assignment_id: a.id, result: { type: 'skipped', reason_code: 'other', said: expect.any(String) } },
+    ]);
     // The old way of handing out targets is not asked beside the new one.
     expect(link.rpcCalls.filter((c) => c.method.startsWith('steer.'))).toEqual([]);
   });
 
   it('is not judged by its words: an instruction that names the target is still not for it', async () => {
     const a = assignment('Archive');
-    const { host, assignments, inputs } = session([a], [press('Archive button')]);
-    await host.call('look', {});
+    const { host, assignments, inputs } = await session([a], [press('Archive button')]);
     await host.call('act', { instruction: 'click the Archive button' });
     expect(inputs()[0]!.target).not.toHaveProperty('element_id');
     expect(assignments.results[0]).toMatchObject({ result: { type: 'skipped', reason_code: 'other' } });
@@ -154,8 +176,7 @@ describe('an agent that carries out its assignment', () => {
   it('copies the element id onto the input it makes for it, and answers executed with that input', async () => {
     const a = assignment('Archive');
     const next = assignment('Export');
-    const { host, assignments, inputs, acts } = session([a, next], [press('Archive button')]);
-    await host.call('look', {});
+    const { host, assignments, inputs, acts } = await session([a, next], [press('Archive button')]);
     const out = await host.call('act', { instruction: 'click the Archive button', for_assignment: true });
     const [input] = inputs();
     expect(input!.target.element_id).toEqual(a.target.element.element_id);
@@ -167,19 +188,17 @@ describe('an agent that carries out its assignment', () => {
 
   it('an element id the engine does not know stays unknown on the input, with its reason', async () => {
     const a = assignment('Archive', unknown('not_tracked', 'the element was never matched'));
-    const { host, inputs } = session([a], [press('Archive button')]);
-    await host.call('look', {});
+    const { host, inputs } = await session([a], [press('Archive button')]);
     await host.call('act', { instruction: 'click the Archive button', for_assignment: true });
     expect(inputs()[0]!.target.element_id).toMatchObject({ known: false, reason: 'not_tracked' });
   });
 
   it('with several inputs on places of the screen cannot tell which one was on the element: the id is unknown on each', async () => {
     const a = assignment('Title');
-    const { host, assignments, inputs } = session(
+    const { host, assignments, inputs } = await session(
       [a],
       [{ devices: [action('Input', 'Title field', { typed_text: 'abc' }), action('Tap', 'Save button')], after: SCREENS.detail }],
     );
-    await host.call('look', {});
     await host.call('act', { instruction: 'type abc into Title and click Save', for_assignment: true });
     const made = inputs();
     expect(made).toHaveLength(2);
@@ -189,11 +208,10 @@ describe('an agent that carries out its assignment', () => {
 
   it('an input that is on no place of the screen (a key) carries no element id', async () => {
     const a = assignment('Archive');
-    const { host, inputs } = session(
+    const { host, inputs } = await session(
       [a],
       [{ devices: [action('Tap', 'Archive button'), action('KeyboardPress', null, { key_name: 'Enter' })], after: SCREENS.detail }],
     );
-    await host.call('look', {});
     await host.call('act', { instruction: 'click Archive and press Enter', for_assignment: true });
     const [tap, key] = inputs();
     expect(tap!.target.element_id).toEqual(a.target.element.element_id);
@@ -202,8 +220,7 @@ describe('an agent that carries out its assignment', () => {
 
   it('an act for the assignment that made no input leaves the assignment open', async () => {
     const a = assignment('Archive');
-    const { host, assignments } = session([a], [{ devices: [], after: SCREENS.list }]);
-    await host.call('look', {});
+    const { host, assignments } = await session([a], [{ devices: [], after: SCREENS.list }]);
     const out = await host.call('act', { instruction: 'click the Archive button', for_assignment: true });
     expect(assignments.results).toEqual([]);
     expect(out.assignment).toMatchObject({ status: 'pending', element: { label: 'Archive' } });
@@ -214,8 +231,7 @@ describe('a skip of the brain', () => {
   it('is answered as skipped with its words, and the next assignment is taken', async () => {
     const a = assignment('Archive');
     const next = assignment('Export');
-    const { host, assignments } = session([a, next], [press('Settings link')]);
-    await host.call('look', {});
+    const { host, assignments } = await session([a, next], [press('Settings link')]);
     await host.call('act', { instruction: 'click the Settings link' });
     expect(assignments.results).toHaveLength(1);
     const out = await host.call('skip_target', { reason: 'the Export button is not on the screen' });
