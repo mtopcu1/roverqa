@@ -68,6 +68,8 @@ export const leadHandlers = {
       if (!lead && before.has(id)) throw conflict(`lead ${id} was stored before leads were kept as sent: it is read only`);
       if (!lead) throw notFound('lead', id);
       if (body.action === 'check') checks.refusal(lead);
+      // A closed lead keeps the reason it was closed with: dismissing it would write over that.
+      else if (lead.status === 'closed') throw conflict(`lead ${id} is closed: ${lead.status_reason ?? 'nothing to dismiss'}`);
     }
     for (const id of body.lead_ids) {
       if (body.action === 'check') checks.request(params.project_id, id);
