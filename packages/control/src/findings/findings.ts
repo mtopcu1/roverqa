@@ -91,6 +91,13 @@ const FOLLOW_VERDICTS_EVERY_MS = 5_000;
 /** A lead as sent carries no severity. Its finding is stored as S3 (wrong but usable) until a person says otherwise. */
 const JUDGED_LEAD_SEVERITY = 'S3';
 
+/**
+ * SQL: the finding `f` is not one of a lead as sent. Such a finding follows the verdict of its lead: the old flow
+ * does not confirm, replay or queue it.
+ */
+export const NOT_OF_LEAD = 'NOT EXISTS (SELECT 1 FROM leads l WHERE l.finding_id = f.id)';
+const NO_FINDING = 'no finding:';
+
 /** A judged check of a lead. */
 type Judged = { lead: StoredLead; check: StoredLeadCheck; verdict: SentVerdict };
 
@@ -146,12 +153,12 @@ export class Findings {
     }
   }
 
-  /** The check judged last among the checks of these leads. */
+  /** The check judged last among the checks of these leads that have a verdict a finding can take. Could not check is none. */
   private lastJudged(of: readonly StoredLead[]): Judged | null {
     let last: Judged | null = null;
     for (const lead of of)
       for (const check of this.host?.store.leads.checksOf(lead.project_id, lead.lead_id) ?? []) {
-        if (check.state !== 'judged' || !check.verdict) continue;
+        if (check.state !== 'judged' || !check.verdict || !isVerdictStatus(check.verdict.verdict.type)) continue;
         if (!last || check.updated_at > last.check.updated_at || (check.updated_at === last.check.updated_at && check.id > last.check.id))
           last = { lead, check, verdict: check.verdict };
       }
@@ -189,8 +196,8 @@ export class Findings {
     const at = this.now();
     if (!step) {
       const why = actedAt
-        ? 'no finding: control holds no step of the job in which the trigger input was made'
-        : 'no finding: control does not hold the input that triggered the lead';
+        ? `${NO_FINDING} control holds no step of the job in which the trigger input was made`
+        : `${NO_FINDING} control does not hold the input that triggered the lead`;
       if (lead.status_reason !== why) host.store.leads.setStatus(lead.project_id, lead.lead_id, lead.status, why, at);
       return;
     }
@@ -221,16 +228,22 @@ export class Findings {
       this.db
         .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, ?, 'control', ?)")
         .run(id, at, status, this.verdictNote(j));
-      host.store.leads.setFinding(lead.project_id, lead.lead_id, id, at);
+      this.setFinding(host, lead, id, at);
     })();
     const f = this.get(id);
     this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
   }
 
+  /** The lead has its finding now: a reason that said it had none no longer holds. */
+  private setFinding(host: CheckerHost, lead: StoredLead, findingId: string, at: string): void {
+    host.store.leads.setFinding(lead.project_id, lead.lead_id, findingId, at);
+    if (lead.status_reason?.startsWith(NO_FINDING)) host.store.leads.setStatus(lead.project_id, lead.lead_id, lead.status, null, at);
+  }
+
   /** A judged lead with the key of a finding is that finding seen again. */
   private joinFinding(host: CheckerHost, lead: StoredLead, findingId: string): void {
     this.db.transaction(() => {
-      host.store.leads.setFinding(lead.project_id, lead.lead_id, findingId, this.now());
+      this.setFinding(host, lead, findingId, this.now());
       this.patch(findingId, { occurrences: host.store.leads.ofFinding(findingId).length }, { publish: false });
     })();
     const f = this.get(findingId);

@@ -230,6 +230,22 @@ describe('findings follow the verdict', () => {
     expect(count(c.ctl)).toBe(c.before);
     expect(stored(c, l.id)).toMatchObject({ status: 'reproduced', finding_id: null });
     expect(stored(c, l.id).status_reason).toContain('no finding');
+    // The step arrives: the finding is made, and the lead no longer says it has none.
+    const step = fixtures().steps[0];
+    if (!step) throw new Error('the fixtures have no step');
+    c.ctl.store.putStep({
+      ...step,
+      id: STEP,
+      session_id: SESSION,
+      job_id: c.job.id,
+      run_id: c.run.id,
+      project_id: PROJECT,
+      started_at: '2026-12-01T09:59:58.000Z',
+      ended_at: '2026-12-01T10:00:02.000Z',
+    });
+    await settle(c);
+    expect(findingOf(c, l.id)).toMatchObject({ status: 'reproduced', reported_step_id: STEP });
+    expect(stored(c, l.id).status_reason).toBeNull();
   });
 
   it('the finding of a lead is not replayed the old way: a retry is a check of its lead', async () => {
@@ -242,5 +258,39 @@ describe('findings follow the verdict', () => {
     await c.ctl.findingsFlow.sweep();
     expect(c.ctl.findings.get(id).status).toBe('not_reproduced');
     expect(c.ctl.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro' AND finding_id = ?").get(id)).toEqual({ n: 0 });
+  });
+
+  it('a check that could not say, judged last, does not hide the verdict before it', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(c, engine, { id: 'lead:1', key: 'k:1' }, verdict('reproduced', ['violated', 'violated']));
+    await replayed(c, `plan:${l.id}`);
+    const id = findingOf(c, l.id).id;
+    // Two more checks are judged before the findings follow again: not reproduced, then could not check.
+    const follow = c.ctl.findings.followVerdicts.bind(c.ctl.findings);
+    c.ctl.findings.followVerdicts = () => {};
+    judge(engine, l, 'plan:second', verdict('not_reproduced', ['clear', 'clear']));
+    c.checks.request(PROJECT, l.id);
+    await replayed(c, 'plan:second');
+    judge(engine, l, 'plan:third', verdict('could_not_check', ['unknown', 'unknown']));
+    c.checks.request(PROJECT, l.id);
+    await replayed(c, 'plan:third');
+    expect(c.store.checksOf(PROJECT, l.id).map((check) => check.verdict?.verdict.type)).toEqual([
+      'reproduced',
+      'not_reproduced',
+      'could_not_check',
+    ]);
+    follow();
+    expect(stored(c, l.id)).toMatchObject({ status: 'open', status_reason: 'diverged', finding_id: id });
+    expect(c.ctl.findings.get(id).status).toBe('not_reproduced');
+  });
+
+  it('the finding of a lead is not shown as work in the queue of the old flow', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(c, engine, { id: 'lead:1', key: 'k:1' }, verdict('reproduced', ['violated', 'violated']));
+    await replayed(c, `plan:${l.id}`);
+    const id = findingOf(c, l.id).id;
+    expect(JSON.stringify(c.ctl.pipeline.build(PROJECT))).not.toContain(id);
   });
 });

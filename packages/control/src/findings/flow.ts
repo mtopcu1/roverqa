@@ -39,7 +39,7 @@ import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { TERMINAL_JOB_SQL } from '../util/job-status.js';
 import { CLUSTER_STATUSES, DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
-import type { Findings, FindingsFlow } from './findings.js';
+import { type Findings, type FindingsFlow, NOT_OF_LEAD } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { replayVerdict } from './replay-verdict.js';
@@ -74,8 +74,6 @@ export interface FlowDeps {
   log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
-/** A finding of a lead as sent follows the verdict of its lead (findings.ts): it is not confirmed or replayed here. */
-const NOT_OF_LEAD = 'NOT EXISTS (SELECT 1 FROM leads l WHERE l.finding_id = f.id)';
 const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as const;
 /** reconcile leaves a finding alone this long after its last change (a verification may still be starting). */
 export const RECONCILE_GRACE_MS = 10 * 60_000;
