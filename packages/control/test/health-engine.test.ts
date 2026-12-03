@@ -71,7 +71,7 @@ describe('engine health row', () => {
 
   it('enabled and answering: its own status, with the origin only, the agreed contract as the metric', async () => {
     const { row, report } = await engineRow({ engine: ENGINE }, engine0Token);
-    expect(row).toMatchObject({ id: 'engine', kind: 'engine', name: 'Engine', status: 'ok', metric: 'contract v1' });
+    expect(row).toMatchObject({ id: 'engine', kind: 'engine', name: 'Engine', status: 'ok', metric: 'contract v2' });
     expect(row!.detail).toContain('https://engine.example.net:8443');
     expect(row!.detail).toContain('fake-1.0.0');
     expect(row!.detail).not.toContain('/base');
@@ -110,9 +110,7 @@ describe('engine health row', () => {
       e.versions = [9];
     });
     expect(old).toMatchObject({ status: 'fail' });
-    expect(old!.detail).toBe(
-      'engine at https://engine.example.net:8443: version mismatch: the engine speaks contract 9; control speaks 1, 2',
-    );
+    expect(old!.detail).toBe('engine at https://engine.example.net:8443: version mismatch: the engine speaks contract 9; control speaks 2');
     expect(old!.fix).toContain('share a contract version');
   });
 

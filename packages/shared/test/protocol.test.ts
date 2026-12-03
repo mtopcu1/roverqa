@@ -76,14 +76,13 @@ describe('agent ↔ control protocol', () => {
       payload: { ...payload, accepted_frames: ['step', 'from.the.future'] },
     });
     expect(listed.type === 'welcome' && listed.payload.accepted_frames).toEqual(['step', 'from.the.future']);
-    expect(OPTIONAL_AGENT_FRAMES).toEqual(['action.fact', 'verify.attempt', ...RECORD_AGENT_FRAMES]);
-    for (const t of OPTIONAL_AGENT_FRAMES) expect([...DURABLE_AGENT_MESSAGES, ...RECORD_AGENT_FRAMES]).toContain(t);
+    expect(OPTIONAL_AGENT_FRAMES).toEqual([...RECORD_AGENT_FRAMES]);
+    for (const t of OPTIONAL_AGENT_FRAMES) expect(DURABLE_AGENT_MESSAGES as readonly string[]).not.toContain(t);
     // An older control sends no list: none of the optional frames, every other frame as before.
-    expect(controlAccepts('action.fact', undefined)).toBe(false);
+    expect(controlAccepts('stream.record', undefined)).toBe(false);
     expect(controlAccepts('step', undefined)).toBe(true);
-    expect(controlAccepts('action.fact', ['step'])).toBe(false);
-    expect(controlAccepts('action.fact', ['step', 'action.fact'])).toBe(true);
-    expect(controlAccepts('verify.attempt', [...DURABLE_AGENT_MESSAGES])).toBe(true);
+    expect(controlAccepts('stream.record', ['step'])).toBe(false);
+    expect(controlAccepts('stream.record', ['step', 'stream.record'])).toBe(true);
   });
 
   it('rejects frames from another protocol version', () => {

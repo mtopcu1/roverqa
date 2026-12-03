@@ -33,7 +33,7 @@ export interface FakeRequest {
 
 export class FakeEngine {
   token = 'engine-token-1';
-  versions = [1];
+  versions = [2];
   engineVersion = 'fake-1.0.0';
   status: EngineHealthState = 'ok';
   capabilities = [

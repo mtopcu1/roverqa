@@ -6,7 +6,6 @@ import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { ZodError, type z } from 'zod';
 import {
-  ActionFact,
   EngineError,
   EngineHealth,
   EngineHello,
@@ -23,7 +22,6 @@ import { fuzz } from './helpers/fuzz.js';
 type Json = unknown;
 
 const SAMPLES: Record<string, [z.ZodType, () => Json]> = {
-  ActionFact: [ActionFact, () => engineFixture('action-fact')],
   Lead: [Lead, () => engineFixture('lead')],
   VerifyPlan: [VerifyPlan, () => engineFixture('verify-plan')],
   VerifyReport: [VerifyReport, () => engineFixture('verify-report')],

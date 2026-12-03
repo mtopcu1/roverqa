@@ -3,7 +3,7 @@
 import { z } from 'zod';
 import { API_ROUTES, type RouteDef } from './api.js';
 import { registry } from './common.js';
-import { ENGINE_MAP_ROUTES, ENGINE_MAP_ROUTES_V2 } from './engine/map-routes.js';
+import { ENGINE_MAP_ROUTES_V2 } from './engine/map-routes.js';
 import { ENGINE_ROUTES, ENGINE_ROUTES_V2, type EngineRouteDef } from './engine/routes.js';
 import { ENGINE_RULESET_ROUTES } from './engine/ruleset-routes.js';
 import { ENGINE_CONTRACT_HEADER, ENGINE_CONTRACT_VERSION, SUPPORTED_ENGINE_CONTRACT_VERSIONS } from './engine/service.js';
@@ -218,14 +218,7 @@ export function buildOpenApi(): Json {
  */
 export function buildEngineOpenApi(): Json {
   const { paths, schemas } = buildDoc({
-    routes: [
-      ...ENGINE_ROUTES,
-      ...ENGINE_MAP_ROUTES,
-      ...ENGINE_VIEW_ROUTES,
-      ...ENGINE_RULESET_ROUTES,
-      ...ENGINE_ROUTES_V2,
-      ...ENGINE_MAP_ROUTES_V2,
-    ],
+    routes: [...ENGINE_ROUTES, ...ENGINE_VIEW_ROUTES, ...ENGINE_RULESET_ROUTES, ...ENGINE_ROUTES_V2, ...ENGINE_MAP_ROUTES_V2],
     error: 'EngineError',
     prune: true,
   });

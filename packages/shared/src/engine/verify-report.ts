@@ -1,7 +1,7 @@
 // C6: the verification report (docs/reference/engine-contract.md#verification-report). The verdict of verifying one
 // lead, with the round of attempts that decided it, the shortest steps that reproduce, the full recorded path with
 // the steps that matter marked, the environment it ran in, the log of strategies tried and what the issue should show.
-// Each attempt reaches control from the agent as a durable `verify.attempt` frame (protocol.ts).
+// Kept as stored shapes: the verification history of findings from before the rebuild is shown read-only in them.
 //
 // The schema holds the rule that a broken path or a lost job is never "not reproduced": `not_reproduced` needs every
 // planned attempt of the round, each of which reached the trigger and saw no symptom. Anything less is `inconclusive`.
@@ -9,7 +9,7 @@ import { z } from 'zod';
 import { ImageRef, id, named, Timestamp, Viewport } from '../common.js';
 import { ReproStep } from '../model/findings.js';
 import { InfraError } from '../model/infra.js';
-import { ElementIdentity, FactTimings } from './action-fact.js';
+import { ElementIdentity, FactTimings } from './act-parts.js';
 import { EngineId, isKnown, openEnum } from './open.js';
 import { FreshStartMethod, VERIFY_CONDITION_KINDS, VerifyStrategyKind } from './verify-plan.js';
 

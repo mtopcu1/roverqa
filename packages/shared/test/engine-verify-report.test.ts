@@ -1,18 +1,7 @@
 // C6: the verification report, the verdict of a replay with the round that decided it. A broken path or a lost job is never
 // "not reproduced": the schema itself refuses such a report.
 import { describe, expect, it } from 'vitest';
-import {
-  AgentMessage,
-  DURABLE_AGENT_MESSAGES,
-  FindingVerification,
-  getRoute,
-  PROTOCOL_VERSION,
-  parseStrict,
-  unknownKeys,
-  VERIFY_VERDICTS,
-  VerifyAttempt,
-  VerifyReport,
-} from '../src/index.js';
+import { FindingVerification, getRoute, parseStrict, unknownKeys, VERIFY_VERDICTS, VerifyAttempt, VerifyReport } from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 
 type Obj = Record<string, unknown>;
@@ -133,19 +122,6 @@ describe('verification report (C6)', () => {
     const a = notReproduced(report()).attempts[0] as Obj;
     expect(VerifyAttempt.safeParse({ ...a, near_miss: true }).success).toBe(true);
     expect(VerifyAttempt.safeParse({ ...report().attempts[0], near_miss: true }).success).toBe(false);
-  });
-
-  it('the agent reports each attempt as a durable verify.attempt frame', () => {
-    expect(DURABLE_AGENT_MESSAGES).toContain('verify.attempt');
-    const frame = {
-      v: PROTOCOL_VERSION,
-      id: 'f1',
-      ts: '2026-11-24T10:20:00.000Z',
-      seq: 4,
-      type: 'verify.attempt',
-      payload: { attempt: report().attempts[0] },
-    };
-    expect(AgentMessage.parse(frame).type).toBe('verify.attempt');
   });
 
   it('an attempt may say how many steps it got through; older attempts without it parse', () => {

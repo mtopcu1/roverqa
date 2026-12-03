@@ -10,7 +10,6 @@ import {
   AGENT_MESSAGE_TYPES,
   buildEngineOpenApi,
   DURABLE_AGENT_MESSAGES,
-  ENGINE_CAPABILITIES,
   ENGINE_CONTRACT_VERSION,
   EngineError,
   EngineHello,
@@ -109,17 +108,12 @@ describe('the routes of version 1 are gone', () => {
       ].sort(),
     );
   });
-
-  it('no capability names a route that is gone', () => {
-    expect([...ENGINE_CAPABILITIES]).toEqual(['effects', 'elements', 'revisits', 'usage', 'ruleset']);
-  });
 });
 
 describe('the records only version 1 carried are not exported', () => {
   it.each([
     // the action fact and its parts
     'ActionFact',
-    'FactAction',
     'FactActionStep',
     'FactRole',
     'FACT_ROLES',

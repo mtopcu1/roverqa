@@ -345,7 +345,7 @@ export class Findings {
           s.step_id,
           s.session_id,
           s.reported_at,
-          dedupeKey(key, timingDedupeText(s) ?? s.lead?.observed.effect ?? s.actual),
+          dedupeKey(key, timingDedupeText(s) ?? s.actual),
           json(evidence),
           this.now(),
           json(gate),

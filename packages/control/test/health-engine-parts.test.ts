@@ -45,8 +45,8 @@ describe('engine part rows', () => {
       detail: "reading frames · runs on the engine's CPU",
       metric: '120 ms per frame · 4 workers',
     });
-    expect(row('engine:contract')).toMatchObject({ status: 'ok', metric: 'v1' });
-    expect(row('engine:contract')?.detail).toBe('v1 agreed (engine fake-1.0.0); control speaks v1, v2');
+    expect(row('engine:contract')).toMatchObject({ status: 'ok', metric: 'v2' });
+    expect(row('engine:contract')?.detail).toBe('v2 agreed (engine fake-1.0.0); control speaks v2');
     // The fake engine offers the older set: what it leaves out is said, not a fault.
     const caps = row('engine:capabilities');
     expect(caps).toMatchObject({ status: 'ok' });

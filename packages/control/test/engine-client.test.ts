@@ -57,12 +57,12 @@ describe('engine client: hello and versions', () => {
     await c.shippedRules('prj_taskboard');
     expect(engine.paths()).toEqual(['POST /hello', 'PUT /ruleset/settings', 'GET /ruleset?project_id=prj_taskboard']);
     const [hello, put] = engine.requests;
-    expect(hello!.body).toEqual({ contract_version: 2, supported_versions: [1, 2], control_version: '9.9.9-test' });
+    expect(hello!.body).toEqual({ contract_version: 2, supported_versions: [2], control_version: '9.9.9-test' });
     expect(hello!.headers['x-roverqa-engine-contract']).toBeUndefined();
-    expect(put!.headers).toMatchObject({ authorization: 'Bearer engine-token-1', 'x-roverqa-engine-contract': '1' });
+    expect(put!.headers).toMatchObject({ authorization: 'Bearer engine-token-1', 'x-roverqa-engine-contract': '2' });
     // Capabilities a newer engine lists are dropped; known ones kept.
     expect(c.agreed).toEqual({
-      contract_version: 1,
+      contract_version: 2,
       engine_version: 'fake-1.0.0',
       capabilities: [
         'action_facts',
@@ -107,7 +107,7 @@ describe('engine client: hello and versions', () => {
     expect(engine.paths()).toEqual(['POST /hello']);
   });
 
-  it('an engine that speaks both versions agrees on the new one, and the routes of the old one still serve', async () => {
+  it('an engine that still lists the retired version beside this one agrees on this one', async () => {
     engine.versions = [1, 2];
     const c = client();
     await c.putRulesetSettings(SETTINGS);
@@ -117,9 +117,11 @@ describe('engine client: hello and versions', () => {
     expect(engine.requests[1]!.headers).toMatchObject({ 'x-roverqa-engine-contract': '2' });
   });
 
-  it('an engine that lists the new version without the old one is not agreed with, and nothing else is sent', async () => {
-    engine.versions = [2];
-    await err(client().putRulesetSettings(SETTINGS));
+  it('an engine that speaks only the retired version is not agreed with, and nothing else is sent', async () => {
+    engine.versions = [1];
+    const e = await err(client().putRulesetSettings(SETTINGS));
+    expect(e.code).toBe('no_common_version');
+    expect(e.message).toContain('the engine speaks contract 1; control speaks 2');
     expect(engine.paths().filter((p) => p !== 'POST /hello')).toEqual([]);
   });
 });
@@ -246,7 +248,7 @@ describe('engine client: check (the health probe)', () => {
   it('hello, then /health: reachable, its status and the agreed version', async () => {
     engine.status = 'degraded';
     const p = await client().check();
-    expect(p).toMatchObject({ enabled: true, reachable: true, health: 'degraded', contract_version: 1, engine_version: 'fake-1.0.0' });
+    expect(p).toMatchObject({ enabled: true, reachable: true, health: 'degraded', contract_version: 2, engine_version: 'fake-1.0.0' });
     expect(engine.paths()).toEqual(['POST /hello', 'GET /health']);
   });
 

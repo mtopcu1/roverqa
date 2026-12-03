@@ -305,7 +305,8 @@ describe('agent WebSocket: handshake', () => {
   it('welcome lists the durable frame types control takes, the optional ones included', async () => {
     const agent = new FakeAgent({ url: srv.url, token: srv.agentToken });
     const w = await agent.connect();
-    expect(w.type === 'welcome' && w.payload.accepted_frames).toEqual(expect.arrayContaining(['step', 'action.fact', 'verify.attempt']));
+    expect(w.type === 'welcome' && w.payload.accepted_frames).toEqual(expect.arrayContaining(['step', 'stream.record', 'job.outcome']));
+    expect(w.type === 'welcome' && w.payload.accepted_frames).not.toContain('action.fact');
   });
 
   it('acks and drops a durable frame type it does not know, and keeps the connection', async () => {

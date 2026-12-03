@@ -10,34 +10,6 @@
    "agt_container1",
    "agt_container2"
   ],
-  "slots": [
-   {
-    "job_id": "job_run3a",
-    "agent_id": "agt_container1",
-    "state": "running",
-    "container_id": "3f9c2a7d1e8b4c6a9d0e2f1a3b5c7d9e",
-    "started_at": "2026-11-24T10:00:12.000Z",
-    "project_id": "prj_taskboard",
-    "run_id": "run_tb0003",
-    "kind": "discovery",
-    "persona_id": "per_explorer",
-    "finding_id": null,
-    "label": "Discovery"
-   },
-   {
-    "job_id": "job_run3b",
-    "agent_id": "agt_container2",
-    "state": "running",
-    "container_id": "8a1d4e6f2b9c3d7e5f0a1b2c4d6e8f0a",
-    "started_at": "2026-11-24T10:00:14.000Z",
-    "project_id": "prj_taskboard",
-    "run_id": "run_tb0003",
-    "kind": "discovery",
-    "persona_id": "per_bigscreen",
-    "finding_id": null,
-    "label": "Discovery"
-   }
-  ],
   "draining": false,
   "agent_image": "registry.example.com/taskboard-rover:1.4.0",
   "version": "0.1.0",

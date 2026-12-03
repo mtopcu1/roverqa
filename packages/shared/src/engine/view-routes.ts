@@ -3,11 +3,11 @@
 // to the dashboard (Live feed, session player, Map) while the engine lists the matching capability; they are reads
 // only, never on an agent's path.
 //
-// Kept in their own list, apart from ENGINE_ROUTES and ENGINE_MAP_ROUTES; all three go into engine-openapi.json.
+// Kept in their own list, apart from ENGINE_ROUTES; both go into engine-openapi.json.
 import { z } from 'zod';
 import { ImageRef, id, named, Rect, Timestamp } from '../common.js';
 import type { EngineRouteDef } from '../route-def.js';
-import { FactTimings, OutcomeClass, SettleResult } from './action-fact.js';
+import { FactTimings, OutcomeClass, SettleResult } from './act-parts.js';
 import { Code, EngineId, openEnum } from './open.js';
 import { ENGINE_API_PREFIX } from './service.js';
 
