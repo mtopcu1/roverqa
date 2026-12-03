@@ -178,7 +178,8 @@ export class LeadStore {
     return this.need(projectId, leadId);
   }
 
-  setFinding(projectId: string, leadId: string, findingId: string, at: string): StoredLead {
+  /** The finding of the lead; null takes the lead out of its finding. */
+  setFinding(projectId: string, leadId: string, findingId: string | null, at: string): StoredLead {
     this.db
       .prepare('UPDATE leads SET finding_id = ?, updated_at = ? WHERE project_id = ? AND lead_id = ?')
       .run(findingId, at, projectId, leadId);

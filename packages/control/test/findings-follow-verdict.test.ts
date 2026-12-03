@@ -195,6 +195,29 @@ describe('findings follow the verdict', () => {
     expect(c.store.ofFinding(findingOf(c, a.id).id).map((l) => l.lead_id)).toEqual([a.id, b.id]);
   });
 
+  it('a lead closed because its app instance failed a check leaves its finding, and the finding takes the verdict of the leads it has left', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const kept = serve(c, engine, { id: 'lead:kept', key: 'k:same' }, verdict('not_reproduced', ['clear', 'clear']));
+    await settle(c);
+    await replayed(c, `plan:${kept.id}`);
+    const gone = serve(c, engine, { id: 'lead:gone', key: 'k:same' }, verdict('reproduced', ['violated', 'violated']));
+    await settle(c);
+    await replayed(c, `plan:${gone.id}`);
+    const id = findingOf(c, kept.id).id;
+    expect(findingOf(c, gone.id)).toMatchObject({ id, status: 'reproduced', occurrences: 2 });
+
+    // The instance the second lead came from failed its check: the lead is closed for it.
+    c.store.setStatus(PROJECT, gone.id, 'closed', 'app_unhealthy', c.ctl.clock.now().toISOString());
+    for (let i = 0; i < 2; i++) {
+      c.ctl.findings.followVerdicts();
+      expect(stored(c, gone.id).finding_id).toBeNull();
+      // "Reproduced" was said of the discarded lead only: the finding is what its other lead was judged.
+      expect(c.ctl.findings.get(id)).toMatchObject({ status: 'not_reproduced', occurrences: 1 });
+    }
+    expect(c.ctl.findings.get(id).history.at(-1)?.note).toContain('app instance that failed a check');
+  });
+
   it('a later verdict moves the finding with it; a finding a person has decided on stays where they put it', async () => {
     const engine = new FakeRecordEngine();
     const c = await running(engine);

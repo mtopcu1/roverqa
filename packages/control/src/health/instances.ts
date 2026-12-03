@@ -5,7 +5,9 @@
 //
 // What follows from an unhealthy instance is decided here and nowhere else:
 // - the job is taken off it and goes back to the queue, to start again on a fresh instance;
-// - nothing the job sent from it becomes a lead;
+// - nothing the job sent from it becomes a lead, whenever the lead comes: a lead control already has is closed with
+//   the reason whatever its status (also one a check confirmed), its open check stops and the replay nobody has taken
+//   is cancelled; a lead the checker sends later is stored closed (`leadDiscarded`, asked by engine/leads.ts);
 // - after FRESH_INSTANCES_TO_BLOCK fresh instances in a row failed too, the job ends blocked with the check that failed;
 // - two instances in a row that start on the same screen the project does not know mean the app changed, not the
 //   instance: the second one is healthy.
@@ -22,7 +24,7 @@ import {
   type TerminalJobStatus,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { appHealthKey } from '../engine/facts.js';
+import { appHealthKey, streamInstance } from '../engine/facts.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
@@ -70,12 +72,23 @@ export interface UnhealthyInstance {
 
 export interface InstanceHealthDeps {
   db: Db;
-  store: Pick<RawStore, 'appHealth' | 'job' | 'run' | 'records' | 'leads' | 'projects'>;
+  store: Pick<RawStore, 'appHealth' | 'job' | 'putJob' | 'run' | 'records' | 'leads' | 'project' | 'projects'>;
   clock: Clock;
   log?: Logger;
   /** Fresh instances that may fail in a row. Default FRESH_INSTANCES_TO_BLOCK. */
   freshLimit?: number;
 }
+
+/**
+ * Did the stream come from an app instance that failed a check? A lead triggered by an input of such a stream is no
+ * lead: one that reaches control after the instance failed is closed as it is stored.
+ */
+export function leadDiscarded(db: Db, stream: string): boolean {
+  return one(db, 'SELECT 1 FROM discarded_streams WHERE stream = ?', stream) !== undefined;
+}
+
+/** The statuses a lead of a discarded stream is closed from: every one but a closed lead and one a person set aside. */
+const DISCARDABLE = ['open', 'checking', 'reproduced', 'not_reproduced', 'flaky'] as const;
 
 const isUnhealthy = (c: AppHealth): boolean => c.result.known && c.result.value === 'unhealthy';
 
@@ -121,7 +134,7 @@ export class InstanceHealth {
 
   /** Was the stream made on an instance that failed a check? Nothing of such a stream becomes a lead. */
   discarded(stream: string): boolean {
-    return one(this.d.db, 'SELECT 1 FROM discarded_streams WHERE stream = ?', stream) !== undefined;
+    return leadDiscarded(this.d.db, stream);
   }
 
   /** The times the job was taken off an instance that failed a check, oldest first. */
@@ -200,17 +213,24 @@ export class InstanceHealth {
     return this.d.db.transaction((): AppHealthDecision | null => {
       // A stop is nobody's start check: only a failure found before it (review) is acted on.
       if (status !== 'cancelled') this.judgeStreams(job);
-      let open = this.rows(job.id).find((r) => r.accepted === 0 && r.closed_at === null);
-      if (!open && status === 'blocked' && infra?.service === 'app') open = this.agentFailure(job, infra);
+      // Every failure nobody acted on yet is acted on now: a job that moved may have one for each instance it was on.
+      const opens = this.rows(job.id).filter((r) => r.accepted === 0 && r.closed_at === null);
+      if (!opens.length && status === 'blocked' && infra?.service === 'app') opens.push(this.agentFailure(job, infra));
+      // The job is taken off for the failure of the instance it is on, when that is one of them.
+      const open = opens.find((r) => r.app_instance === appHealthKey(job)) ?? opens[0];
       if (!open) return null;
       const at = this.now();
-      this.d.db.prepare('UPDATE app_health_failures SET closed_at = ? WHERE job_id = ? AND n = ?').run(at, job.id, open.n);
-      this.discard(job, at);
+      for (const r of opens) {
+        this.d.db.prepare('UPDATE app_health_failures SET closed_at = ? WHERE job_id = ? AND n = ?').run(at, job.id, r.n);
+        this.discard(job, r.app_instance, at);
+      }
       // A run being stopped starts nothing again.
       if (job.run_id && this.d.store.run(job.run_id).status === 'stopping') return null;
       const words = CHECK_WORDS[checkOf(open.check_kind)];
       const failures = this.rows(job.id).filter((r) => r.accepted === 0).length;
-      const instance = job.app_instance ? `app instance ${job.app_instance.id}` : 'the app';
+      // The instance that failed, which is not the job's own when the answer is about a try before it moved.
+      const named = /^instance:.*:([^:]+)$/.exec(open.app_instance)?.[1];
+      const instance = named ? `app instance ${named}` : 'the app';
       if (failures - 1 < this.limit() && !this.runBlocked(job)) {
         this.d.log?.('warn', 'an app instance failed a check: its job starts again on a fresh instance', {
           job_id: job.id,
@@ -273,7 +293,8 @@ export class InstanceHealth {
       const answer = s.start_screen;
       if (!answer?.known || answer.value !== 'unrecognised') continue;
       if (one(this.d.db, 'SELECT 1 FROM app_health_failures WHERE stream = ?', s.stream)) continue;
-      const key = appHealthKey(job);
+      // The answer is about the instance the stream was made on, which is not the job's own once the job moved.
+      const key = streamInstance(this.d.store, job, s.stream).key;
       const frame = this.startFrame(s.stream);
       const before = this.rows(job.id).at(-1);
       const same = frame !== null && before?.check_kind === 'start_screen' && before.accepted === 0 && before.start_frame === frame;
@@ -336,11 +357,41 @@ export class InstanceHealth {
     return row;
   }
 
-  /** Everything the job sent so far is from the unhealthy instance: its streams give no leads, and its leads close. */
-  private discard(job: Job, at: string): void {
+  /**
+   * What the job sent from the instance that failed (`failed`, where its checks are kept) is thrown away: those
+   * streams give no leads, and their leads close. A stream the job made on another instance, in a try before this
+   * one, is kept: nothing says that instance was unhealthy. A lead may have come before the check that failed, so it
+   * closes whatever became of it since: being checked, or with a verdict (the verdict stays on its check). Its open
+   * check stops here, in the same transaction, and a replay job no agent has taken is cancelled before the queue is
+   * looked at again; a replay an agent is running ends on its own, and nothing is asked about it any more.
+   */
+  private discard(job: Job, failed: string, at: string): void {
+    const { leads, records } = this.d.store;
     const put = this.d.db.prepare('INSERT OR IGNORE INTO discarded_streams (stream, job_id, at) VALUES (?, ?, ?)');
-    for (const s of this.d.store.records.streamsOfJob(job.id)) put.run(s.stream, job.id, at);
-    for (const lead of this.d.store.leads.list(job.project_id, ['open', 'checking']))
-      if (lead.job_id === job.id) this.d.store.leads.setStatus(job.project_id, lead.lead_id, 'closed', DISCARDED_LEAD_REASON, at);
+    for (const s of records.streamsOfJob(job.id))
+      if (streamInstance(this.d.store, job, s.stream).key === failed) put.run(s.stream, job.id, at);
+    for (const lead of leads.list(job.project_id, DISCARDABLE)) {
+      if (lead.job_id !== job.id) continue;
+      // A lead whose input control does not hold cannot be told from the leads of the failed instance.
+      const from = records.byId('input', lead.lead.trigger.input_id)?.stream ?? null;
+      if (from !== null && !leadDiscarded(this.d.db, from)) continue;
+      leads.setStatus(job.project_id, lead.lead_id, 'closed', DISCARDED_LEAD_REASON, at);
+      for (const check of leads.checksOf(job.project_id, lead.lead_id)) {
+        if (check.state !== 'requested' && check.state !== 'running') continue;
+        leads.stopCheck(check.id, at);
+        for (const plan of leads.plansOf(check.id)) {
+          if (!plan.job_id || plan.job_end) continue;
+          const replay = this.d.store.job(plan.job_id);
+          if (replay.status !== 'queued') continue;
+          this.d.store.putJob({
+            ...replay,
+            status: 'cancelled',
+            ended_at: at,
+            outcome_summary: `the lead is closed (${DISCARDED_LEAD_REASON}): it is not checked`,
+          });
+          leads.endPlanJob(replay.id, at);
+        }
+      }
+    }
   }
 }
