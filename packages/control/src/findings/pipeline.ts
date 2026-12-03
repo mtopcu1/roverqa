@@ -28,6 +28,7 @@ import { findingFromRow } from '../store/findings.js';
 import { all, jobFromRow, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
+import { NOT_OF_LEAD } from './findings.js';
 
 const OPEN = ['queued', 'assigned', 'starting', 'running', 'paused', 'stopping'] as const;
 const OPEN_SQL = `(${OPEN.map((s) => `'${s}'`).join(', ')})`;
@@ -89,7 +90,8 @@ export class PipelineView {
     const ids = new Set(current.keys());
     for (const r of all<{ id: string }>(
       this.d.db,
-      `SELECT id FROM findings WHERE project_id = ? AND status IN ('suspect', 'reproduced', 'repro_queued', 'repro_running')`,
+      `SELECT id FROM findings f WHERE project_id = ? AND status IN ('suspect', 'reproduced', 'repro_queued', 'repro_running')
+         AND ${NOT_OF_LEAD}`,
       projectId,
     ))
       ids.add(r.id);

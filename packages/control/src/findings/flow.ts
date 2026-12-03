@@ -39,7 +39,7 @@ import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { TERMINAL_JOB_SQL } from '../util/job-status.js';
 import { CLUSTER_STATUSES, DEDUPE_TARGET_STATUSES, Dedupe, type DedupeMatch } from './dedupe.js';
-import type { Findings, FindingsFlow } from './findings.js';
+import { type Findings, type FindingsFlow, NOT_OF_LEAD } from './findings.js';
 import { issueContext } from './issue-context.js';
 import { matchKnownLimit } from './known-limits.js';
 import { replayVerdict } from './replay-verdict.js';
@@ -682,7 +682,7 @@ export class FindingsPipeline implements FindingsFlow {
       await each(r.id, 'a stored verdict', () => this.applyVerdict(r.id));
     for (const r of all<Pick<RowOf<'findings'>, 'id' | 'updated_at'>>(
       this.d.db,
-      "SELECT id, updated_at FROM findings WHERE status = 'reproduced'",
+      `SELECT id, updated_at FROM findings f WHERE status = 'reproduced' AND ${NOT_OF_LEAD}`,
     )) {
       if (Date.parse(r.updated_at) > cutoff) continue;
       await each(r.id, 'confirming a reproduced finding', async () => {
@@ -734,7 +734,7 @@ export class FindingsPipeline implements FindingsFlow {
       `SELECT f.id, COALESCE(
            (SELECT MAX(e.at) FROM finding_events e WHERE e.finding_id = f.id AND e.to_status = f.status), f.updated_at
          ) AS since
-         FROM findings f WHERE f.status IN (${RETRYABLE.map(() => '?').join(',')}) ORDER BY since, f.id`,
+         FROM findings f WHERE f.status IN (${RETRYABLE.map(() => '?').join(',')}) AND ${NOT_OF_LEAD} ORDER BY since, f.id`,
       ...RETRYABLE,
     );
     for (const r of rows) {
