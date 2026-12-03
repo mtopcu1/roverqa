@@ -4,7 +4,6 @@
 import {
   type ActVerification,
   type ArrivalChecklist,
-  type AssignmentView,
   BrainConfig,
   type ElementOutcome,
   errorMessage,
@@ -46,7 +45,7 @@ import { MissionCheck } from './mission-check.js';
 import { emptyDescription, type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { actStatus, neverActed, stepResult } from './refused.js';
 import { SessionInputs } from './session-inputs.js';
-import { AssignmentLoop, type Here } from './steering.js';
+import { AssignmentLoop, type AssignmentPort, freeView, type Here, saysForAssignment } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
 import { SuspectFlow, SuspectReporter } from './suspects.js';
 
@@ -69,6 +68,8 @@ export interface ActRunOptions {
   cheapCheck?: { screenId: string; name: string } | null;
   /** Why the act's device actions run, when not because the brain asked (a hop of a known route). */
   cause?: InputCause;
+  /** The brain said, with the act, that it carries out its assignment. */
+  forAssignment?: boolean;
 }
 
 export class StopRequested extends Error {
@@ -91,6 +92,8 @@ export interface SessionContext {
   visionModel: string;
   /** The app instance the session runs on, as control names it. Absent: the session writes no stream of records. */
   appInstance?: string;
+  /** Assignments by element id (steering.ts). Absent: targets come from `steer.assign`, as before. */
+  assignments?: AssignmentPort;
   credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
@@ -198,7 +201,7 @@ export class SessionHost {
         ).possible_duplicate,
       ...(this.inputs.reports ? { reports: this.inputs.reports } : {}),
     });
-    this.steering = new AssignmentLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e));
+    this.steering = new AssignmentLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e), ctx.assignments);
     this.hands = credentialHands(hands, ctx.credentials);
     this.shared = new SharedHands({
       port: this.hands,
@@ -279,7 +282,7 @@ export class SessionHost {
       const args = MCP_TOOLS[name].input.parse(rawArgs ?? {}) as McpToolInput<N>;
       this.toolCalls++;
       try {
-        const out = await this.dispatch(name, args);
+        const out = await this.dispatch(name, args, rawArgs);
         return MCP_TOOLS[name].output.parse(out) as McpToolOutput<N>;
       } finally {
         this.lastToolEnd = Date.now();
@@ -290,12 +293,12 @@ export class SessionHost {
     return p;
   }
 
-  private async dispatch(name: McpToolName, args: unknown): Promise<unknown> {
+  private async dispatch(name: McpToolName, args: unknown, raw: unknown): Promise<unknown> {
     switch (name) {
       case 'look':
         return this.look();
       case 'act':
-        return this.act((args as McpToolInput<'act'>).instruction);
+        return this.act((args as McpToolInput<'act'>).instruction, 'act', null, { forAssignment: saysForAssignment(raw) });
       case 'scroll': {
         const a = args as McpToolInput<'scroll'>;
         return this.scroll(a.direction, a.amount);
@@ -563,7 +566,8 @@ export class SessionHost {
     if (admitted.loginCheck) this.steps.usage(draft, 'symptom_check', admitted.loginCheck.tokens, admitted.loginCheck.ms);
     const before = await this.actPipeline.before();
     const browser = tool === 'act' ? this.browserActionFor(instruction) : null;
-    const said = { thought: this.brainThought, ...(run.cause ? { cause: run.cause } : {}) };
+    const declared = tool === 'act' && run.forAssignment === true;
+    const said = { thought: this.brainThought, ...(run.cause ? { cause: run.cause } : {}), ...this.steering.ids(declared) };
     const r = await this.actPipeline.run(draft, { instruction, browser, replay: run.replay ?? null, ...said }, before);
     this.steps.saw(r.after);
     const landing = await this.land(draft, r, tool, predictedScreenId, run.cheapCheck ?? null);
@@ -618,6 +622,7 @@ export class SessionHost {
         { ...this.here(), screenId: prevObs?.location.screen_id ?? null },
         tried,
         r.outcome.status !== 'failed' && !r.outcome.infra,
+        { declared, inputIds: r.inputIds },
       );
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
     // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
@@ -1064,7 +1069,7 @@ export class SessionHost {
       if (view) view.status = 'pending';
       return {
         skipped,
-        assignment: view ?? this.freeView(),
+        assignment: view ?? freeView(),
         route: { outcome: there.outcome, steps_total: there.steps_total, failed_at_step: there.failed_at_step },
         screen: there.screen,
         checklist: await this.checklist(),
@@ -1080,18 +1085,7 @@ export class SessionHost {
     } else if (t) route = { outcome: 'already_there', steps_total: 0, failed_at_step: null };
     const screen = await this.currentView();
     const checklist = await this.checklist();
-    return { skipped, assignment: this.steering.view() ?? this.freeView(), route, screen, checklist };
-  }
-
-  private freeView(): AssignmentView {
-    return {
-      kind: 'free',
-      status: 'new',
-      screen_id: null,
-      screen_name: null,
-      element: null,
-      reason: 'Control is unreachable: no assignment right now; keep exploring.',
-    };
+    return { skipped, assignment: this.steering.view() ?? freeView(), route, screen, checklist };
   }
 
   /** Arrival checklist for the current screen (spec §21.6), after the hover pre-check of unsure candidates. */

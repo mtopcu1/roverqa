@@ -5,12 +5,15 @@ import {
   type ActVerification,
   type AssignmentId,
   DEFAULT_TIMEOUTS,
+  type ElementId,
   GRACE_CHECK_MS,
   type InputId,
+  type Known,
   type McpToolOutput,
   type ResponseTiming,
   type SubStep,
   type Timeouts,
+  unknown,
 } from '@roverqa/shared';
 import { type ChangeClass, classifyChange, type PixelDiff, pixelDiff } from '../explore/diff.js';
 import { type Expectation, noReactionNote, responseNote, secondClickNote, verifyAct } from '../explore/verify.js';
@@ -29,7 +32,7 @@ import {
   SharedHands,
   secondClickTarget,
 } from '../hands/index.js';
-import { type InputCause, type InputRecorder, noneWithin, reactedAfter } from '../hands/inputs.js';
+import { type InputCause, type InputDraft, type InputRecorder, noneWithin, reactedAfter } from '../hands/inputs.js';
 import { matchInputs, planTries, type RetryTry, type TryPlan } from '../hands/tries.js';
 import { imageRefFor, padRect, perceptualHash } from '../image/png.js';
 import type { CredentialHands } from '../masking/index.js';
@@ -45,6 +48,17 @@ export type ActTimeouts = Pick<Timeouts, 'act_ms' | 'settle_ms'> & Partial<Pick<
 /** A stored screenshot and how long taking it took. */
 export interface CapturedShot extends Shot {
   ms: number;
+}
+
+/**
+ * The element of an assignment on the inputs of one try of the act made for it. Only an input on a place of the screen
+ * can be on an element. The try's one such input was on it; of several, the agent cannot tell which one was, and says so.
+ */
+function onElement(drafts: InputDraft[], id: Known<ElementId> | undefined): InputDraft[] {
+  const placed = drafts.filter((d) => d.point != null).length;
+  if (id === undefined || placed === 0) return drafts;
+  const elementId = placed === 1 ? id : unknown('ambiguous', `the act made ${placed} inputs on places of the screen for one element`);
+  return drafts.map((d) => (d.point != null ? { ...d, elementId } : d));
 }
 
 /** What the pipeline needs from the session host: the browser, the vision endpoint, and its step bookkeeping. */
@@ -87,6 +101,8 @@ export interface ActRequest {
   thought?: string | null;
   /** The assignment this act carries out, when the brain said so: copied onto the act record. */
   assignmentId?: AssignmentId | null;
+  /** The element of that assignment, as control named it: copied onto the inputs the act makes for it. */
+  elementId?: Known<ElementId>;
   /** Why the act's device actions run (default: the brain decided). A retry of the hands names the input it repeats. */
   cause?: InputCause;
 }
@@ -531,7 +547,7 @@ export class ActPipeline {
         cause: () => own,
       };
       let repeated: InputId | null = null;
-      for (const d of tryInputs(t, rules)) repeated = act.input(d) ?? repeated;
+      for (const d of onElement(tryInputs(t, rules), req.elementId)) repeated = act.input(d) ?? repeated;
       if (repeated) cause = { type: 'retry_of', input: repeated, reason: first.reason };
     }
     const t: TryRun = {
@@ -547,7 +563,7 @@ export class ActPipeline {
       watchedMs: Math.max(settle.settledMs, r.afterAt - r.zero),
       cause: () => cause,
     };
-    for (const d of tryInputs(t, rules)) act.input(d);
+    for (const d of onElement(tryInputs(t, rules), req.elementId)) act.input(d);
     act.close();
     return act.inputIds;
   }
