@@ -41,6 +41,8 @@ const CHECK_WORDS = { reachable: 'reachable', start_screen: 'start screen' } as 
 const ACTIVE_SQL = "('assigned', 'starting', 'running', 'paused')";
 
 type Check = AppHealth['check'];
+/** The check a stored failure names. */
+const checkOf = (kind: string): Check => (kind === 'start_screen' ? 'start_screen' : 'reachable');
 type FailureRow = RowOf<'app_health_failures'>;
 
 /** What to do with a job whose app instance failed a check, instead of ending it as its agent said. */
@@ -126,7 +128,7 @@ export class InstanceHealth {
   failuresOf(jobId: string): { n: number; check: Check; detail: string; app_instance: string; accepted: boolean }[] {
     return this.rows(jobId).map((r) => ({
       n: r.n,
-      check: r.check_kind as Check,
+      check: checkOf(r.check_kind),
       detail: r.detail,
       app_instance: r.app_instance,
       accepted: r.accepted === 1,
@@ -182,7 +184,7 @@ export class InstanceHealth {
       const job = this.d.store.job(job_id);
       const open = this.judgeStreams(job);
       if (open)
-        stop.push({ jobId: job.id, reason: `the app instance failed its ${CHECK_WORDS[open.check_kind as Check]} check: ${open.detail}` });
+        stop.push({ jobId: job.id, reason: `the app instance failed its ${CHECK_WORDS[checkOf(open.check_kind)]} check: ${open.detail}` });
     }
     return stop;
   }
@@ -206,7 +208,7 @@ export class InstanceHealth {
       this.discard(job, at);
       // A run being stopped starts nothing again.
       if (job.run_id && this.d.store.run(job.run_id).status === 'stopping') return null;
-      const words = CHECK_WORDS[open.check_kind as Check];
+      const words = CHECK_WORDS[checkOf(open.check_kind)];
       const failures = this.rows(job.id).filter((r) => r.accepted === 0).length;
       const instance = job.app_instance ? `app instance ${job.app_instance.id}` : 'the app';
       if (failures - 1 < this.limit() && !this.runBlocked(job)) {

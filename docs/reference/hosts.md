@@ -236,7 +236,7 @@ Before the fresh start of a job's first session, the agent loads the app's URL (
 | `instance <ID> failed its start screen check` | Open the app as a new session sees it. A blank page means the app did not start; an unknown start screen means the app or its data changed. The row clears with the next healthy check of that instance. |
 | `the last report, from <HOST>, is N min old` | That host stopped checking: it is offline, or its supervisor restarted. See **Settings → Agents & hosts**. |
 
-`<HOST>`, `<HOST_A>` and `<HOST_B>` are host names from **Settings → Agents & hosts**; `<URL>` is the app's URL from the row; `<ID>` is the instance id from **Settings → App instances**.
+`<HOST>`, `<HOST_A>` and `<HOST_B>` are host names from **Settings → Agents & hosts**; `<URL>` is the app's URL from the row; `<ID>` is the instance id from **Settings → Target app → App instances**.
 
 ## Supervisor environment
 
