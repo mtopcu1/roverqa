@@ -54,6 +54,20 @@ export interface TableRows {
     last_used_at: string | null;
     revoked_at: string | null;
   };
+  app_health_failures: {
+    job_id: string;
+    n: number;
+    project_id: string;
+    run_id: string | null;
+    app_instance: string;
+    check_kind: string;
+    detail: string;
+    stream: string | null;
+    start_frame: string | null;
+    accepted: number;
+    at: string;
+    closed_at: string | null;
+  };
   app_instance_health: {
     app_instance: string;
     check_kind: string;
@@ -130,6 +144,11 @@ export interface TableRows {
     started_at: string;
     finished_at: string | null;
     map_version: number;
+  };
+  discarded_streams: {
+    stream: string;
+    job_id: string;
+    at: string;
   };
   edge_breaks: {
     id: string;

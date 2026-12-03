@@ -487,6 +487,7 @@ export class Control {
       warmPools: () => this.hostHub.warmPools.of(this.hosts.list()),
       holds: this.runs.holds,
       apps: this.appHealth,
+      instances: this.appInstances.health,
     };
   }
 

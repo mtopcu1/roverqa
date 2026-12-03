@@ -29,6 +29,7 @@ import { assignmentRefs } from '../credentials/outbox.js';
 import type { SecretStore } from '../credentials/store.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
+import type { AppHealthDecision } from '../health/instances.js';
 import type { MapProvider } from '../map/provider.js';
 import type { SettingsStore } from '../settings.js';
 import type { RawStore } from '../store/raw.js';
@@ -67,8 +68,10 @@ export interface InstanceAllocator {
   pick(job: Job): JobAppInstance | null | false;
   /** JobAssignment.app for an assigned job. */
   assignmentApp(job: Job): AppAssignment | null;
-  /** Fail jobs of lost agents that hold an instance. */
-  sweep(): void;
+  /** Fail jobs of lost agents that hold an instance. Returns the jobs to stop: their instance failed a health check. */
+  sweep(): { jobId: string; reason: string }[];
+  /** An agent said how its job ended: what follows instead on an unhealthy instance (health/instances.ts), or null. */
+  ended(job: Job, status: TerminalJobStatus, infra: InfraError | null): AppHealthDecision | null;
 }
 export type { DurableControlType };
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
@@ -342,7 +345,7 @@ export class Runs {
 
   private pass(): void {
     this.caps?.evaluate();
-    this.instances?.sweep();
+    for (const s of this.instances?.sweep() ?? []) this.stopJob(this.store.job(s.jobId), s.reason);
     this.assignQueued();
     this.enforceTimeouts();
   }
@@ -764,7 +767,10 @@ export class Runs {
       // Keep control's own reason for a stop (a repro deadline) and add what the agent said.
       const note = job.status === 'stopping' && job.outcome_summary?.startsWith(REPRO_TIMEOUT_NOTE) ? job.outcome_summary : null;
       const summary = note ? `${note}${detail ? ` (${detail})` : ''}` : detail;
-      this.endJob(job, status, summary, infra);
+      const app = this.instances?.ended(job, status, infra) ?? null;
+      if (app?.type === 'again') this.requeue(job, agentId, app.why, 'online');
+      else if (app) this.endJob(notEnded(job), 'blocked', app.summary, app.infra);
+      else this.endJob(job, status, summary, infra);
       this.tick();
       return;
     }
