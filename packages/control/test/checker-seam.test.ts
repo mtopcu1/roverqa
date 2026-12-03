@@ -40,8 +40,11 @@ async function startRun(c: Pick<ReturnType<typeof testControl>, 'call'>): Promis
   return res.body;
 }
 
-/** A built-in checker that counts every question it is asked and answers each with a known value. */
-function countingBuiltin() {
+/**
+ * A built-in checker that counts every question it is asked and answers each with a known value. Given a control,
+ * it takes the place of the answers of the built-in checker that control has behind its seam.
+ */
+function countingBuiltin(ctl?: ReturnType<typeof testControl>['ctl']) {
   let calls = 0;
   const said = <T>(value: T) => {
     calls++;
@@ -57,6 +60,12 @@ function countingBuiltin() {
       verdict: () => said(verdict('reproduced', ['violated', 'violated'])),
     },
   };
+  if (ctl) {
+    const real = ctl.checkers.of('builtin');
+    Object.assign(real.map, adapter.map);
+    Object.assign(real.targets, adapter.targets);
+    Object.assign(real.leads, adapter.leads);
+  }
   return { adapter, calls: () => calls };
 }
 
@@ -78,8 +87,7 @@ describe('one checker per run', () => {
     engine.plans.set('lead:1', plan());
     engine.targets.set(PROJECT, { known: true, value: [target()], confidence: 1, source: 'map' });
     const c = setup(engine);
-    const builtin = countingBuiltin();
-    c.ctl.checkers.register(builtin.adapter);
+    const builtin = countingBuiltin(c.ctl);
 
     const run = await startRun(c);
     expect(run.checker).toBe('engine');
@@ -124,8 +132,7 @@ describe('one checker per run', () => {
     const engine = new FakeRecordEngine();
     engine.v1.versions = [1];
     const c = setup(engine);
-    const builtin = countingBuiltin();
-    c.ctl.checkers.register(builtin.adapter);
+    const builtin = countingBuiltin(c.ctl);
     const run = await startRun(c);
     expect(run.checker).toBe('builtin');
     // The engine learns the records contract later: the run that started without it stays where it started.
@@ -199,8 +206,16 @@ describe('one checker per run', () => {
     const c = setup(engine);
     const run = await startRun(c);
     expect(run.checker).toBe('builtin');
-    expect(c.ctl.checkers.has('builtin')).toBe(false);
-    for (const answer of await askEverything(c.ctl.checkers.forRun(run.id), 'job_seam0001'))
+    // Control has both checkers behind its seam. A seam with the engine adapter alone has nobody to ask for this run.
+    expect(c.ctl.checkers.has('builtin')).toBe(true);
+    const checkers = new Checkers({
+      refresh: () => Promise.resolve(),
+      store: c.ctl.store,
+      choose: () => 'builtin',
+    });
+    checkers.register(new EngineChecker(c.ctl.checkerHost.engineCalls));
+    expect(checkers.has('builtin')).toBe(false);
+    for (const answer of await askEverything(checkers.forRun(run.id), 'job_seam0001'))
       expect(answer).toMatchObject({ known: false, reason: 'not_applicable' });
     expect(engine.calls).toEqual([]);
   });
@@ -231,8 +246,7 @@ describe('one checker per run', () => {
     const engine = new FakeRecordEngine();
     engine.plans.set('lead:1', plan());
     const c = setup(engine);
-    const builtin = countingBuiltin();
-    c.ctl.checkers.register(builtin.adapter);
+    const builtin = countingBuiltin(c.ctl);
     const at = c.clock.now().toISOString();
     c.ctl.store.leads.put(lead(), { project_id: PROJECT, checker: 'engine', run_id: null, job_id: null }, at);
     c.ctl.store.leads.put(

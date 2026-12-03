@@ -191,7 +191,8 @@ describe('findings flow', () => {
     await waitFinding(s.finding_id, 'repro_queued');
     await finishJob(jobId);
 
-    const plan = await playRepro(['reproduced', 'not_reproduced', 'reproduced']);
+    // Two attempts showed it and none reached the trigger without it: confirmed.
+    const plan = await playRepro(['reproduced', 'path_failed', 'reproduced']);
     // The plan replays the recorded act steps (exact actions) from the fresh start; the last is the trigger.
     const r = plan.repro!;
     expect(r.attempts).toBe(3);
@@ -215,7 +216,9 @@ describe('findings flow', () => {
     expect(confirmed.history.at(-1)!.note).toBe(
       'auto-file skipped: auto-file is off for this project (Settings → GitHub & issues); use Create GitHub issue',
     );
-    expect(confirmed.history.find((h) => h.to === 'reproduced')!.note).toBe('the full recorded path: 2/3 attempts reproduced');
+    expect(confirmed.history.find((h) => h.to === 'reproduced')!.note).toBe(
+      'the full recorded path: 2/3 attempts reproduced, 1 did not reach the trigger',
+    );
     expect(gh.calls).toHaveLength(0); // auto_file is off
 
     const filed = await api('POST', `/api/v1/findings/${s.finding_id}/actions`, { action: 'file_issue', note: null });

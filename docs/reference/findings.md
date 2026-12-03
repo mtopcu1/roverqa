@@ -13,10 +13,10 @@ flowchart LR
   KL -- no --> D1{"Same bug as a<br/>known cluster?"}
   D1 -- yes --> Dup["duplicate:<br/>a sighting of the cluster"]
   D1 -- no --> V["Verification:<br/>layer 1 → 2 → 3 → full path,<br/>3 attempts each, fresh app"]
-  V -- "≥ 2/3 reached + seen" --> D2{Duplicate?}
-  V -- "some, fewer" --> F[flaky]
-  V -- "reached, never seen" --> NR[not_reproduced]
-  V -- "never reached the trigger" --> I["inconclusive<br/>+ reason, retried"]
+  V -- "≥ 2 seen, none not seen" --> D2{Duplicate?}
+  V -- "seen and not seen" --> F[flaky]
+  V -- "≥ 2 not seen, none seen" --> NR[not_reproduced]
+  V -- "too few reached the trigger" --> I["inconclusive<br/>+ reason, retried"]
   D2 -- yes --> Dup
   D2 -- no --> C[confirmed]
   C -- "Create GitHub issue / auto-file" --> Filed["filed:<br/>evidence branch + issue"]
@@ -107,7 +107,7 @@ flowchart LR
 | Trigger | Carries `from_screen`: the screen it was done on. The agent checks it before the trigger; a different screen ends the attempt as `inconclusive` ("route ended on the wrong screen"). Layer 1 routes to this screen. |
 | No route | Layer 1 is `skipped` with "layer 1 not possible: no route: …", then layer 2 (or the full path) runs |
 | Counting | Only attempts that reached the trigger count (`reproduced`, `not_reproduced`). `error`, `path_failed` and `inconclusive` say nothing about the bug. |
-| Verdict | ≥ `repro_confirm_min` (2) reproduced → `reproduced`; fewer → the next layer; after the full path: some reproduced → `flaky`, reached but never seen → `not_reproduced`, never reached → `inconclusive` with the most common reason |
+| Verdict | The same count for both sides. ≥ `repro_confirm_min` (2) reproduced and none without the symptom → `reproduced`; anything else → the next layer. After the full path, over all attempts: some with and some without the symptom → `flaky`; ≥ `repro_confirm_min` without it and none with it → `not_reproduced`; fewer on one side alone, or none that reached the trigger → `inconclusive` with the reason |
 | Lost jobs | A crashed or stopped job is `inconclusive` ("no attempt finished (the repro jobs were lost)"), never `not_reproduced` |
 | Lost agent, rejection | Two different cases (`control/src/runs/runs.ts`). An agent that disappears while it holds the job (host offline, container gone, agent restarted) is an executor loss: the job is requeued ("lost its agent N times: …; waiting to start again") and fails after 3 losses (`EXECUTOR_LOSSES_TO_FAIL`). An agent that refuses the job is a rejection: the job waits for another agent ("rejected by N agents: …; waiting for another agent") and fails once 3 different agents rejected it (`REJECTIONS_TO_FAIL`). An analysis job fails at the first rejection |
 | Deadline | A repro job is stopped 60 min after it started (`repro timed out after 60 min`). Its layer counts it like a lost job: `inconclusive`, retried later |

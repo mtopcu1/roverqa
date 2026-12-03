@@ -171,7 +171,12 @@ describe('verdicts and marks', () => {
   it.each([
     // [outcomes, need, status, finished attempts, reproduced, reached, verified]
     [['reproduced', 'reproduced', 'reproduced'], 2, 'reproduced', 3, 3, 3, true],
-    [['reproduced', 'not_reproduced', 'reproduced'], 2, 'reproduced', 3, 2, 3, false],
+    // The same rule for both sides: an attempt without the symptom keeps two with it from confirming,
+    [['reproduced', 'not_reproduced', 'reproduced'], 2, 'partial', 3, 2, 3, false],
+    // and one attempt without the symptom is as little a verdict as one with it.
+    [['not_reproduced', 'path_failed', 'inconclusive'], 2, 'inconclusive', 3, 0, 1, false],
+    [['reproduced', 'path_failed', 'inconclusive'], 2, 'partial', 3, 1, 1, false],
+    [['not_reproduced'], 1, 'not_reproduced', 1, 0, 1, false],
     [['reproduced', 'not_reproduced', 'not_reproduced'], 2, 'partial', 3, 1, 3, false],
     [['reproduced', 'error', 'reproduced'], 2, 'reproduced', 2, 2, 2, true],
     [['reproduced', 'inconclusive', 'reproduced'], 2, 'reproduced', 3, 2, 2, true],
