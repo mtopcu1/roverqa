@@ -1,11 +1,11 @@
 // Memory starts from zero (memory/reset.ts, migration 0047): at the switch to records, per project, control's mirrors
 // of what the engine holds are emptied, the open leads are closed as "rebuilt", control's own map and steering picks
 // stay as the archive of runs with the built-in checker, and the findings with their history are not touched.
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type Db, MIGRATIONS_DIR, migrate, openDb } from '../src/db/migrate.js';
-import { Memory } from '../src/memory/memory.js';
 import { memoryReset, REBUILT, resetProject, startFromZero } from '../src/memory/reset.js';
 import { seedFixtures } from '../src/seed.js';
 import { all, one } from '../src/store/rows.js';
@@ -24,6 +24,9 @@ afterEach(() => {
   t?.close();
   t = null;
 });
+
+/** For a database without a control over it: no job is waiting there. */
+const NO_JOBS = { cancel: () => null };
 
 const count = (db: Db, table: string, projectId = PROJECT): number =>
   one<{ n: number }>(db, `SELECT COUNT(*) AS n FROM ${table} WHERE project_id = ?`, projectId)?.n ?? 0;
@@ -125,7 +128,7 @@ describe('memory starts from zero', () => {
     expect(before.reports).toHaveLength(1);
 
     ctl.db.prepare("INSERT INTO memory_resets (project_id, state) VALUES (?, 'pending')").run(PROJECT);
-    const done = startFromZero(ctl.db, new ManualClock(AT));
+    const done = startFromZero(ctl.db, new ManualClock(AT), ctl.jobs);
 
     expect(done.map((d) => d.project_id)).toEqual([PROJECT]);
     expect(read()).toEqual(before);
@@ -137,7 +140,7 @@ describe('memory starts from zero', () => {
   it("empties control's mirrors of engine truth for the project", async () => {
     const ctl = await seeded();
     fillMirrors(ctl);
-    const counts = resetProject(ctl.db, PROJECT, AT);
+    const counts = resetProject(ctl.db, PROJECT, AT, ctl.jobs);
     for (const table of [
       'engine_screens',
       'engine_screen_ids',
@@ -158,7 +161,7 @@ describe('memory starts from zero', () => {
   it('closes the open leads as "rebuilt" and leaves a lead with a verdict or a dismissal as it is', async () => {
     const ctl = await seeded();
     fillMirrors(ctl);
-    const counts = resetProject(ctl.db, PROJECT, AT);
+    const counts = resetProject(ctl.db, PROJECT, AT, ctl.jobs);
     const status = (s: string) => {
       const l = ctl.store.leads.get(PROJECT, `lead-${s}-${PROJECT}`);
       return [l?.status, l?.status_reason];
@@ -191,7 +194,7 @@ describe('memory starts from zero', () => {
       verifications: all(ctl.db, 'SELECT * FROM engine_verifications WHERE project_id = ? ORDER BY finding_id', PROJECT),
     });
     const before = stored();
-    const counts = resetProject(ctl.db, PROJECT, AT);
+    const counts = resetProject(ctl.db, PROJECT, AT, ctl.jobs);
     expect(stored()).toEqual(before);
     expect(counts.closed).toEqual({ lead_checks: expect.any(Number), leads: expect.any(Number) });
     expect(counts.kept).toMatchObject({ engine_leads: before.leads.length, engine_verifications: before.verifications.length });
@@ -210,7 +213,7 @@ describe('memory starts from zero', () => {
     expect(before.screens).toBeGreaterThan(0);
     expect(before.picks).toBeGreaterThan(0);
     const screens = rows(ctl.db, 'screens', 'id');
-    const counts = resetProject(ctl.db, PROJECT, AT);
+    const counts = resetProject(ctl.db, PROJECT, AT, ctl.jobs);
     expect(Object.fromEntries(own.map((table) => [table, count(ctl.db, table)]))).toEqual(before);
     expect(rows(ctl.db, 'screens', 'id')).toEqual(screens);
     expect(counts.kept).toMatchObject({ screens: before.screens, transitions: before.transitions, picks: before.picks });
@@ -221,7 +224,7 @@ describe('memory starts from zero', () => {
     ctl.store.putProject({ ...fixtures().project, id: OTHER, name: 'Other' });
     fillMirrors(ctl);
     fillMirrors(ctl, OTHER);
-    resetProject(ctl.db, PROJECT, AT);
+    resetProject(ctl.db, PROJECT, AT, ctl.jobs);
     for (const table of ['engine_screens', 'engine_map_state', 'map_snapshots', 'lead_cursors', 'engine_fact_outbox'])
       expect(count(ctl.db, table, OTHER), table).toBe(1);
     expect(ctl.store.leads.get(OTHER, `lead-open-${OTHER}`)?.status).toBe('open');
@@ -235,8 +238,8 @@ describe('memory starts from zero', () => {
     ctl.db.prepare("INSERT INTO memory_resets (project_id, state) VALUES (?, 'pending')").run(PROJECT);
     expect(memoryReset(ctl.db, PROJECT)).toEqual({ project_id: PROJECT, state: 'pending', at: null, counts: null });
 
-    // Memory is what control builds at every start: building it does the reset.
-    new Memory(ctl.db, new ManualClock(AT), ctl.embedder, ctl.map, ctl.settings);
+    // What control does at every start (the next test builds one over a marked project).
+    startFromZero(ctl.db, new ManualClock(AT), ctl.jobs);
     const done = memoryReset(ctl.db, PROJECT);
     expect(done).toMatchObject({ state: 'done', at: AT });
     expect(done?.counts?.closed.leads).toBe(2);
@@ -244,18 +247,36 @@ describe('memory starts from zero', () => {
     const from = { project_id: PROJECT, checker: 'engine' as const, run_id: null, job_id: null };
     ctl.store.leads.put(lead({ id: 'lead-after', key: 'key-after' }), from, AT);
     ctl.store.leads.setCursor(PROJECT, 'engine', 'c1', AT);
-    expect(startFromZero(ctl.db, new ManualClock('2026-12-02T10:00:00.000Z'))).toEqual([]);
-    new Memory(ctl.db, new ManualClock('2026-12-02T10:00:00.000Z'), ctl.embedder, ctl.map, ctl.settings);
+    expect(startFromZero(ctl.db, new ManualClock('2026-12-02T10:00:00.000Z'), ctl.jobs)).toEqual([]);
     expect(ctl.store.leads.get(PROJECT, 'lead-after')?.status).toBe('open');
     expect(count(ctl.db, 'lead_cursors')).toBe(1);
     expect(memoryReset(ctl.db, PROJECT)).toEqual(done);
+  });
+
+  it('control does the reset of a marked project when it is built, before it serves anything', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rq-memory-reset-'));
+    try {
+      const opts = { dbPath: join(dir, 'control.db'), encryptionKey: 'a'.repeat(64) };
+      const first = testControl({ clock: new ManualClock(BEFORE), ...opts });
+      await seedFixtures(first.ctl, fixtures());
+      fillMirrors(first.ctl);
+      first.ctl.db.prepare("INSERT INTO memory_resets (project_id, state) VALUES (?, 'pending')").run(PROJECT);
+      first.ctl.db.close();
+
+      t = testControl({ clock: new ManualClock(AT), ...opts });
+      expect(memoryReset(t.ctl.db, PROJECT)).toMatchObject({ state: 'done', at: AT });
+      expect(count(t.ctl.db, 'engine_screens')).toBe(0);
+      expect(t.ctl.store.leads.get(PROJECT, `lead-open-${PROJECT}`)?.status).toBe('closed');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('a failure half way changes nothing', async () => {
     const ctl = await seeded();
     fillMirrors(ctl);
     ctl.db.exec("CREATE TRIGGER fail_reset BEFORE INSERT ON memory_resets BEGIN SELECT RAISE(ABORT, 'no'); END");
-    expect(() => resetProject(ctl.db, PROJECT, AT)).toThrow('no');
+    expect(() => resetProject(ctl.db, PROJECT, AT, ctl.jobs)).toThrow('no');
     expect(count(ctl.db, 'engine_screens')).toBe(1);
     expect(ctl.store.leads.get(PROJECT, `lead-open-${PROJECT}`)?.status).toBe('open');
   });
@@ -278,13 +299,13 @@ describe('the migration marks the projects of before the switch', () => {
     db.prepare("INSERT INTO projects (id, name, config_json, created_at) VALUES ('prj_new', 'New', '{}', ?)").run(AT);
     expect(memoryReset(db, 'prj_old')).toEqual({ project_id: 'prj_old', state: 'pending', at: null, counts: null });
     expect(memoryReset(db, 'prj_new')).toBeNull();
-    expect(startFromZero(db, new ManualClock(AT)).map((d) => d.project_id)).toEqual(['prj_old']);
+    expect(startFromZero(db, new ManualClock(AT), NO_JOBS).map((d) => d.project_id)).toEqual(['prj_old']);
     expect(memoryReset(db, 'prj_old')?.state).toBe('done');
   });
 
   it('a fresh install has nothing to reset', () => {
     const db = openDb(':memory:');
     migrate(db);
-    expect(startFromZero(db, new ManualClock(AT))).toEqual([]);
+    expect(startFromZero(db, new ManualClock(AT), NO_JOBS)).toEqual([]);
   });
 });

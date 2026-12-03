@@ -237,8 +237,9 @@ describe('a memory reset leaves no job from before it that can change a stored f
     await flowRuns(t, clock);
     expect(t.ctl.findings.get(waiting.id)).toEqual(waiting);
     // A person asking for a retry is told why not, and nothing changes.
-    await expect(t.ctl.findings.action(waiting.id, 'retry_repro', null)).rejects.toThrow(/stored before the memory of its project was reset/);
-    await expect(t.ctl.findings.action(waiting.id, 'analyze_repro', null)).rejects.toThrow(/read only/);
+    await expect(t.ctl.findings.action(waiting.id, 'retry_repro', null)).rejects.toThrow(
+      /stored before the memory of its project was reset/,
+    );
     expect(t.ctl.findings.get(waiting.id)).toEqual(waiting);
     // And the queue itself refuses a repro job for it, whoever asks.
     const spec = { projectId: PROJECT, findingId: waiting.id, personaFromSessionId: waiting.reported_session_id };

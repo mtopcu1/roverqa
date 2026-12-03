@@ -164,7 +164,7 @@ describe('RunsJobQueue: the default queue', () => {
     const t = control(clock);
     const f = await queuedFinding(t, clock);
     let ticks = 0;
-    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => ticks++ });
+    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => ticks++, recall: () => {} });
     const events: LiveEvent[] = [];
     t.ctl.bus.subscribe(f.project_id, (e) => events.push(e));
     const later: (() => void)[] = [];
@@ -189,16 +189,16 @@ describe('RunsJobQueue: the default queue', () => {
     const f = await queuedFinding(t, clock);
     const reporting = t.ctl.store.job(t.ctl.store.session(f.reported_session_id).job_id);
     t.ctl.db.prepare('UPDATE jobs SET persona_id = ? WHERE id = ?').run('persona_gone', reporting.id);
-    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => {} });
+    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => {}, recall: () => {} });
     const job = q.enqueue({ projectId: f.project_id, findingId: f.id, personaFromSessionId: f.reported_session_id });
     expect(job.persona_id).toBe(t.ctl.store.project(f.project_id).personas[0]!.id);
   });
 
-  it('cancels only a queued job; a running or missing one is left alone', async () => {
+  it('cancels only a job that has not started; a running or missing one is left alone', async () => {
     const clock = new ManualClock('2026-11-24T10:00:00.000Z');
     const t = control(clock);
     const f = await queuedFinding(t, clock);
-    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => {} });
+    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => {}, recall: () => {} });
     const spec = { projectId: f.project_id, findingId: f.id, personaFromSessionId: f.reported_session_id };
     const queued = q.enqueue(spec);
     const running = q.enqueue(spec);
@@ -216,7 +216,7 @@ describe('RunsJobQueue: the default queue', () => {
     const clock = new ManualClock('2026-11-24T10:00:00.000Z');
     const t = control(clock);
     const f = await queuedFinding(t, clock);
-    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => {} });
+    const q = new RunsJobQueue({ db: t.ctl.db, store: t.ctl.store, bus: t.ctl.bus, clock, tick: () => {}, recall: () => {} });
     const seen: string[] = [];
     const off = q.onReproJob(f.project_id, (j) => seen.push(`${j.id}:${j.status}`));
     const job = q.enqueue({ projectId: f.project_id, findingId: f.id, personaFromSessionId: f.reported_session_id });

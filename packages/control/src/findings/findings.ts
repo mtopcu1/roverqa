@@ -24,6 +24,7 @@ import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import { DISCARDED_LEAD_REASON } from '../health/instances.js';
 import type { MapLookups } from '../map/provider.js';
+import { keptFromBefore, keptReadOnly } from '../memory/reset.js';
 import { findingFromRow } from '../store/findings.js';
 import type { StoredLead, StoredLeadCheck } from '../store/leads.js';
 import { all, json, one, type RowOf } from '../store/rows.js';
@@ -453,6 +454,9 @@ export class Findings {
         'conflict',
         `finding ${id} is ${cur.status}; ${action} needs one of: ${FINDING_USER_ACTION_FROM[action].join(', ')}`,
       );
+    // Each of these asks for repro jobs: none for a finding kept from before the memory reset (it is read only).
+    if ((action === 'retry_repro' || action === 'unmerge' || action === 'analyze_repro') && keptFromBefore(this.db, id))
+      throw new ControlError('conflict', keptReadOnly(id));
     if (action === 'retry_repro' && this.ofLead(id))
       throw new ControlError('conflict', `finding ${id} follows the verdict of its lead: to retry, ask for a check of its lead`);
     if (action === 'unmerge') {

@@ -60,6 +60,7 @@ import { MapEngine } from './map/engine.js';
 import { DefaultMapProvider, type MapProvider, type MapProviderFactory } from './map/provider.js';
 import type { VisualPool } from './map/visual-pool.js';
 import { Memory } from './memory/memory.js';
+import { startFromZero } from './memory/reset.js';
 import { RunMetricsStore } from './metrics/run-metrics.js';
 import { AppInstances } from './runs/app-instances.js';
 import { RunsJobQueue } from './runs/job-queue.js';
@@ -160,6 +161,8 @@ export class Control {
   readonly mapMaintenanceOnStart: boolean;
   readonly findings: Findings;
   readonly findingsFlow: FindingsPipeline;
+  /** The queue of the repro jobs (runs/job-queue.ts). */
+  readonly jobs: RunsJobQueue;
   /** Running and queued work grouped by finding, priority moves, `pipeline.updated` (findings/pipeline.ts). */
   readonly pipeline: PipelineView;
   /** GitHub credentials per project: app installation token, else PAT (github/token.ts). */
@@ -318,20 +321,8 @@ export class Control {
       publicUrl: () => this.config.public_url,
       report: (f) => this.findingsFlow.report(f),
     });
-    this.findingsFlow = new FindingsPipeline({
-      db: this.db,
-      clock: this.clock,
-      bus: this.bus,
-      store: this.store,
-      findings: this.findings,
-      map: this.mapProvider,
-      embedder: this.embedder,
-      policy: () => this.settings.get().findings,
-      filer: this.issueFiler(),
-      jobs: new RunsJobQueue({ db: this.db, store: this.store, bus: this.bus, clock: this.clock, tick: () => this.runs.tick() }),
-      engine: opts.verificationEngine,
-      log: this.log,
-    });
+    this.jobs = this.jobQueue();
+    this.findingsFlow = this.findingsPipeline(opts.verificationEngine);
     this.findings.flow = this.findingsFlow;
     this.pipeline = new PipelineView({
       db: this.db,
@@ -385,6 +376,8 @@ export class Control {
     });
     this.hosts.agents = this.hub;
     this.runs.placer = this.hosts;
+    // Before anything reads memory or places a job: a project from before the switch to records starts from zero, once.
+    startFromZero(this.db, this.clock, this.jobs);
     this.appHealth = new AppHealthBook(() => this.clock.now().getTime());
     this.hostHub = new HostHub({
       clock: this.clock,
@@ -625,6 +618,40 @@ export class Control {
     }
     await this.mapProvider.startupMaintenance(this.log);
     return true;
+  }
+
+  /** The queue of the repro jobs: the verification queues and cancels through it, and so does the memory reset. */
+  private jobQueue(): RunsJobQueue {
+    return new RunsJobQueue({
+      db: this.db,
+      store: this.store,
+      bus: this.bus,
+      clock: this.clock,
+      tick: () => this.runs.tick(),
+      recall: (job, reason) => {
+        this.hub.sendDurable(job.agent_id, 'job.stop', { job_id: job.id, grace_ms: this.settings.get().timeouts.stop_grace_ms, reason });
+        this.hosts.release(job.id);
+        this.mapProvider.releaseJobClaims(job.id);
+      },
+    });
+  }
+
+  /** The findings flow: triage, verification through `jobs`, dedupe and filing (findings/flow.ts). */
+  private findingsPipeline(engine: VerificationEngineFactory | undefined): FindingsPipeline {
+    return new FindingsPipeline({
+      db: this.db,
+      clock: this.clock,
+      bus: this.bus,
+      store: this.store,
+      findings: this.findings,
+      map: this.mapProvider,
+      embedder: this.embedder,
+      policy: () => this.settings.get().findings,
+      filer: this.issueFiler(),
+      jobs: this.jobs,
+      engine,
+      log: this.log,
+    });
   }
 
   /** Today's map: the engine, the memory over it and the provider over both (built in the constructor, after `blobs`). */
