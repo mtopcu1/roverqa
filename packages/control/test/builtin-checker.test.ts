@@ -5,6 +5,7 @@ import { type AttemptEnd, JobId, type Known, MapSnapshotV2, type Report, type Ru
 import { afterEach, describe, expect, it } from 'vitest';
 import { BuiltinChecker } from '../src/checker/builtin/adapter.js';
 import type { CheckerAdapter } from '../src/checker/seam.js';
+import { leadChecks } from '../src/engine/verification.js';
 import { seedFixtures } from '../src/seed.js';
 import { ManualClock } from '../src/util/clock.js';
 import { checkerContract } from './helpers/checker-contract.js';
@@ -268,6 +269,32 @@ describe('the built-in checker', () => {
     expect(await x.adapter.leads.verdict(PROJECT, next.plan_id)).toMatchObject({ known: false });
   });
 
+  it('reaches a verdict through the driver of checks, which replays a plan once: every attempt has a plan of its own', async () => {
+    const x = start();
+    const owner = await builtinJob(x);
+    const s = session(x, owner, 2, (last) => [asked('yes', [frame(last + 1)])]);
+    const checks = leadChecks(x.ctl.checkerHost);
+    const leads = x.ctl.store.leads;
+    const replayed: string[] = [];
+    for (let pass = 0; pass < 6; pass++) {
+      await x.ctl.engineLeads.sent?.sync();
+      for (let i = 0; i < 3; i++) await checks?.advance();
+      const [check] = leads.checksOf(PROJECT, s.leadId);
+      const last = leads.plansOf(check?.id ?? '').at(-1);
+      const job = last?.job_id ? x.ctl.store.job(last.job_id) : null;
+      if (!last || job?.status !== 'queued') continue;
+      // The agent replays the plan once, says how it ended, and the job is over.
+      replayed.push(last.plan.plan_id);
+      attempt(x, { run: owner.run, jobId: JobId.parse(job.id) }, last.plan.plan_id, 'yes');
+      x.ctl.store.putJob({ ...job, status: 'completed', ended_at: AT });
+    }
+    expect(replayed).toEqual([0, 1, 2].map((k) => `${s.leadId}:r0:recorded:a${k}`));
+    expect(leads.get(PROJECT, s.leadId)?.status).toBe('reproduced');
+    const [check] = leads.checksOf(PROJECT, s.leadId);
+    expect(check).toMatchObject({ state: 'judged', verdict: { verdict: { type: 'reproduced' } } });
+    expect(check?.verdict?.attempts.map((a) => a.judgement.result)).toEqual(['violated', 'violated', 'violated']);
+  });
+
   it('tries the path without its detours first and the whole recorded path after it', async () => {
     const x = start();
     const owner = await builtinJob(x);
@@ -406,7 +433,7 @@ describe('the built-in checker', () => {
     const s = session(x, owner, 2, (last) => [asked('yes', [frame(last + 1)])], 'engine');
     expect(await leadsOf(x)).toEqual([]);
     expect(await x.adapter.leads.verify(PROJECT, s.leadId)).toMatchObject({ known: false, reason: 'not_tracked' });
-    expect(await x.adapter.leads.verdict(PROJECT, `${s.leadId}:r0:recorded`)).toMatchObject({ known: false, reason: 'not_tracked' });
+    expect(await x.adapter.leads.verdict(PROJECT, `${s.leadId}:r0:recorded:a0`)).toMatchObject({ known: false, reason: 'not_tracked' });
     const targets = await x.adapter.targets.targets({ project_id: PROJECT, job_id: owner.jobId, limit: 3 });
     expect(targets).toMatchObject({ known: false, reason: 'not_applicable' });
   });

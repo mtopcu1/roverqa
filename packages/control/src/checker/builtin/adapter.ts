@@ -219,7 +219,9 @@ export class BuiltinChecker implements CheckerAdapter {
     const state = this.round(leadId, c, rounds.get(latest) ?? []);
     // A round with a verdict is over: asking again starts the next one, from the first strategy.
     const [round, strategy]: [number, Strategy] = state.done ? [latest + 1, firstStrategy(inputs)] : [latest, state.next];
-    return say(planFor(leadId, round, strategy, inputs, c.claim.wanted));
+    // A plan is replayed once: each attempt of the strategy gets a plan of its own, numbered by the attempts so far.
+    const attempt = (rounds.get(round) ?? []).filter((a) => a.strategy === strategy).length;
+    return say(planFor({ leadId, round, strategy, attempt }, inputs, c.claim.wanted));
   }
 
   private verdict(projectId: string, planId: string): VerdictAnswer {

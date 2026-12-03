@@ -52,11 +52,16 @@ export function reportIdOf(leadId: string): string | null {
   return m ? `rpt_${m[1]}` : null;
 }
 
-export const planIdOf = (leadId: string, round: number, strategy: Strategy): string => `${leadId}:r${round}:${strategy}`;
+/**
+ * One plan per attempt: a plan is replayed once, so the attempts of a strategy each get their own. `attempt` is how
+ * many attempts of the strategy the round already has.
+ */
+export const planIdOf = (leadId: string, round: number, strategy: Strategy, attempt: number): string =>
+  `${leadId}:r${round}:${strategy}:a${attempt}`;
 
 /** The lead, the round of checking and the strategy a plan id names; null for an id this checker did not make. */
 export function planOf(planId: string): { leadId: string; round: number; strategy: Strategy } | null {
-  const [, leadId, round, name] = /^(lead:rpt:[0-9A-Za-z]{4,40}):r(\d{1,6}):([a-z]+)$/.exec(planId) ?? [];
+  const [, leadId, round, name] = /^(lead:rpt:[0-9A-Za-z]{4,40}):r(\d{1,6}):([a-z]+):a\d{1,3}$/.exec(planId) ?? [];
   const strategy = STRATEGIES.find((s) => s === name);
   return leadId && strategy ? { leadId, round: Number(round), strategy } : null;
 }
@@ -236,10 +241,15 @@ export function firstStrategy(inputs: readonly Input[]): Strategy {
 }
 
 /** The plan of one strategy: its inputs as steps, and the claim's question after the last one. */
-export function planFor(leadId: string, round: number, strategy: Strategy, inputs: readonly Input[], wanted: Wanted): VerifyPlanV2 {
+export function planFor(
+  at: { leadId: string; round: number; strategy: Strategy; attempt: number },
+  inputs: readonly Input[],
+  wanted: Wanted,
+): VerifyPlanV2 {
+  const { leadId, strategy } = at;
   const steps = inputsOf(strategy, inputs).map((i) => ({ kind: i.kind, target: i.target, ...(i.value ? { value: i.value } : {}) }));
   return VerifyPlanV2.parse({
-    plan_id: planIdOf(leadId, round, strategy),
+    plan_id: planIdOf(leadId, at.round, strategy, at.attempt),
     lead_id: leadId,
     strategy,
     steps,
