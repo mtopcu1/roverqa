@@ -31,6 +31,7 @@ import { CREATE_ISSUE_BUTTON, GITHUB_SETTINGS } from '../github/errors.js';
 import { INTENDED_LABEL } from '../github/evidence.js';
 import type { IssueFiler } from '../github/filer.js';
 import type { MapLookups } from '../map/provider.js';
+import { keptFromBefore } from '../memory/reset.js';
 import type { JobQueue } from '../runs/job-queue.js';
 import { findingFromRow } from '../store/findings.js';
 import type { RawStore } from '../store/raw.js';
@@ -189,7 +190,8 @@ export class FindingsPipeline implements FindingsFlow {
   async onReproResult(finding: Finding, _attempt: ReproAttempt): Promise<void> {
     await this.serial(finding.id, async () => {
       const cur = this.f.get(finding.id);
-      if (cur.status === 'repro_queued') this.f.transition(cur.id, 'repro_running', 'control', 'first repro attempt arrived');
+      if (cur.status === 'repro_queued' && !this.kept(cur.id))
+        this.f.transition(cur.id, 'repro_running', 'control', 'first repro attempt arrived');
     });
   }
 
@@ -322,6 +324,7 @@ export class FindingsPipeline implements FindingsFlow {
    * finding moves to repro_queued and layer 1 is queued (or, with the layers off, the full path).
    */
   private async startVerification(finding: Finding): Promise<void> {
+    if (this.kept(finding.id)) return;
     // The verdict comes in through the project's job.updated events. A project created after control started (or a
     // finding retried or unmerged before anything else of its project was triaged) has no subscription yet.
     this.watch(finding.project_id);
@@ -366,6 +369,7 @@ export class FindingsPipeline implements FindingsFlow {
 
   private async onReproJob(job: Job): Promise<void> {
     const f = this.f.get(job.finding_id!);
+    if (this.kept(f.id)) return;
     if (['starting', 'running'].includes(job.status) && f.status === 'repro_queued') {
       this.f.transition(f.id, 'repro_running', 'control', `repro job ${job.id} started`);
     }
@@ -386,7 +390,8 @@ export class FindingsPipeline implements FindingsFlow {
     const v = this.engine.verdict(findingId);
     if (!v) return;
     let f = this.f.get(findingId);
-    if (f.status !== 'repro_queued' && f.status !== 'repro_running') {
+    // The one place a verdict moves a finding. A finding kept from before the reset takes none: it is read only.
+    if ((f.status !== 'repro_queued' && f.status !== 'repro_running') || this.kept(f.id)) {
       this.engine.clearVerdict(f.id);
       return;
     }
@@ -405,7 +410,7 @@ export class FindingsPipeline implements FindingsFlow {
    */
   async conclude(findingId: string, job: Job): Promise<void> {
     let f = this.f.get(findingId);
-    if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
+    if ((f.status !== 'repro_queued' && f.status !== 'repro_running') || this.kept(f.id)) return;
     if (f.status === 'repro_queued') f = this.f.transition(f.id, 'repro_running', 'control', null);
     const policy = this.d.policy();
     const attempts = f.repro_attempts.filter((a) => a.job_id === job.id);
@@ -532,7 +537,7 @@ export class FindingsPipeline implements FindingsFlow {
     await this.markDuplicate(id, m.original_id, `${m.rule}, ${m.score.toFixed(3)}`, m);
     const root = this.dedupe.root(m.original_id);
     const head = this.f.get(root);
-    if (head.status !== 'inconclusive') return;
+    if (head.status !== 'inconclusive' || this.kept(root)) return;
     if (this.f.reproRounds(root) >= this.d.policy().drop_after_unconfirmed_attempts) return;
     await this.serial(root, async () => {
       const cur = this.f.get(root);
@@ -683,7 +688,7 @@ export class FindingsPipeline implements FindingsFlow {
     )) {
       if (Date.parse(r.updated_at) > cutoff) continue;
       await each(r.id, 'confirming a reproduced finding', async () => {
-        if (this.f.get(r.id).status === 'reproduced') await this.confirmReproduced(r.id);
+        if (this.f.get(r.id).status === 'reproduced' && !this.kept(r.id)) await this.confirmReproduced(r.id);
       });
     }
     const orphans = all<Pick<RowOf<'findings'>, 'id' | 'updated_at'>>(
@@ -698,7 +703,7 @@ export class FindingsPipeline implements FindingsFlow {
       await each(r.id, 'a verification without a job', async () => {
         let f = this.f.get(r.id);
         if (f.status !== 'repro_queued' && f.status !== 'repro_running') return;
-        if (this.engine.verdict(f.id) || this.liveReproJob(f.id)) return;
+        if (this.engine.verdict(f.id) || this.liveReproJob(f.id) || this.kept(f.id)) return;
         const error = this.handlingErrors.get(f.id);
         const reason = error
           ? `verification failed: ${error}; the retry policy tries again`
@@ -713,6 +718,14 @@ export class FindingsPipeline implements FindingsFlow {
       });
     }
     await this.retryAutoFiling();
+  }
+
+  /**
+   * The finding is kept from before the memory of its project was reset (memory/reset.ts): it is read only. Nothing
+   * here verifies it again, retries it or moves it with a verdict, whatever a job from before the reset still says.
+   */
+  private kept(findingId: string): boolean {
+    return keptFromBefore(this.d.db, findingId);
   }
 
   private liveReproJob(findingId: string): boolean {
@@ -738,7 +751,7 @@ export class FindingsPipeline implements FindingsFlow {
       if (Date.parse(r.since) > cutoff) continue;
       await this.serial(r.id, async () => {
         const f = this.f.get(r.id);
-        if (!(RETRYABLE as readonly string[]).includes(f.status)) return;
+        if (!(RETRYABLE as readonly string[]).includes(f.status) || this.kept(f.id)) return;
         if (this.f.reproRounds(f.id) >= policy.drop_after_unconfirmed_attempts) {
           this.f.transition(f.id, 'dropped', 'control', `not confirmed after ${this.f.reproRounds(f.id)} repro rounds`);
         } else {

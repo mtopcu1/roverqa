@@ -10,7 +10,6 @@ import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 import { notRoutable, type RouteOptions, recallAnswer, screenSummary, shortestRoute } from './answers.js';
-import { startFromZero } from './reset.js';
 
 /** Findings the brain should know about (not closed as false/duplicate/limit). */
 const OPEN_FINDING_STATUSES = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed', 'unconfirmed'];
@@ -28,8 +27,6 @@ export class Memory {
     private map: MapEngine,
     private settings: SettingsStore,
   ) {
-    // Before anything reads memory: a project from before the switch to records starts from zero, once (reset.ts).
-    startFromZero(db, clock);
     this.steering = new Steering(db, clock, map);
   }
 

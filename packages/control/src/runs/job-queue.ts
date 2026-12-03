@@ -4,9 +4,11 @@
 import type { Job, JobStatus } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
+import { keptFromBefore, keptReadOnly } from '../memory/reset.js';
 import type { RawStore } from '../store/raw.js';
 import { one } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
+import { ControlError } from '../util/errors.js';
 import { newId } from '../util/ids.js';
 
 /**
@@ -27,9 +29,16 @@ export interface ReproJobSpec {
 
 /** What verification needs from the job runner. Implemented by RunsJobQueue; tests and other engines can bring their own. */
 export interface JobQueue {
-  /** Store a queued repro job (no run). Writes only: `job.updated` goes through `after`, and `schedule` places it. */
+  /**
+   * Store a queued repro job (no run). Writes only: `job.updated` goes through `after`, and `schedule` places it.
+   * Throws for a finding kept from before the memory of its project was reset: it is read only (memory/reset.ts).
+   */
   enqueue(spec: ReproJobSpec, after?: AfterCommit): Job;
-  /** Cancel a job that is still queued. Null when it is missing or already handed out (its late end is the caller's to ignore). */
+  /**
+   * Cancel a job that has not started: one still queued, or one placed with an agent that has not started it (the
+   * agent is told to stop it and is free again). Null when it is missing or has started (its late end is the
+   * caller's to ignore).
+   */
   cancel(jobId: string, why: string, after?: AfterCommit): Job | null;
   /** The job's status, null when no such job is stored. */
   status(jobId: string): JobStatus | null;
@@ -46,6 +55,11 @@ export interface RunsJobQueueDeps {
   clock: Clock;
   /** Hand queued jobs to agents (Runs.tick). */
   tick: () => void;
+  /**
+   * A job placed with an agent is taken back before it started: the agent is told to stop it (a durable `job.stop`,
+   * written in the caller's transaction) and what the job held (its host slot, its claims on the map) is released.
+   */
+  recall: (job: Job & { agent_id: string }, why: string) => void;
 }
 
 /** The default queue: rows in `jobs`, placed by Runs' dispatcher, announced on the event bus. */
@@ -53,6 +67,8 @@ export class RunsJobQueue implements JobQueue {
   constructor(private readonly d: RunsJobQueueDeps) {}
 
   enqueue(spec: ReproJobSpec, after: AfterCommit = now): Job {
+    // The one place a repro job is made: none for a finding that is kept read only.
+    if (keptFromBefore(this.d.db, spec.findingId)) throw new ControlError('conflict', keptReadOnly(spec.findingId));
     const t = this.d.clock.now();
     const job: Job = {
       id: newId('job', t.getTime()),
@@ -76,9 +92,12 @@ export class RunsJobQueue implements JobQueue {
 
   cancel(jobId: string, why: string, after: AfterCommit = now): Job | null {
     // A job that is gone (a row left by a write that was not atomic yet) has nothing to cancel.
-    if (this.status(jobId) !== 'queued') return null;
+    const status = this.status(jobId);
+    if (status !== 'queued' && status !== 'assigned') return null;
+    const job = this.d.store.job(jobId);
+    if (job.agent_id) this.takeBack({ ...job, agent_id: job.agent_id }, why);
     const cancelled: Job = {
-      ...this.d.store.job(jobId),
+      ...job,
       status: 'cancelled',
       ended_at: this.d.clock.now().toISOString(),
       outcome_summary: why,
@@ -87,6 +106,16 @@ export class RunsJobQueue implements JobQueue {
     this.d.store.putJob(cancelled);
     after(() => this.d.bus.publish(cancelled.project_id, { type: 'job.updated', job: cancelled }));
     return cancelled;
+  }
+
+  /** The agent the job was placed with is free again and, while control still knows it, told to stop the job. */
+  private takeBack(job: Job & { agent_id: string }, why: string): void {
+    const freed = this.d.db
+      .prepare(
+        "UPDATE agents SET current_job_id = NULL, status = IIF(status = 'busy', 'online', status) WHERE id = ? AND current_job_id = ?",
+      )
+      .run(job.agent_id, job.id).changes;
+    if (freed || one(this.d.db, 'SELECT 1 FROM agents WHERE id = ?', job.agent_id)) this.d.recall(job, why);
   }
 
   status(jobId: string): JobStatus | null {
