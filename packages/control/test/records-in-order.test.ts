@@ -267,7 +267,7 @@ describe('the record frames of an agent are routed to their modules', () => {
     expect(c.ctl.store.job(c.jobId).outcome).toEqual({ type: 'completed' });
   });
 
-  it('a request for an assignment is always answered: with none until a module opens one, then with that one', async () => {
+  it('a request for an assignment is always answered: with none until one is open for the job, then with that one', async () => {
     const c = await running(null);
     const offer = async (requestId: string) => {
       c.agent.sendRaw('assignment.request', { request_id: requestId, job_id: c.jobId });
@@ -276,7 +276,7 @@ describe('the record frames of an agent are routed to their modules', () => {
     };
     expect(await offer('req-1')).toEqual({ request_id: 'req-1', job_id: c.jobId });
     const opened = assignment(c.jobId);
-    agentFrames(c.ctl.checkerHost).on('assignmentRequest', (job) => (job.job_id === c.jobId ? opened : undefined));
+    c.ctl.store.assignments.open(opened, { project_id: PROJECT, run_id: c.run.id }, '2026-12-01T10:00:00.000Z');
     expect(await offer('req-2')).toEqual({ request_id: 'req-2', job_id: c.jobId, assignment: opened });
     // A job that is not this agent's gets no assignment, and the agent still gets its answer.
     c.agent.sendRaw('assignment.request', { request_id: 'req-3', job_id: 'job_someoneelse1' });
