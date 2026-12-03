@@ -4,7 +4,12 @@
 //
 // Everything here is computed from raw records (observations, element outcomes, steps, picks) plus the derived
 // map, so a map recompute never loses steering state.
+//
+// Assignments on known targets (`TargetAssignments`, at the end of this file) are apart from all of that: the agent
+// asks for an assignment, control asks the checker of the job for targets (checker/seam.ts) and opens one. Nothing
+// of the frontier above takes part, and a checker that cannot answer leaves the job unassigned and is shown as that.
 import type {
+  Assignment,
   ClaimRenewParams,
   ClaimRenewResult,
   ElementOutcome,
@@ -17,8 +22,11 @@ import type {
   SteerAssignment,
   SteerAssignParams,
   SteerSkipParams,
+  Unknown,
 } from '@roverqa/shared';
+import { JobId, newRecordId } from '@roverqa/shared';
 import type { z } from 'zod';
+import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import type { SettingsStore } from '../settings.js';
 import { readProject } from '../store/projects.js';
@@ -26,6 +34,7 @@ import { all, count, jobFromRow, json, one, type RowOf } from '../store/rows.js'
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { newId } from '../util/ids.js';
+import { agentFrames } from '../ws/records.js';
 import { CandidateCache, type MapTables, OWN_MAP_TABLES, type SteeringMap } from './candidates.js';
 import {
   DEFAULT_FRONTIER,
@@ -646,4 +655,118 @@ export class Steering {
       }),
     };
   }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Assignment on known targets
+
+/** Targets asked of the checker per request: enough to find one no other job holds. */
+export const TARGETS_ASKED = 20;
+
+/**
+ * Where a job stands with its targets, for the run page. "The checker cannot say" (`unknown`, with its reason) and
+ * "the checker knows nothing is left" (`nothing_left`) are two states and are never shown as one another.
+ */
+export type JobTargetState =
+  | { state: 'assigned'; assignment: Assignment; opened_at: string }
+  | { state: 'unknown'; unknown: Unknown; asked_at: string }
+  | { state: 'nothing_left'; asked_at: string }
+  /** The checker had targets and none is open for this job now: between two assignments, or other jobs hold them all. */
+  | { state: 'unassigned'; targets: number; asked_at: string }
+  | { state: 'not_asked' };
+
+type AssignedJob = { job_id: string; project_id: string; run_id: string | null };
+
+export class TargetAssignments {
+  constructor(private readonly d: Pick<CheckerHost, 'checkers' | 'store' | 'db' | 'clock' | 'log'>) {}
+
+  /**
+   * The assignment of a job: its open one, else a new one on a target its checker says is left. Undefined leaves the
+   * job unassigned (the agent explores by itself): the checker cannot say, nothing is left, or other jobs hold every
+   * target. What the checker answered is stored either way, so the page can tell these apart.
+   */
+  async next(job: AssignedJob): Promise<Assignment | undefined> {
+    const { store } = this.d;
+    const open = store.assignments.openOf(job.job_id);
+    if (open) return open.assignment;
+    const of = this.d.checkers.forJob(job.job_id);
+    // A checker that is not behind the seam is not asked, and nothing is said about its targets.
+    if (!of.checker.known || !this.d.checkers.has(of.checker.value)) return undefined;
+    const home = store.jobHomeArea(job.job_id);
+    const answer = await of.targets.targets({
+      project_id: job.project_id,
+      job_id: JobId.parse(job.job_id),
+      ...(home ? { home_area: home } : {}),
+      limit: TARGETS_ASKED,
+    });
+    const now = this.d.clock.now().toISOString();
+    const before = store.assignments.targetAnswer(job.job_id);
+    store.assignments.putTargetAnswer({ id: job.job_id, project_id: job.project_id, run_id: job.run_id }, answer, now);
+    if (!answer.known) {
+      if (before?.answer !== 'unknown')
+        this.d.log('warn', 'the checker cannot say what is left to try: the job stays unassigned', {
+          job_id: job.job_id,
+          reason: answer.reason,
+        });
+      return undefined;
+    }
+    // The agent asked twice while the checker answered: the first answer opened one.
+    const meanwhile = store.assignments.openOf(job.job_id);
+    if (meanwhile) return meanwhile.assignment;
+    const target = answer.value.find((t) => !this.taken(job).has(t.id));
+    if (!target) return undefined;
+    const assignment: Assignment = { id: newRecordId('assignment'), job_id: JobId.parse(job.job_id), target };
+    store.assignments.open(assignment, { project_id: job.project_id, run_id: job.run_id }, now);
+    return assignment;
+  }
+
+  /**
+   * Targets this job does not get: the ones open on another job of the project (one job per target), and the ones
+   * this job skipped (the checker learns what was tried from the records, not that a target was skipped).
+   */
+  private taken(job: AssignedJob): Set<string> {
+    return new Set(
+      all<{ target_id: string }>(
+        this.d.db,
+        `SELECT target_id FROM assignments
+          WHERE project_id = ? AND ((result IS NULL AND job_id != ?) OR (job_id = ? AND result = 'skipped'))`,
+        job.project_id,
+        job.job_id,
+        job.job_id,
+      ).map((r) => r.target_id),
+    );
+  }
+
+  /** Where the job stands, from what is stored: its open assignment, else the checker's last answer. */
+  shown(jobId: string): JobTargetState {
+    const open = this.d.store.assignments.openOf(jobId);
+    if (open) return { state: 'assigned', assignment: open.assignment, opened_at: open.opened_at };
+    const last = this.d.store.assignments.targetAnswer(jobId);
+    if (!last) return { state: 'not_asked' };
+    if (last.answer === 'unknown') return { state: 'unknown', unknown: last.unknown, asked_at: last.asked_at };
+    if (last.answer === 'none_left') return { state: 'nothing_left', asked_at: last.asked_at };
+    return { state: 'unassigned', targets: last.count, asked_at: last.asked_at };
+  }
+
+  /**
+   * How often the agents did what they were assigned: executed over executed plus skipped, counted from the stored
+   * results of the assignments and from nothing an agent wrote in words. Null while no assignment has a result.
+   */
+  followRate(of: { run_id: string } | { job_id: string }): number | null {
+    return this.d.store.assignments.counts(of).follow_rate;
+  }
+}
+
+const perControl = new WeakMap<object, TargetAssignments>();
+
+/** Control wires the module to the checker seam: an agent's request for an assignment is answered from here. */
+export function register(host: CheckerHost): void {
+  const targets = new TargetAssignments(host);
+  perControl.set(host, targets);
+  agentFrames(host).on('assignmentRequest', (job) => targets.next(job));
+}
+
+/** The assignments of the control this host belongs to; null before control wired the module. */
+export function targetAssignments(host: object): TargetAssignments | null {
+  return perControl.get(host) ?? null;
 }
