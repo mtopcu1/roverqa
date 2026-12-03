@@ -31,6 +31,7 @@ import {
 import { checkCapabilities, checkContract, checkEngine, checkPerception, type EngineCheckDeps } from './checks-engine.js';
 import { checkApp, checkTarget } from './checks-target.js';
 import { checkWarmPool, hasWarmPoolRow, type WarmPoolDeps } from './checks-warm.js';
+import type { InstanceHealth } from './instances.js';
 
 /** What the health checks read: every check's deps, the engine row's included. */
 export type HealthDeps = CheckDeps &
@@ -40,6 +41,8 @@ export type HealthDeps = CheckDeps &
     holds?: Pick<QueueHolds, 'held'>;
     /** What the hosts and agents report about the target apps (app-health.ts); without it control probes alone. */
     apps?: AppHealthBook;
+    /** The health of app instances (instances.ts): the unhealthy ones show on their app's row. */
+    instances?: Pick<InstanceHealth, 'list' | 'hostReport'>;
   };
 
 /** A target app row's **Test** waits this long for the hosts' answers. */
@@ -140,6 +143,7 @@ export class HealthService {
   ) {
     d.secrets.onWrite = (name) => this.secretWritten(name);
     if (d.apps) d.apps.onChange = (keys) => this.appsReported(keys);
+    if (d.apps && d.instances) d.apps.keep = (results) => d.instances?.hostReport(results);
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
       const ended = e.type === 'job.updated' && (e.job.status === 'failed' || e.job.status === 'blocked');
@@ -199,6 +203,9 @@ export class HealthService {
       last: book?.reports(app.key)[0] ?? null,
       agent: book?.agentFailureOf(app.key) ?? null,
       watchers: book?.link?.watchers() ?? 0,
+      unhealthy: (this.d.instances?.list() ?? []).filter(
+        (u) => app.projects.some((p) => p.project_id === u.project_id) && u.url === app.url,
+      ),
     };
   }
 

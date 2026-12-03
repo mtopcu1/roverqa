@@ -117,6 +117,8 @@ export class AppHealthBook {
   private n = 0;
   /** Set by the host hub. */
   link: AppHealthLink | null = null;
+  /** Where the health of app instances is kept (instances.ts): every host report is stored there too. */
+  keep: ((results: AppHealthResult[]) => void) | null = null;
   /** Reports for these apps came in (HealthService updates their rows). */
   onChange: ((keys: string[]) => void) | null = null;
 
@@ -145,6 +147,7 @@ export class AppHealthBook {
       byHost.set(hostId, { hostId, hostName, result });
       this.hosts.set(result.key, byHost);
     }
+    this.keep?.(results);
     if (requestId) this.waiting.get(requestId)?.();
     const keys = [...new Set(results.map((r) => r.key))];
     if (keys.length) this.onChange?.(keys);

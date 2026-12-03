@@ -11,12 +11,15 @@ import {
   appInstanceKey,
   appInstances,
   DEFAULT_APP_INSTANCE_ID,
+  type InfraError,
   type Job,
   type JobAppInstance,
   type ProjectConfig,
+  type TerminalJobStatus,
 } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { FetchFn } from '../health/checks.js';
+import { type AppHealthDecision, InstanceHealth, type JobToStop } from '../health/instances.js';
 import type { RawStore } from '../store/raw.js';
 import { all, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
@@ -67,8 +70,16 @@ export class AppInstances {
   /** When this control started: agents get lostAfterMs from here to reconnect after a restart, as hosts do. */
   private readonly startedAt: number;
 
+  /**
+   * The health of the instances (health/instances.ts): a job gets a healthy instance before one a check failed on,
+   * every pass reads what the engine said about the start screens of running jobs, and the end of a job on an
+   * unhealthy instance is decided there.
+   */
+  readonly health: InstanceHealth;
+
   constructor(private readonly d: AppInstancesDeps) {
     this.startedAt = d.clock.now().getTime();
+    this.health = new InstanceHealth({ db: d.db, store: d.store, clock: d.clock });
   }
 
   /** Active jobs holding an instance, by instance key (URL). */
@@ -160,7 +171,8 @@ export class AppInstances {
   /**
    * Pick a free instance for a queued job: `null` when the job needs none (App inside the agent, no app URL, a job
    * without a browser), `false` when every instance it may use is held (the job waits in the queue). Repro jobs prefer
-   * `verification` instances, others `discovery` ones; `all` instances serve both. Taking it is writing it on the job
+   * `verification` instances, others `discovery` ones; `all` instances serve both. An instance a health check failed on
+   * is taken only when no other is free. Taking it is writing it on the job
    * row together with the assignment (Runs.assign), in the same tick: the next pick sees it as held.
    */
   pick(job: Job): JobAppInstance | null | false {
@@ -170,7 +182,9 @@ export class AppInstances {
     if (appInstances(p.target).length === 0) return null;
     const held = this.holders();
     const own = job.kind === 'repro' ? 'verification' : 'discovery';
-    const free = list.filter((i) => !held.has(appInstanceKey(i.url))).sort((a, b) => rank(a, own) - rank(b, own));
+    const sick = (i: AppInstance) => (this.health.unhealthy(p.id, i.id) ? 1 : 0);
+    // A fresh instance is one no check failed on, when there is one; the agent resets whichever it gets.
+    const free = list.filter((i) => !held.has(appInstanceKey(i.url))).sort((a, b) => sick(a) - sick(b) || rank(a, own) - rank(b, own));
     const i = free[0];
     return i ? { id: i.id, url: i.url } : false;
   }
@@ -202,8 +216,9 @@ export class AppInstances {
    * nothing else ends them. Agents on hosts are also caught by the host's reconcile; this covers the rest. Offline
    * time counts from no earlier than control's start: time control itself was down is not the agent's fault.
    */
-  sweep(): void {
-    if (!this.d.onLost) return;
+  sweep(): JobToStop[] {
+    const stop = this.health.review();
+    if (!this.d.onLost) return stop;
     const cutoff = this.d.clock.now().getTime() - (this.d.lostAfterMs ?? LOST_AGENT_MS);
     const minutes = Math.round((this.d.lostAfterMs ?? LOST_AGENT_MS) / 60_000);
     for (const j of all<Pick<RowOf<'jobs'>, 'id' | 'app_instance_json'> & { agent_id: string; since: string }>(
@@ -221,6 +236,12 @@ export class AppInstances {
         `agent lost: offline for more than ${minutes} min${instance ? `; app instance ${instance.id} is freed for other jobs` : ''}`,
       );
     }
+    return stop;
+  }
+
+  /** An agent said how its job ended: what follows instead when the job's instance failed a health check, or null. */
+  ended(job: Job, status: TerminalJobStatus, infra: InfraError | null): AppHealthDecision | null {
+    return this.health.ended(job, status, infra);
   }
 }
 

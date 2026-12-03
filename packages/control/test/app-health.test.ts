@@ -141,27 +141,19 @@ describe('the row', () => {
     expect((await checkApp(deps(), facts({ agent, fresh: [host('buildbox')] }))).status).toBe('warn');
   });
 
-  it("without host reports, control's own probe: never yellow, and says no host checked it", async () => {
-    const reached = await checkApp(
-      deps(async () => new Response('ok')),
-      facts(),
-    );
-    expect(reached).toMatchObject({ status: 'ok', source: { by: 'control', name: null } });
-    expect(reached.detail).toBe('answered 200 to control · no host checked it yet');
-    const unreachable = await checkApp(deps(), facts());
-    expect(unreachable.status).toBe('unknown');
-    expect(unreachable.detail).toBe(
-      "no host checked it yet; control can't reach it itself (ECONNREFUSED), which is normal when it runs next to the agents",
-    );
-    expect(unreachable.fix).toBeNull();
-    const noHosts = await checkApp(deps(), facts({ watchers: 0, last: host('gpu-box') }));
-    expect(noHosts.detail).toMatch(/^no host checks apps yet; the last report, from gpu-box, is 0 s old; control can't reach it/);
+  it('without host reports nobody knows, and control never probes the app itself', async () => {
+    let calls = 0;
+    const counting = deps(async () => {
+      calls++;
+      return new Response('ok');
+    });
+    const unchecked = await checkApp(counting, facts());
+    expect(unchecked).toMatchObject({ status: 'unknown', detail: 'no host checked it yet', source: null });
+    expect(unchecked.fix).toBeNull();
+    const noHosts = await checkApp(counting, facts({ watchers: 0, last: host('gpu-box') }));
+    expect(noHosts.detail).toBe('no host checks apps yet; the last report, from gpu-box, is 0 s old');
     expect(noHosts.fix).toContain('Hosts');
-    const bad = await checkApp(
-      deps(async () => new Response('x', { status: 502 })),
-      facts(),
-    );
-    expect(bad).toMatchObject({ status: 'unknown', detail: 'no host checked it yet; control got 502 from it' });
+    expect(calls).toBe(0);
   });
 
   it('an app inside the agent is never probed by control', async () => {
@@ -256,7 +248,7 @@ describe('hosts report the app health', () => {
     const watch = sup.waitFor((m) => m.type === 'apps.watch' && m.payload.targets.length > 0, true);
     let r = (await ctl.health.run(null, false)).checks.find((c) => c.id === `target:${KEY}`)!;
     expect(r.status).toBe('unknown');
-    expect(r.detail).toMatch(/^no host checked it yet; control can't reach it itself/);
+    expect(r.detail).toBe('no host checked it yet');
     const w = (await watch) as Extract<HostControlMessage, { type: 'apps.watch' }>;
     expect(w.payload).toEqual({ targets: [{ key: KEY, url: 'http://localhost:3000/', inside_agent: false }], interval_ms: 60_000 });
 

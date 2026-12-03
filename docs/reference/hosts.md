@@ -146,9 +146,9 @@ A **checkpoint/restore** method could implement the same interface: on Linux wit
 
 ## App health
 
-User view: **Settings → Health**, one **Target app** row per app. Code: `packages/host/src/app-health.ts`, `packages/control/src/health/app-health.ts`, `packages/control/src/health/checks-target.ts`.
+User view: **Settings → Health**, one **Target app** row per app. Code: `packages/host/src/app-health.ts`, `packages/control/src/health/app-health.ts`, `packages/control/src/health/instances.ts`, `packages/control/src/health/checks-target.ts`.
 
-Control often can't reach the target app: it runs next to the agents, or inside the agent image. So the supervisors check it from where the agents run and report to control. Control's own look is only the fallback while no host has reported.
+Control often can't reach the target app: it runs next to the agents, or inside the agent image. So the supervisors check it from where the agents run and report to control. Control never loads the app itself: while no host has reported, the row says so.
 
 ```mermaid
 sequenceDiagram
@@ -192,9 +192,33 @@ The check loads the URL with no redirects followed (a redirect is an answer) and
 | Some hosts reach it, others don't | `warn`: `X can't reach it (reason); Y can` |
 | No host reaches it | `fail`: `not reachable from X (reason)` |
 | An agent couldn't reach it at job start | `fail`, or `warn` when a host reached it before. Shows for 15 min, or until a host reaches the app again |
-| No report in the last 3 intervals (`APP_HEALTH_STALE_INTERVALS`) | Control's own look: `ok` when control reaches it, else `unknown` with "no host checked it yet". Never `warn` or `fail` |
+| No report in the last 3 intervals (`APP_HEALTH_STALE_INTERVALS`) | `unknown` with "no host checked it yet" (or "no host checks apps yet"). Never `warn` or `fail` |
+| An instance of the app failed a health check | `fail`: `instance X failed its start screen check (what failed), said the agent at T`. See [Health per app instance](#health-per-app-instance) |
 
-Each row says who checked it (`source`: host, agent or control, with the time) and which projects use the app (`used_by`).
+Each row says who checked it (`source`: host or agent, with the time) and which projects use the app (`used_by`).
+
+### Health per app instance
+
+Code: `packages/control/src/health/instances.ts`. Control keeps the last check of each kind per app instance in its database, so the health is still there after a restart.
+
+| Check | Who reports it | Unhealthy when |
+|---|---|---|
+| `reachable` | Hosts (every report above), and the agent at job start | The app did not answer |
+| `start_screen` | The agent's start check | The first frame is blank |
+| `start_screen` | Control, from the engine's answer on an engine run | The stream starts on a screen the project does not know |
+
+What control does with an unhealthy instance:
+
+| Situation | What happens |
+|---|---|
+| A job's instance fails a check | The job goes back to the queue and starts again on a fresh instance. Its waiting reason names the instance and the check |
+| Records the job sent from that instance | Discarded: nothing of them becomes a lead, and a lead that already reached the inbox is closed with reason `app_unhealthy` |
+| Two fresh instances in a row fail too (`FRESH_INSTANCES_TO_BLOCK`) | The job ends `blocked` with the check that failed. The other jobs of that run are not started again after a failed check |
+| Two instances in a row start on the same screen the project does not know | The app changed, not the instance: the second instance is healthy and the job goes on |
+| The job needs an instance | One no check failed on is taken first. An unhealthy one is taken only when no other is free (the agent resets it at the start) |
+
+> [!NOTE]
+> The start screen answer of the engine reaches control after the first records of a stream were sent, so the job is stopped first and started again when its agent has answered the stop.
 
 ### Agent at job start
 
@@ -209,9 +233,10 @@ Before the fresh start of a job's first session, the agent loads the app's URL (
 | `<HOST_A> can't reach it …; <HOST_B> can` | The hosts' networks differ. Fix the network of the failing host, or drain it. |
 | `no host checks apps yet` | No connected supervisor knows `apps.watch`. Add a host, or update its supervisor. |
 | `no host checked it yet` for App inside the agent | No warm or job container of the app runs yet. Set `ROVERQA_WARM_APPS` to 1 or more, or start a run. |
+| `instance <ID> failed its start screen check` | Open the app as a new session sees it. A blank page means the app did not start; an unknown start screen means the app or its data changed. The row clears with the next healthy check of that instance. |
 | `the last report, from <HOST>, is N min old` | That host stopped checking: it is offline, or its supervisor restarted. See **Settings → Agents & hosts**. |
 
-`<HOST>`, `<HOST_A>` and `<HOST_B>` are host names from **Settings → Agents & hosts**; `<URL>` is the app's URL from the row.
+`<HOST>`, `<HOST_A>` and `<HOST_B>` are host names from **Settings → Agents & hosts**; `<URL>` is the app's URL from the row; `<ID>` is the instance id from **Settings → Target app → App instances**.
 
 ## Supervisor environment
 

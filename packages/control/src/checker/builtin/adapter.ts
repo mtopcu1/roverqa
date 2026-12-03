@@ -88,9 +88,12 @@ const EDGE_KIND = {
   other: 'navigate',
 } as const;
 
-/** Reports and attempt ends are read from built-in streams only: an engine run's records are never this checker's. */
+/**
+ * Reports and attempt ends are read from built-in streams only: an engine run's records are never this checker's.
+ * A stream made on an app instance that failed a health check (health/instances.ts) is left out: nothing of it is a lead.
+ */
 const BUILTIN_RECORDS = `FROM stream_records r JOIN record_streams s ON s.stream = r.stream
-  WHERE s.project_id = ? AND s.checker = 'builtin'`;
+  WHERE s.project_id = ? AND s.checker = 'builtin' AND s.stream NOT IN (SELECT stream FROM discarded_streams)`;
 
 type Row = { n: number; record_json: string };
 
