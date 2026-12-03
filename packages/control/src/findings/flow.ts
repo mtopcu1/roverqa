@@ -25,7 +25,7 @@ import type {
 import { errorMessage, isTerminalJobStatus } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import type { Embedder } from '../embedder/index.js';
-import { storedEngineReport } from '../engine/verify-views.js';
+import { reportViewOfBefore } from '../engine/stored-before.js';
 import type { EventBus } from '../events.js';
 import { CREATE_ISSUE_BUTTON, GITHUB_SETTINGS } from '../github/errors.js';
 import { INTENDED_LABEL } from '../github/evidence.js';
@@ -124,9 +124,9 @@ export class FindingsPipeline implements FindingsFlow {
     for (const p of all<Pick<RowOf<'projects'>, 'id'>>(d.db, 'SELECT id FROM projects')) this.watch(p.id as string);
   }
 
-  /** What every view shows of a finding's verification: the report stored for a finding of before the checks of leads, else the engine's. */
+  /** What every view shows of a finding's verification: the report stored for a finding verified before, else the engine's. */
   report(f: Finding): VerificationReport {
-    return storedEngineReport(this.d.db, f) ?? this.engine.report(f);
+    return reportViewOfBefore(this.d.db, f) ?? this.engine.report(f);
   }
 
   /** The default engine's layers (tests reach into them); a throw with any other engine. */

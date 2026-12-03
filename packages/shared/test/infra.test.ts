@@ -112,7 +112,6 @@ describe('outcomes', () => {
     };
     expect(ReproAttempt.parse(a).outcome).toBe('infra_error');
   });
-
 });
 
 describe('the run queue hold', () => {

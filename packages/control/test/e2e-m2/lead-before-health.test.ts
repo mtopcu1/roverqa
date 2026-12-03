@@ -92,7 +92,7 @@ const replayJobs = (w: World) =>
   w.ctl.db.prepare("SELECT id, status FROM jobs WHERE kind = 'repro' ORDER BY created_at, id").all() as { id: string; status: string }[];
 
 async function shownAsSent(w: World, leadId: string) {
-  const shown = await w.api('GET', `/api/v1/projects/${PROJECT}/leads/sent`);
+  const shown = await w.api('GET', `/api/v1/projects/${PROJECT}/leads`);
   return SentLeads.parse(shown.body).leads.find((l) => l.lead_id === leadId);
 }
 

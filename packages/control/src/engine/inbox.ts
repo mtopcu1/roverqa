@@ -5,7 +5,6 @@ import {
   type FindingStatus,
   type KeyProblem,
   keyProblems,
-  type LeadInbox,
   type LeadV2,
   type RunChecker,
   type Unknown,
@@ -40,24 +39,6 @@ export function openFindings(db: Db, projectId: string): number {
       ...OPEN_FINDING_STATUSES,
     )?.n ?? 0
   );
-}
-
-/** Why the older inbox reads empty and takes no action. */
-const OLDER_INBOX_CLOSED = 'This inbox is closed: leads are listed, checked and dismissed as their checker sent them (the leads as sent).';
-
-/**
- * The older inbox (the `listLeads` route), which grouped leads by a key computed here. Nothing is computed any more,
- * so it has no groups; the route stays until the API drops it.
- */
-export function olderInbox(): LeadInbox {
-  return {
-    groups: [],
-    counts: {
-      status: { new: 0, at_verification: 0, confirmed: 0, not_confirmed: 0, dismissed: 0 },
-      layer: { ruleset: 0, app_vs_itself: 0, intuition: 0 },
-    },
-    disable_rule: { available: false, reason: OLDER_INBOX_CLOSED },
-  };
 }
 
 /** The keys, as sent, that have a lead nobody checked or dismissed yet: the sidebar's Leads count. */

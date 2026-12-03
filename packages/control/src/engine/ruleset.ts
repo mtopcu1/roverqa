@@ -7,7 +7,7 @@
 // Without the capability the settings stay `pending` with the reason and are sent once the engine offers it.
 //
 // The view lists the engine's shipped rules as it serves them (cached SHIPPED_TTL_MS), each with its switch and its
-// stats: hits, confirmed and false alarms from the ruleset leads control stored and the findings they became.
+// stats: hits, confirmed and false alarms from the leads a rule raised and the findings they became.
 import {
   errorMessage,
   type Logger,
@@ -30,6 +30,7 @@ import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { badRequest, ControlError, conflict } from '../util/errors.js';
 import { EngineCallError, type EngineClient } from './client.js';
+import { leadCountsOfBefore } from './stored-before.js';
 
 /** A failed send is tried again after this, doubling per try up to RETRY_MAX_MS. */
 export const RETRY_MS = 30_000;
@@ -209,22 +210,34 @@ export class ProjectRulesets {
     }
   }
 
-  /** Per rule id: hits, confirmed and false alarms of the project's ruleset leads. */
+  /**
+   * Per rule id: hits, confirmed and false alarms of the leads a rule raised. For a lead as sent the rule is the
+   * expectation it names; the leads stored before count with them (stored-before.ts).
+   */
   private stats(projectId: string): Map<string, RuleStats> {
-    const list = (xs: readonly string[]) => xs.map((x) => `'${x}'`).join(', ');
-    const rows = all<{ rule_id: string | null; hits: number; confirmed: number; false_alarms: number }>(
+    const sent = all<{ rule_id: string | null; status: string; finding_id: string | null }>(
       this.db,
-      `SELECT json_extract(l.lead_json, '$.oracle.rule_id') AS rule_id, COUNT(*) AS hits,
-         SUM(CASE WHEN f.status IN (${list(CONFIRMED_STATUSES)}) THEN 1 ELSE 0 END) AS confirmed,
-         SUM(CASE WHEN l.status = 'dismissed' OR f.status IN (${list(FALSE_ALARM_STATUSES)}) THEN 1 ELSE 0 END) AS false_alarms
-       FROM engine_leads l LEFT JOIN findings f ON f.id = l.finding_id
-       WHERE l.project_id = ? AND json_extract(l.lead_json, '$.oracle.layer') = 'ruleset'
-       GROUP BY rule_id`,
+      `SELECT json_extract(lead_json, '$.expectation.id') AS rule_id, status, finding_id FROM leads
+        WHERE project_id = ? AND json_extract(lead_json, '$.oracle') = 'rule'`,
       projectId,
+    ).map((l) => ({ rule_id: l.rule_id, dismissed: l.status === 'dismissed', finding_id: l.finding_id }));
+    const status = new Map(
+      all<{ id: string; status: string }>(this.db, 'SELECT id, status FROM findings WHERE project_id = ?', projectId).map((f) => [
+        f.id,
+        f.status,
+      ]),
     );
-    const stats = new Map<string, RuleStats>();
-    for (const r of rows) if (r.rule_id) stats.set(r.rule_id, ruleStats(r.hits, r.confirmed, r.false_alarms));
-    return stats;
+    const is = (statuses: readonly string[], findingId: string | null) => statuses.includes(status.get(findingId ?? '') ?? '');
+    const counts = new Map<string, { hits: number; confirmed: number; false_alarms: number }>();
+    for (const l of [...sent, ...leadCountsOfBefore(this.db, projectId)]) {
+      if (!l.rule_id) continue;
+      const c = counts.get(l.rule_id) ?? { hits: 0, confirmed: 0, false_alarms: 0 };
+      c.hits++;
+      if (is(CONFIRMED_STATUSES, l.finding_id)) c.confirmed++;
+      if (l.dismissed || is(FALSE_ALARM_STATUSES, l.finding_id)) c.false_alarms++;
+      counts.set(l.rule_id, c);
+    }
+    return new Map([...counts].map(([id, c]) => [id, ruleStats(c.hits, c.confirmed, c.false_alarms)]));
   }
 
   /** The engine's shipped rules in group order, or why there are none. */

@@ -59,7 +59,7 @@ const rect = { left: 40, top: 200, width: 600, height: 44 };
 const confidence = { score: 0.92, reason_code: 'identity_match:0.92' };
 
 const effect = (seq: number): ActEffect => ({
-  fact_id: `afc_view000${seq}`,
+  input_id: `inp_view000${seq}` as ActEffect['input_id'],
   step_id: null,
   seq,
   summary: `Act ${seq} removed a row`,
@@ -116,7 +116,7 @@ const revisit = (screenId: string, id: string, at: string): { summary: RevisitSu
         this_rect: null,
         detail: null,
         explained_by: {
-          fact_id: 'afc_view0002',
+          input_id: 'inp_view0002' as ActEffect['input_id'],
           session_id: null,
           step_id: null,
           acted_at: '2026-11-30T09:30:00.000Z',

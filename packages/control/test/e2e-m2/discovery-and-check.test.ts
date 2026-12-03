@@ -134,7 +134,7 @@ describe.each(CHECKERS)('a discovery and a verification end to end, checked by t
     expect(inboxItem(w, d.leadId)).toMatchObject({ status: said.verdict, status_reason: null });
     expect(inboxItem(w, d.leadId).checks[0]?.verdict).toEqual(given);
     // The same over the HTTP API, as the dashboard reads it.
-    const res = await w.api('GET', `/api/v1/projects/${PROJECT}/leads/sent`);
+    const res = await w.api('GET', `/api/v1/projects/${PROJECT}/leads`);
     expect(res.status).toBe(200);
     const shown = SentLeads.parse(res.body).leads.find((l) => l.lead_id === d.leadId);
     expect(shown).toMatchObject({ checker, status: said.verdict, verdict: given.verdict, gate: { held: false } });

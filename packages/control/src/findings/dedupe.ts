@@ -48,9 +48,6 @@ export interface Trigger {
   element: string | null;
 }
 
-/** Raised by the engine (a lead's suspect carries the facts behind it in place of a live act). */
-const fromLead = (f: Pick<Finding, 'gate'>) => !!f.gate?.facts?.length;
-
 /** An element description for comparison: lower case, words only, no articles ("the Delete button" = "Delete button"). */
 const norm = (s: string) =>
   s
@@ -170,11 +167,6 @@ export class Dedupe {
     for (const c of cands) {
       // The same trigger screen.
       if (!((f.screen_id && c.screen_id === f.screen_id) || (myIdentity && this.identity(c) === myIdentity))) continue;
-      // An agent's suspect and an engine lead come from different steps and frames: the same screen and symptom will do.
-      if (fromLead(c) !== fromLead(f)) {
-        sameEffect.push(c);
-        continue;
-      }
       // The same kind of effect.
       if ((c.symptom_kind ?? 'static') !== myKind) continue;
       const t = this.trigger(c);

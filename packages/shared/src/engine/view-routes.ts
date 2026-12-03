@@ -6,9 +6,9 @@
 // Kept in their own list, apart from ENGINE_ROUTES; both go into engine-openapi.json.
 import { z } from 'zod';
 import { ImageRef, id, named, Rect, Timestamp } from '../common.js';
+import { InputId } from '../ids.js';
 import type { EngineRouteDef } from '../route-def.js';
 import { ActTimings, OutcomeClass, SettleResult } from './act-parts.js';
-import { InputId } from '../ids.js';
 import { Code, EngineId, openEnum } from './open.js';
 import { ENGINE_API_PREFIX } from './service.js';
 

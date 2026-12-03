@@ -8,9 +8,9 @@ import {
   EngineHealth,
   EngineHelloResponse,
   EngineUsage,
+  FindingVerification,
   HostMessage,
   KNOWN_ENGINE_COMPONENTS,
-  FindingVerification,
   LeadActionRequest,
   NavCounts,
   parseStrict,
@@ -88,7 +88,11 @@ describe('Leads', () => {
       state: 'judged',
       waiting: null,
       strategies: ['full_path'],
-      verdict: { lead_id: 'lead:1', verdict: { type: 'not_reproduced' }, attempts: [{ attempt_id: 'att:1', strategy: 'full_path', judgement: { result: 'clear', confidence: 0.9 } }] },
+      verdict: {
+        lead_id: 'lead:1',
+        verdict: { type: 'not_reproduced' },
+        attempts: [{ attempt_id: 'att:1', strategy: 'full_path', judgement: { result: 'clear', confidence: 0.9 } }],
+      },
       requested_at: '2026-12-01T10:00:00.000Z',
       updated_at: '2026-12-01T10:00:05.000Z',
     };
@@ -98,7 +102,9 @@ describe('Leads', () => {
     // A verdict its attempts do not carry is refused here like anywhere else.
     const unsupported = { ...check, verdict: { ...check.verdict, verdict: { type: 'reproduced' } } };
     expect(FindingVerification.safeParse({ finding_id: 'fnd_0001', checks: [unsupported], read_only: false }).success).toBe(false);
-    expect(FindingVerification.safeParse({ finding_id: 'fnd_0001', checks: [{ ...check, state: 'planning' }], read_only: false }).success).toBe(false);
+    expect(
+      FindingVerification.safeParse({ finding_id: 'fnd_0001', checks: [{ ...check, state: 'planning' }], read_only: false }).success,
+    ).toBe(false);
   });
 
   it('nav counts are two non-negative numbers', () => {

@@ -55,12 +55,18 @@ export class LeadChecks {
   request(projectId: string, leadId: string): StoredLeadCheck {
     const lead = this.d.store.leads.get(projectId, leadId);
     if (!lead) throw notFound('lead', leadId);
+    this.refusal(lead);
+    return this.openCheckOf(lead) ?? this.open(lead);
+  }
+
+  /** Throws the refusal of a check nobody may ask for: the lead is held, or was set aside. */
+  refusal(lead: SentLead): void {
     if (lead.lead.gate.type === 'held')
-      throw conflict(`lead ${leadId} is held (${lead.lead.gate.reason}): it is not sent to verification`, {
+      throw conflict(`lead ${lead.lead_id} is held (${lead.lead.gate.reason}): it is not sent to verification`, {
         gate: lead.lead.gate,
       });
-    if (lead.status === 'dismissed' || lead.status === 'closed') throw conflict(`lead ${leadId} is ${lead.status}: it is not checked`);
-    return this.openCheckOf(lead) ?? this.open(lead);
+    if (lead.status === 'dismissed' || lead.status === 'closed')
+      throw conflict(`lead ${lead.lead_id} is ${lead.status}: it is not checked`);
   }
 
   /** A person sets a lead aside: its open check stops, and a replay job that has not started is cancelled. */

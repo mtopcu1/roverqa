@@ -5,13 +5,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { ZodError, type z } from 'zod';
-import {
-  EngineError,
-  EngineHealth,
-  EngineHello,
-  EngineHelloResponse,
-  EngineSettings,
-} from '../src/index.js';
+import { EngineError, EngineHealth, EngineHello, EngineHelloResponse, EngineSettings } from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 import { fuzz } from './helpers/fuzz.js';
 

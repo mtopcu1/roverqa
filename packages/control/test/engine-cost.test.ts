@@ -1,5 +1,5 @@
 // The Overview's Engine cost card through the API: API spend, brain tokens and perception CPU time per confirmed bug,
-// and the leads per layer, over the last days. The leads counted are the ones stored before leads were kept as sent.
+// and the leads per oracle, over the last days. The leads counted are the ones stored before leads were kept as sent.
 import { afterEach, describe, expect, it } from 'vitest';
 import { seedFixtures } from '../src/seed.js';
 import { ManualClock } from '../src/util/clock.js';
@@ -61,7 +61,7 @@ async function setup(o: { engine?: boolean; usage?: boolean } = {}) {
 }
 
 describe('engine cost', () => {
-  it('spend, tokens and CPU time per confirmed bug, and leads per layer, over the window', async () => {
+  it('spend, tokens and CPU time per confirmed bug, and leads per oracle, over the window', async () => {
     const { engine, t } = await setup();
     const r = await t.call('GET', url());
     expect(r.status).toBe(200);
@@ -73,7 +73,7 @@ describe('engine cost', () => {
       brain: { tokens: 4500, per_confirmed_tokens: 2250 },
       perception: { cpu_ms: 90_000, per_confirmed_ms: 45_000 },
       perception_reason: null,
-      leads_by_layer: { ruleset: 2, app_vs_itself: 1, intuition: 0 },
+      leads_by_oracle: { rule: 2, history: 1, claim: 0 },
     });
     expect(r.body.api.cost_usd).toBeCloseTo(0.3, 6);
     expect(engine.usageCalls).toEqual([{ project_id: PROJECT, from: '2026-11-24T10:00:00.000Z', to: '2026-12-01T10:00:00.000Z' }]);

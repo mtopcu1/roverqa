@@ -50,10 +50,11 @@ describe('the second truths of control stay removed', () => {
     expect(mentioning(pattern, reads)).toEqual([]);
   });
 
-  it('reads the tables of the removed paths only to count what they hold of the past', () => {
+  it('reads the tables of the removed paths in one file only, the reader of what was stored before', () => {
     const tables = /\bengine_(leads|fact_refs|map_state|screens|screen_ids|steering|verify_jobs|verify_attempts)\b/;
-    // The rule statistics and the cost card count the leads stored before; nothing is written there any more.
-    expect(mentioning(tables, reads)).toEqual(['engine/cost.ts', 'engine/ruleset.ts']);
+    // The list of leads, the rule statistics and the cost card all go through it; nothing is written there any more.
+    expect(mentioning(tables, reads)).toEqual(['engine/stored-before.ts']);
+    expect(mentioning(/\bengine_verifications\b/, reads)).toEqual(['engine/stored-before.ts']);
     expect(mentioning(/(INSERT INTO|UPDATE|DELETE FROM) engine_/, reads)).toEqual([]);
   });
 
