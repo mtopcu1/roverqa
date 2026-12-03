@@ -43,35 +43,26 @@ When the expected screen or state is known (a route edge, or an element whose ou
 > [!NOTE]
 > A failed act is never a suspect. The step's `result.verification` records the check, and the findings gate reads it before any suspect is accepted.
 
-## Tries within one act
+## Inputs of one act
 
-One `act()` is one intent, but Midscene can need several inputs to get there. The agent watches every input separately (its own before frame and first reaction) and splits the act's fact (`packages/agent/src/hands/tries.ts`):
+One `act()` is one intent, but Midscene can need several device actions to get there. Every device action leaves one input on the session's stream (`packages/agent/src/hands/act-inputs.ts`, `hands/inputs.ts`), with the screen right before it, the screen it left and how the screen reacted to that one action.
 
-| What happened | Fact for the try | Fact for the act |
-|---|---|---|
-| The same element pressed twice in a row, the first press changed nothing | `role: retry`, `retry_reason: no_reaction` | The second press, `signals: [repeated_input, first_input_no_reaction]` |
-| The same element pressed twice, both changed something (paging twice) | none | Both presses, `signals: [repeated_input]` |
-| A detour undone (a menu opened and closed again, a wrong dropdown dismissed) | `role: retry`, `retry_reason: undone` | The inputs after the detour |
-| The act retried with deep-locate | `role: retry`, `no_reaction` (same element) or `missed_target` (another one) | The deep-locate try |
-
-```mermaid
-flowchart LR
-  I[inputs of one act] --> M{matched to<br/>sub-steps?}
-  M -- no --> W[one fact, as before<br/>tries_unmatched]
-  M -- yes --> P[planTries]
-  P --> R[retry facts<br/>evidence only]
-  P --> A[act fact<br/>replayed]
-```
+| Cause of an input | When |
+|---|---|
+| `brain` | The brain asked for it |
+| `retry_of` | It repeats an earlier input, named by its id, with the reason |
+| `route` | A step on the way to a target |
+| `probe` | A probe of the agent's own, such as a hover |
+| `setup` | A step before the work, such as signing in |
 
 Rules:
 
-1. An instruction that asks for the repetition ("click + twice", "3 times") keeps every press and raises no signal.
-2. The last input is never a retry, and an act that ends where it began keeps all its inputs: opening and dismissing was the instruction.
-3. Two presses on the same element, the second one only after the whole grace period, are reported like a second click ([findings.md](findings.md#gate)); the first-try frame is the screen before the second press.
-4. Retry facts come before the act's fact in `seq` order. A replay performs act facts only.
+1. Nothing is left out: a retry, a route step, a probe and a setup step each leave an input.
+2. The device actions are the ones the browser reported as they reached the page. When they don't line up with Midscene's sub-steps, no sub-step is guessed for an input.
+3. Two presses on the same element, the second one only after the whole grace period, are reported like a second click ([findings.md](findings.md#gate)).
 
 > [!NOTE]
-> Every frame of a split act is masked like the act's own frames: credential fields typed before that input are blanked.
+> Every frame of an input is masked like the act's own frames: credential fields typed before that input are blanked.
 
 ## Mission checklist
 
@@ -318,33 +309,17 @@ Callers judge: did the act do what it was meant to, is the symptom there. The ha
 | Rule | Value | Where |
 |---|---|---|
 | A response counts from | The input: after Midscene's plan, or after a recorded action's vision locate. Never before Rover's own work. The browser reports each input right before it reaches the page (`ActOptions.onInput`); without that, the input moment is estimated from Midscene's dump. | `ReactionWatch`, `inputMoment`, `SharedHands.act` |
-| First reaction | Watched from the last input of the act: a plain screenshot every 250 ms, a local pixel diff against the screen right before that input, no vision calls. Frames stay in memory and are never stored. Without a reaction within the grace period the watch stops; after one it goes on every second until the act returns, so a late change still counts. Not watched: the first look's time, an upper bound (`first_look_at` on the fact). | `ReactionWatch`, `ActPipeline.run` |
+| First reaction | Watched from the last input of the act: a plain screenshot every 250 ms, a local pixel diff against the screen right before that input, no vision calls. Frames stay in memory and are never stored. Without a reaction within the grace period the watch stops; after one it goes on every second until the act returns, so a late change still counts. Not watched: the first look's time, an upper bound (the reaction is `at_most`, never `measured`). | `ReactionWatch`, `ActPipeline.run` |
 | First look after an act | `settle_ms` after the input, on the hands' clock. No second wait when the act already waited that long. | `SharedHands.look` |
 | Small targets | Deep-locate (a cropped second pass) for targets under 50 px, with `vision_cost.crop_when_region_known` on. The replay asks for it too. | `BrowserHands.locate`, [Deep-locate](#deep-locate) |
 | A typed value that did not stick | Reported on the act that typed it (`typedMismatches`). A planned act fails; a replay goes on, and a replay that saw no symptom is inconclusive. | `SharedHands.act`, `takeTypedMismatches` |
 | Same screen | dHash distance ≤ 12 (`SAME_SCREEN_PHASH_DISTANCE`): navigation in a plan, a replaced screen, the replay's screen checks. | `hands/screen.ts` |
 | Settle | After the first change, look every 250 ms until the screen is still for 500 ms (`SETTLE_QUIET_MS`): `settled`. Still changing at the end of the grace period: `not_settled`. No change: `no_reaction`. Runs after the grace logic and changes none of its numbers. | `SharedHands.settle`, `ActRun.settle` |
-| Action fact | One `action.fact` per act (discovery: after its `step`; replay: per replayed step) ([engine contract](engine-contract.md#action-fact)): the action by content description, every input of the act in order (`action.sequence`: a select is two clicks, a typed field is a click and the text), before and settled frames, input moment, first reaction, settle. `action` is the last input. A fact that breaks the contract is dropped and logged; the act goes on. | `hands/fact.ts`, `SharedHands.fact` |
-| Baseline frame | On the first act on a newly reached screen (the first act, or a screen other than the last act's before frame by the same-screen rule), the hands wait `ROVERQA_BASELINE_MS` (default `300`, `0` = off) and take the before frame again. The new one is the before frame; the first goes to the act's fact as `baseline`, stored like the others. Cost: one wait and one screenshot per newly reached screen. | `hands/baseline.ts`, `SharedHands.before` |
+| Inputs | One input per device action of the act, in order, as a `stream.record` ([engine contract](engine-contract.md#parts-of-an-act)): what ran, where, the frames before and after, and the first reaction and settle. A select is two inputs; a typed field is a click and the text. | `hands/inputs.ts`, `hands/act-inputs.ts` |
 
 The replayer also sends live `repro.progress` (reset, setup, replay or AI steps per step, brain, check) for the finding's page.
 
-The replayer sends action facts too, with `source: replay` and the same frame as discovery:
-
-- One fact per replayed step that makes an input: located actions, or an AI step. A setup action, a scroll step, the sign-in before a brain-guided attempt and the brain's own acts send none.
-- A repro job has no session, so its facts are keyed by job and `attempt`, and `session_id` is null. Each fresh browser (an attempt, or its redo with AI-located steps) is the next `attempt`, from 0, and `seq` starts at 1 there. `step_id` and `plan_id` are null.
-- The settle wait starts after the step's own screen wait, so the replay's waits and measurements stay as they were. Cost: about 500 ms per step that changed the screen (longer while it keeps changing, up to the grace period).
-- A measured trigger's first reaction is the measured response. Its fact is sent before any second click.
-- A step's before frame follows the baseline rule above, so the trigger has a baseline frame whenever it is the first act on its screen.
-- A step that couldn't run sends a fact with `act_status: failed` and no after frame.
-- A step with several actions (a select, a click then typing) lists them all in `action.sequence`. A plan step built from a fact replays them all, in order (`factReplayActions` in `@roverqa/shared`).
-
-An engine's verification replay sends facts the same way, with its `plan_id`.
-
-A fact's `environment.app_version` is the run's `build_id` (`POST /api/v1/runs`), for discovery and replay alike. Without one it is null.
-
-> [!NOTE]
-> The old paths under `agent/src/runtime/` and `agent/src/repro/replay.ts` re-export from `hands/`, so existing tests import them unchanged. New code imports `hands/index.js`.
+A replay of a checker's plan sends its inputs the same way, on a stream of its own per attempt ([engine contract](engine-contract.md#how-the-agent-replays-a-plan)).
 
 ## Troubleshooting
 
@@ -358,9 +333,6 @@ A fact's `environment.app_version` is the run's `build_id` (`POST /api/v1/runs`)
 | `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
 | Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |
 | With the context reset on, the brain repeats work after a reset | The notes missed it: lower `after_steps` is not the fix; check the persona prompt asks the brain to keep notes, or turn the reset off. |
-| `action fact dropped: …` in control's log | The fact broke the contract (often a browser viewport below 320×240). The act ran as usual; fix the viewport in the project settings. |
-| Facts carry `first_look_at` on most acts | The browser port doesn't report inputs (`ActOptions.onInput`), so reactions are timed only at the first look. Check the port passes `onInput` to every device action. |
 | A replay times a response differently from discovery | Both must go through `hands/`. Check the caller doesn't call the browser port directly for the act, the first look or the grace poll. |
-| `tries_unmatched` grows | The browser port reports inputs that don't line up with Midscene's sub-steps; the act stays one fact. Check `onInput` passes the action's name. |
 | A mission keeps ending with `[mission checks not done: …]` | Read which check: a place the screens never name (rename the place in the goal to the app's own word), or a change the brain skipped. |
 | Route always fails at the same hop | The edge is broken in the app or the recorded flow is stale; control marks it from `route.edge_broken`. |

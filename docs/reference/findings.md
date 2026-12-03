@@ -151,56 +151,9 @@ Code: `packages/control/src/findings/flow.ts`, `repro-layers.ts`, `repro-plan.ts
 
 ## Verification boundary
 
-Control verifies a lead through one `VerificationEngine` (`packages/control/src/findings/verification.ts`). Control keeps the finding's status, triage, dedupe and filing. The engine decides what to replay, what the verdict is and what every view shows. It queues its jobs only through a `JobQueue` (`packages/control/src/runs/job-queue.ts`).
+Control verifies a suspect through one `VerificationEngine` (`packages/control/src/findings/verification.ts`). Control keeps the finding's status, triage, dedupe and filing. The engine decides what to replay, what the verdict is and what every view shows. It queues its jobs only through a `JobQueue` (`packages/control/src/runs/job-queue.ts`).
 
-The default is `EngineVerification` (`packages/control/src/engine/verification.ts`). While an [engine](engine-contract.md#verification) is enabled, it verifies through the engine's plans. Everything else goes to its `fallback`, `LayeredVerification`.
-
-```mermaid
-flowchart LR
-  A["Agent WS:<br/>suspect"] --> S[Findings.storeSuspect]
-  S --> P["FindingsPipeline<br/>(status, dedupe, filing)"]
-  P -- "verify / plan / stop" --> E["VerificationEngine<br/>(default: EngineVerification,<br/>else LayeredVerification<br/>over ReproLayers)"]
-  E -- "enqueue / cancel / schedule" --> Q[JobQueue]
-  Q --> R["RunsJobQueue:<br/>jobs table + Runs dispatcher"]
-  R -- "onReproJob" --> P
-  P -- "onJob, then verdict" --> E
-  P -- "report" --> F["IssueFiler +<br/>repro PDF"]
-```
-
-| `VerificationEngine` method | Does | Called by |
-|---|---|---|
-| `verify(findingId)` | Start verifying a finding in `repro_queued` | Triage, retries, unmerge |
-| `minimise(findingId, force?)` | Shorten the path of a confirmed or filed finding | Confirmation, `analyze_repro`, backfill |
-| `owns(jobId)` | The engine's job and its kind (`replay` needs an app, `analysis` asks the brain only) | Scheduler (`needsApp`, `failOnReject`) |
-| `plan(job)` / `analysisRequest(job)` | The `JobAssignment` of a replay or analysis job | `Runs` when it assigns a job |
-| `verifyAssignment(job)` | Optional. An engine replay job's `verify: { plan, strategy }` | `Runs` when it assigns a job |
-| `onJob(job)` / `onAnalysis(r)` | A job changed; the brain answered | Pipeline, on `job.updated` and `repro.analysis` |
-| `onAttempt(attempt)` | Optional. An engine replay's `verify.attempt`; returns the repro attempt control stores | Pipeline, on `verify.attempt` |
-| `verdict(findingId)` / `clearVerdict(findingId)` | The verdict not applied yet; applied | Pipeline (`applyVerdict`, one transaction with the status move) |
-| `stop(findingId, why)` | Cancel open jobs, end the analysis | A user rejects it; reconcile finds it lost |
-| `unhandledJobs()` | Jobs that ended while nobody handled them | Reconcile |
-| `report(finding)` | What every view shows (next table) | Filing, issue updates, the repro PDF |
-
-| `VerificationReport` field | Holds |
-|---|---|
-| `attempts`, `reproduced` | The round that confirmed the finding: the attempts of the job of the last reproduced attempt, else of the last round |
-| `path`, `short` | The one path the issue and the PDF show: the verified short path when it is no longer than the trimmed recording, else the recording trimmed to state changes |
-| `recorded` | For a recorded `path`: each step's index in `repro_path`, so live screenshots stay on their steps |
-| `fullPath` | Everything up to the trigger, when it is not `path` |
-| `analysis` | The cause analysis, as stored |
-
-| `JobQueue` method | Does | Default (`RunsJobQueue`) |
-|---|---|---|
-| `enqueue(spec, after?)` | Store a queued repro job for a finding (no run) | A `jobs` row as the reporting session's persona, else the project's first; `job.updated` through `after` |
-| `cancel(jobId, why, after?)` | Cancel a job that is still queued; `null` for a missing or handed-out one | Status `cancelled`, `outcome_summary` = `why` |
-| `status(jobId)` | The job's status, `null` when there is none | Read from `jobs` |
-| `schedule()` | Hand queued jobs to agents now | `Runs.tick()` |
-| `onReproJob(projectId, fn)` | Every change of a finding's repro jobs | Event bus `job.updated`, kind `repro` with a `finding_id` |
-
-> [!NOTE]
-> Writes inside a layer transaction pass their own `after`: the `job.updated` event waits for the commit, so a write that rolls back announces nothing.
-
-### Use another engine
+The default is `LayeredVerification`. A lead of a checker is checked apart from it: control asks the run's checker for a plan and reads its verdict ([engine contract](engine-contract.md#verification)).
 
 Registration only: no loader, no setting.
 
@@ -292,7 +245,7 @@ Run metrics count the layers under `repro_layers` (generated table in [settings.
 
 ### Issue
 
-The filer shows the engine's report (`issueView(finding, report)`): the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. The **Reproduced** row and the `rover:flaky` label count the round that confirmed the finding. **Full path (N steps)** follows, collapsed, when the steps are shorter than the full path. A body over 60,000 characters is shortened and links to `report.md` ([issue-format.md](../issue-format.md#rules)).
+The filer shows the verification report (`issueView(finding, report)`): the short path when it is verified and no longer than the recorded path, else the recorded path trimmed to state changes. The **Reproduced** row and the `rover:flaky` label count the round that confirmed the finding. **Full path (N steps)** follows, collapsed, when the steps are shorter than the full path. A body over 60,000 characters is shortened and links to `report.md` ([issue-format.md](../issue-format.md#rules)).
 
 ### Direct path in every view
 
@@ -314,8 +267,7 @@ The status line is `findingStatusLine` (dashboard): the pipeline's `statusLine` 
 | Same kind of effect | The same symptom kind (`static` / `change`, missing = static) and the same trigger step type (`act:Tap`, `act:Input`, `scroll`, `route_to`, ...). For a change symptom the trigger element is the same too (equal description, articles ignored, or cosine ≥ `findings.dedupe_threshold`): "Delete" and "Sign out" are different bugs however alike the wording |
 | Same symptom | Title + actual equal by `dedupe_key` or embedding cosine ≥ `findings.dedupe_threshold` (0.92) |
 | No cross-screen rule | The former semantic rule (screen + symptom + intent embedded together) is gone: "stays the same" / "still" texts embed close for any two change symptoms |
-| Engine lead group | A lead's group is its screen (`before.screen_id`, else `state_id`, else the screen name), its overlay, its rule (`rule:<rule_id>`, the intuition question, or `app_vs_itself`), the metric it measured and, for a change, the element acted on. A new lead whose group already has an open finding is a sighting of it, whatever the wording: the engine raises the same lead again from every fact that shows it. Once the group's finding is closed (rejected, dropped, ...), the next lead makes a new finding. Stored in `engine_leads.group_key` |
-| Agent suspect and engine lead | Only the same trigger screen and the same symptom: the lead is about the fact that showed the effect, not the step the agent reported, so the trigger step and symptom kind aren't compared. A lead's `dedupe_key` uses `observed.effect` without the measurement, so the agent's wording of the same effect matches |
+| A lead of a checker | Leads with the same `key` are one defect: a lead whose key already has a finding joins that finding and makes no new one. The key is the checker's and depends on the defect only, never on the state of the screen ([engine contract](engine-contract.md#lead)) |
 | Slow response, no reaction | Only against the same kind, and only by `dedupe_key` (screen key + kind + element): two slow controls on one screen stay two findings. No embedding rule |
 | Unmerge | **Unmerge** on a merged finding (`unmerge` action): it leaves the cluster (the head loses its sighting and one occurrence), goes to `repro_queued` and is verified on its own. `unmerged_from` keeps the head, so the pair never clusters again |
 | When | Before any verification: a suspect is clustered onto a finding being verified, waiting for a retry, or confirmed/filed (`CLUSTER_STATUSES`), and gets no job of its own. Reproduced ones are checked again against reproduced/confirmed/filed. |
