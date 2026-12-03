@@ -69,6 +69,9 @@ const item = (c: Running, leadId: string) => {
 const verifyCalls = (engine: FakeRecordEngine) => engine.calls.filter((call) => call.startsWith('POST /leads/'));
 const verifyOf = (leadId: string) => `POST /leads/${encodeURIComponent(leadId)}/verify`;
 
+/** How many replay jobs there are, whatever their state. */
+const replayJobs = (c: Running) => c.ctl.db.prepare("SELECT COUNT(*) AS n FROM jobs WHERE kind = 'repro'").get();
+
 /** The replay job of the plan, as stored. */
 function replayJob(c: Running, planId: string): Job {
   const jobId = c.store.plan(PROJECT, planId)?.job_id;
@@ -405,5 +408,130 @@ describe('the check of a lead', () => {
     await settle(c);
     expect(engine.calls.filter((call) => !call.startsWith('GET /leads')).length).toBe(asked);
     expect(item(c, l.id).status).toBe('dismissed');
+  });
+
+  it('a lead whose gate turns held while its check waits is not sent to verification: the check stops', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' });
+    await c.sent.sync();
+    engine.down = true;
+    for (let i = 0; i < 3; i++) await c.checks.advance();
+    engine.down = false;
+    const before = verifyCalls(engine).length;
+    const [check] = c.store.checksOf(PROJECT, l.id);
+    // Still asked for, or already planned: either way the lead is sent again, held, before the next step.
+    engine.leads.set(PROJECT, [{ ...l, gate: { type: 'held', reason: 'confidence under the limit of the expectation' } }]);
+    await c.sent.sync();
+    for (let i = 0; i < 3; i++) await c.checks.advance();
+    expect(c.store.check(check?.id ?? '')?.state).toBe('stopped');
+    expect(verifyCalls(engine).length).toBe(before);
+    expect(item(c, l.id)).toMatchObject({
+      status: 'open',
+      status_reason: 'the lead is held (confidence under the limit of the expectation)',
+      gate: { held: true },
+    });
+    for (let i = 0; i < 3; i++) await settle(c);
+    expect(verifyCalls(engine).length).toBe(before);
+  });
+
+  it('a lead that passed the gate and was stored without a check (control stopped in between) gets its check on the next pass', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = lead({ id: 'lead:stored', key: 'k:1' });
+    engine.plans.set(l.id, plan({ plan_id: 'plan:stored', lead_id: l.id }));
+    // Stored as a page is stored, and nothing after it ran.
+    c.store.put(l, { project_id: PROJECT, checker: 'engine', run_id: c.run.id, job_id: null }, '2026-12-01T10:00:00.000Z');
+    c.store.put(
+      lead({ id: 'lead:held', key: 'k:2', gate: { type: 'held', reason: 'expectation_unknown' } }),
+      { project_id: PROJECT, checker: 'engine', run_id: c.run.id, job_id: null },
+      '2026-12-01T10:00:00.000Z',
+    );
+    await c.checks.advance();
+    await c.checks.advance();
+    expect(c.store.checksOf(PROJECT, l.id).map((check) => check.state)).toEqual(['running']);
+    expect(c.store.checksOf(PROJECT, 'lead:held')).toEqual([]);
+    expect(verifyCalls(engine)).toEqual([verifyOf(l.id)]);
+  });
+
+  it.each(['failed', 'cancelled', 'blocked'] as const)(
+    'a replay job that %s with no verdict from the checker stops the check: the lead is open with the reason and can be checked again',
+    async (end) => {
+      const engine = new FakeRecordEngine();
+      const c = await running(engine);
+      const l = serve(engine, { id: 'lead:1', key: 'k:1' });
+      await settle(c);
+      endJob(c, replayJob(c, `plan:${l.id}`), end);
+      await settle(c);
+      const [check] = c.store.checksOf(PROJECT, l.id);
+      expect(check).toMatchObject({ state: 'stopped', verdict: null });
+      expect(item(c, l.id)).toMatchObject({
+        status: 'open',
+        status_reason: `the replay job ended ${end} and the checker has no verdict (evidence_missing: no attempt is judged yet)`,
+      });
+      // Nothing is asked of the checker for a stopped check, and the lead is not checked again by itself.
+      const asked = engine.calls.filter((call) => !call.startsWith('GET /leads')).length;
+      for (let i = 0; i < 3; i++) await settle(c);
+      expect(engine.calls.filter((call) => !call.startsWith('GET /leads')).length).toBe(asked);
+      // A person asks again: a new check, and a new plan of the checker is replayed.
+      engine.plans.set(l.id, plan({ plan_id: 'plan:again', lead_id: l.id }));
+      const again = c.checks.request(PROJECT, l.id);
+      expect(again.id).not.toBe(check?.id);
+      await settle(c);
+      expect(replayJob(c, 'plan:again').status).toBe('queued');
+    },
+  );
+
+  it('a replay job that failed after the checker got enough to judge still gets its verdict as sent', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' }, verdict('flaky', ['violated', 'clear']));
+    await settle(c);
+    endJob(c, replayJob(c, `plan:${l.id}`), 'failed');
+    await settle(c);
+    expect(item(c, l.id)).toMatchObject({ status: 'flaky', checks: [{ state: 'judged' }] });
+  });
+
+  it('a checker that has no new plan for a lead it could not check answers the next check with the verdict of that plan, and nothing is replayed twice', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const judged = verdict('could_not_check', ['unknown', 'unknown']);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' }, judged);
+    await settle(c);
+    endJob(c, replayJob(c, `plan:${l.id}`));
+    await settle(c);
+    expect(item(c, l.id).status).toBe('open');
+    // The same plan id comes back for the second check.
+    c.checks.request(PROJECT, l.id);
+    await settle(c);
+    const checks = c.store.checksOf(PROJECT, l.id);
+    expect(checks.map((check) => check.state)).toEqual(['judged', 'judged']);
+    expect(checks[1]?.verdict).toEqual({ ...judged, lead_id: l.id });
+    expect(c.store.plansOf(checks[1]?.id ?? '')).toEqual([]);
+    expect(item(c, l.id)).toMatchObject({ status: 'open', status_reason: 'diverged' });
+    expect(replayJobs(c)).toEqual({ n: 1 });
+  });
+
+  it('while records of the replay still wait for the engine, no further plan is asked for', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' });
+    await settle(c);
+    const job = replayJob(c, `plan:${l.id}`);
+    // A record of the replay that the engine has not taken.
+    c.ctl.store.records.append(
+      { project_id: PROJECT, run_id: null, job_id: job.id, checker: 'engine' },
+      streamOf().input(0),
+      c.ctl.clock.now().toISOString(),
+    );
+    endJob(c, job);
+    await c.checks.advance();
+    await c.checks.advance();
+    expect(verifyCalls(engine)).toEqual([verifyOf(l.id)]);
+    expect(c.store.checksOf(PROJECT, l.id)[0]).toMatchObject({ state: 'running', waiting: { reason: 'evidence_missing' } });
+    // Delivered: now the checker is asked what to replay next.
+    await c.ctl.engineFacts.records?.flush();
+    await c.checks.advance();
+    expect(verifyCalls(engine)).toEqual([verifyOf(l.id), verifyOf(l.id)]);
   });
 });

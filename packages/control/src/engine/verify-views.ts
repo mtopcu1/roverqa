@@ -9,15 +9,19 @@ import {
   type Lead,
   type ReproAttempt,
   type ReproStep,
+  type Verdict as SentVerdict,
   SuspectReport,
+  type Unknown,
   type VerifyAttempt,
   type VerifyPlan,
   type VerifyReport,
 } from '@roverqa/shared';
+import type { Db } from '../db/migrate.js';
 import type { Verdict } from '../findings/pending-verdict.js';
 import type { ReproPlan } from '../findings/verification.js';
 import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
-import type { LeadStore, StoredLeadCheck, StoredLeadPlan } from '../store/leads.js';
+import type { LeadStatus, LeadStore, StoredLeadCheck, StoredLeadPlan } from '../store/leads.js';
+import { one } from '../store/rows.js';
 import { sha256Hex } from '../util/ids.js';
 
 /** The suspect a stored finding is: what it was reported with, the engine's lead included when it came from one. */
@@ -189,4 +193,27 @@ export function leadCheckViews(leads: Pick<LeadStore, 'checksOf' | 'plansOf'>, p
       created_at: p.created_at,
     })),
   }));
+}
+
+/** The status a lead takes from the verdict of its check, one to one. Could not check: open again, with the reason. */
+export const STATUS_OF: Record<SentVerdict['verdict']['type'], LeadStatus> = {
+  reproduced: 'reproduced',
+  not_reproduced: 'not_reproduced',
+  flaky: 'flaky',
+  could_not_check: 'open',
+};
+
+/** A reason as sent, in one line: the reason code and the detail when there is one. */
+export const reasonText = (u: Unknown) => (u.detail ? `${u.reason}: ${u.detail}` : u.reason);
+
+/** The persona a check replays as: that of the job the lead came from, while the project still has it; else the project's first. */
+export function checkPersona(
+  store: { project(id: string): { personas: { id: string }[] }; leads: Pick<LeadStore, 'get'> },
+  db: Db,
+  check: StoredLeadCheck,
+): string | null {
+  const personas = store.project(check.project_id).personas;
+  const from = store.leads.get(check.project_id, check.lead_id)?.job_id ?? null;
+  const seen = from ? (one<{ persona_id: string }>(db, 'SELECT persona_id FROM jobs WHERE id = ?', from)?.persona_id ?? null) : null;
+  return personas.find((p) => p.id === seen)?.id ?? personas[0]?.id ?? null;
 }
