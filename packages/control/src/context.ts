@@ -15,6 +15,11 @@ import {
 import Database from 'better-sqlite3';
 import { Auth } from './auth.js';
 import { type BlobLimits, BlobStore } from './blobs.js';
+import { Checkers } from './checker/checkers.js';
+import { CheckerChoice } from './checker/choice.js';
+import { EngineChecker } from './checker/engine.js';
+import { EngineHttp } from './checker/engine-http.js';
+import { type CheckerHost, registerCheckerModules } from './checker/host.js';
 import { loadSecretKey, parseKey } from './credentials/crypto.js';
 import { hydrateAssignmentSecrets, stripAssignmentSecrets } from './credentials/outbox.js';
 import { Redactor, redactingLog } from './credentials/redact.js';
@@ -25,16 +30,21 @@ import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EngineClient } from './engine/client.js';
 import { EngineFacts } from './engine/facts.js';
+import * as engineInboxModule from './engine/inbox.js';
 import { EngineLeads } from './engine/leads.js';
 import { EngineMapProvider } from './engine/map.js';
+import * as engineMapSteeringModule from './engine/map-steering.js';
 import { ProjectRulesets } from './engine/ruleset.js';
+import * as engineVerificationModule from './engine/verification.js';
 import { engineVerification } from './engine/verification.js';
+import * as engineViewsModule from './engine/views.js';
 import { EngineViews } from './engine/views.js';
 import { EventBus } from './events.js';
 import { Findings, noopFindingsFlow } from './findings/findings.js';
 import { FindingsPipeline } from './findings/flow.js';
 import { PipelineView } from './findings/pipeline.js';
 import type { VerificationEngineFactory } from './findings/verification.js';
+import * as findingsVerificationModule from './findings/verification.js';
 import { githubApiBase } from './github/api-base.js';
 import type { FetchLike } from './github/client.js';
 import { IssueFiler } from './github/filer.js';
@@ -58,6 +68,7 @@ import { Preflight } from './runs/preflight.js';
 import { AUTO_RESUME_EVERY_MS } from './runs/queue-hold.js';
 import { Runs } from './runs/runs.js';
 import { SettingsStore } from './settings.js';
+import * as steeringModule from './steering/steering.js';
 import { RawStore } from './store/raw.js';
 import { UsageCapService } from './usage/caps.js';
 import { Usage } from './usage/usage.js';
@@ -184,6 +195,12 @@ export class Control {
   readonly periodic: PeriodicTasks;
   /** The optional engine (ControlConfig.engine); every call fails with `disabled` while it is off. */
   readonly engine: EngineClient;
+  /** Which checker answers for a run, a job or a lead: the one written on the run, never another (checker/checkers.ts). */
+  readonly checkers: Checkers;
+  /** What a module with work behind the checker seam is wired with (checker/host.ts). */
+  readonly checkerHost: CheckerHost;
+  /** Periodic tasks modules registered: `start()` begins them. Null once started (a later one begins at once). */
+  private startTasks: { task: string; ms: number; fn: () => unknown }[] | null = [];
   /** Action facts on their way to the engine (stored only while it is enabled). */
   readonly engineFacts: EngineFacts;
   /** Leads pulled from the engine: suspects into the findings flow, warnings kept (engine/leads.ts). */
@@ -226,7 +243,7 @@ export class Control {
     this.db = openDb(dbPath);
     migrate(this.db, undefined, this.log);
     this.embedder = opts.embedder ?? new E5Embedder(this.config.embedder.model, join(dataDir, 'models'));
-    this.store = new RawStore(this.db);
+    this.store = new RawStore(this.db, { checkerOfNewRun: () => this.checkers.choose() });
     this.auth = new Auth(this.db, this.clock);
     this.settings = new SettingsStore(this.db, this.clock, this.config);
     const key = opts.encryptionKey
@@ -254,6 +271,7 @@ export class Control {
     ({ map: this.map, memory: this.memory, provider: this.defaultMapProvider } = this.defaultMap(opts.visualPool));
     const fallback = this.defaultMapProvider;
     this.engine = this.engineClient(opts.fetch);
+    ({ checkers: this.checkers, host: this.checkerHost } = this.checkerSeam(opts.fetch));
     this.engineMap = this.engineMapProvider(fallback);
     this.mapProvider = opts.mapProvider?.({ db: this.db, log: this.log, fallback }) ?? this.engineMap;
     this.mapMaintenanceOnStart = opts.mapMaintenanceOnStart ?? true;
@@ -267,6 +285,7 @@ export class Control {
       secrets: this.secrets,
       clock: this.clock,
       fetch: fetchFn,
+      beforeRun: () => this.checkers.refresh(),
     });
     const runsDeps = [this.settings, this.secrets, this.mapProvider, this.periodic, this.preflight] as const;
     this.runs = new Runs(this.db, this.clock, this.bus, this.store, ...runsDeps);
@@ -384,8 +403,63 @@ export class Control {
     this.runs.visionHealth = (id) => this.health.status(`vision:${id}`);
     // The Queue row follows a hold at once instead of at the next periodic run.
     this.runs.holds.onChange = () => void this.health.run('queue', false).catch(() => {});
+    this.registerCheckerModules();
     this.assertWired();
     this.dirLock?.ready();
+  }
+
+  /**
+   * The checker seam: the registry, the engine adapter behind it and what modules are wired with. The checker of a new
+   * run is chosen from the engine client's last hello (checker/choice.ts); the built-in adapter registers itself.
+   */
+  private checkerSeam(fetchFn: FetchFn | undefined): { checkers: Checkers; host: CheckerHost } {
+    const engineCalls = new EngineHttp({
+      settings: () => this.config.engine,
+      resolveToken: (ref) => this.secrets.resolve(ref),
+      fetch: fetchFn ?? ((url, init) => fetch(url, init)),
+      hello: () => this.engine.hello(),
+    });
+    const engineChecker = new EngineChecker(engineCalls);
+    const choice = new CheckerChoice(this.engine, () => this.clock.now().getTime());
+    const checkers = new Checkers({ store: this.store, choose: () => choice.choose(), refresh: () => choice.refresh() });
+    checkers.register(engineChecker);
+    const host: CheckerHost = {
+      checkers,
+      engineCalls,
+      engineSettings: () => this.config.engine,
+      engineWaiting: () => engineChecker.waiting(),
+      store: this.store,
+      db: this.db,
+      clock: this.clock,
+      bus: this.bus,
+      log: this.log,
+      every: (task, ms, fn) => (this.startTasks ? void this.startTasks.push({ task, ms, fn }) : this.every(task, ms, fn)),
+    };
+    return { checkers, host };
+  }
+
+  /**
+   * Every part of control that may have work behind the checker seam gets its `register` hook called, when it has
+   * one (checker/host.ts). A module moves behind the seam by adding the hook: this list does not change for it.
+   */
+  private registerCheckerModules(): void {
+    registerCheckerModules(this.checkerHost, [
+      this.engine,
+      this.engineFacts,
+      this.engineLeads,
+      this.engineMap,
+      this.mapProvider,
+      this.findings,
+      this.findingsFlow,
+      this.pipeline,
+      this.hub,
+      engineVerificationModule,
+      engineInboxModule,
+      engineMapSteeringModule,
+      engineViewsModule,
+      steeringModule,
+      findingsVerificationModule,
+    ]);
   }
 
   /** What the health checks read and call: the checks' one seam (tests inject fetch and the token validator). */
@@ -519,6 +593,8 @@ export class Control {
       // The engine's map and steering feed, kept current for control's synchronous map reads (engine/map-store.ts).
       this.every('engine.map', 2_000, () => this.engineMap.sync());
     }
+    for (const t of this.startTasks ?? []) this.every(t.task, t.ms, t.fn);
+    this.startTasks = null;
     this.startFindingsSweep();
     // System health: all checks now and every 60 s (Settings → Health).
     if (opts.healthChecks !== false) this.health.start();
