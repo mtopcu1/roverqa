@@ -73,6 +73,20 @@ describe('the second truths of control stay removed', () => {
     expect(mentioning(/outcome_summary\?*\.(startsWith|includes|match)\(|\bREPRO_TIMEOUT_NOTE\b/)).toEqual([]);
   });
 
+  it('names no lead status of the removed inbox, and writes nothing to what was stored before, also in the memory reset', () => {
+    const reset = FILES.find((f) => f.file === 'memory/reset.ts')?.text ?? '';
+    expect(reset).not.toMatch(/'capped'|'unmapped'/);
+    expect(reset).not.toMatch(/(INSERT INTO|UPDATE|DELETE FROM) engine_(leads|verifications)\b/);
+  });
+
+  it('never asks a target app itself: its rows on the Health page read what hosts and agents reported', () => {
+    const rows = ['health/checks-target.ts', 'health/app-health.ts', 'health/instances.ts'];
+    const text = FILES.filter((f) => rows.includes(f.file)).map((f) => f.text);
+    expect(text).toHaveLength(rows.length);
+    for (const t of text) expect(t).not.toMatch(/\bfetch\(|control probes/);
+    expect(mentioning(/without it control probes alone/)).toEqual([]);
+  });
+
   it('steers over one pair of map tables', () => {
     expect(mentioning(/\bMapTables\b|\bOWN_MAP_TABLES\b/)).toEqual([]);
   });
