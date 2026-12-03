@@ -74,6 +74,8 @@ export interface FlowDeps {
   log?: (level: 'info' | 'warn' | 'error', msg: string, extra?: Record<string, unknown>) => void;
 }
 
+/** A finding of a lead as sent follows the verdict of its lead (findings.ts): it is not confirmed or replayed here. */
+const NOT_OF_LEAD = 'NOT EXISTS (SELECT 1 FROM leads l WHERE l.finding_id = f.id)';
 const RETRYABLE = ['flaky', 'not_reproduced', 'unconfirmed', 'inconclusive'] as const;
 /** reconcile leaves a finding alone this long after its last change (a verification may still be starting). */
 export const RECONCILE_GRACE_MS = 10 * 60_000;
@@ -682,7 +684,7 @@ export class FindingsPipeline implements FindingsFlow {
       await each(r.id, 'a stored verdict', () => this.applyVerdict(r.id));
     for (const r of all<Pick<RowOf<'findings'>, 'id' | 'updated_at'>>(
       this.d.db,
-      "SELECT id, updated_at FROM findings WHERE status = 'reproduced'",
+      `SELECT id, updated_at FROM findings f WHERE status = 'reproduced' AND ${NOT_OF_LEAD}`,
     )) {
       if (Date.parse(r.updated_at) > cutoff) continue;
       await each(r.id, 'confirming a reproduced finding', async () => {
@@ -734,7 +736,7 @@ export class FindingsPipeline implements FindingsFlow {
       `SELECT f.id, COALESCE(
            (SELECT MAX(e.at) FROM finding_events e WHERE e.finding_id = f.id AND e.to_status = f.status), f.updated_at
          ) AS since
-         FROM findings f WHERE f.status IN (${RETRYABLE.map(() => '?').join(',')}) ORDER BY since, f.id`,
+         FROM findings f WHERE f.status IN (${RETRYABLE.map(() => '?').join(',')}) AND ${NOT_OF_LEAD} ORDER BY since, f.id`,
       ...RETRYABLE,
     );
     for (const r of rows) {

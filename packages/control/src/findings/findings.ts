@@ -1,5 +1,9 @@
 // Findings store: suspects (through the gate), FINDING_TRANSITIONS, user actions, repro results stored raw.
 // The repro → dedupe → issue flow lives in `flow.ts` and plugs in through `FindingsFlow`.
+//
+// Findings of leads as sent follow the verdict (`followVerdicts`): a lead becomes a finding only once its check has a
+// verdict, the verdict is the status of the finding one to one, and leads with the same key as sent are one finding.
+// Could not check makes no finding. Such a finding is never replayed the old way: a retry is a check of its lead.
 import {
   canTransition,
   FINDING_USER_ACTION_FROM,
@@ -7,18 +11,22 @@ import {
   type FindingActor,
   type FindingStatus,
   type FindingUserAction,
+  newId,
   type ReproAnalysisResult,
   type ReproAttempt,
+  type Verdict as SentVerdict,
   type SuspectReport,
   userActionAllowed,
   type VerifyAttempt,
 } from '@roverqa/shared';
 
+import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { MapLookups } from '../map/provider.js';
 import { findingFromRow } from '../store/findings.js';
-import { json, one, type RowOf } from '../store/rows.js';
+import type { StoredLead, StoredLeadCheck } from '../store/leads.js';
+import { all, json, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError, notFound } from '../util/errors.js';
 import { sha256Hex } from '../util/ids.js';
@@ -74,7 +82,21 @@ export function dedupeKey(key: { area: string; kind: string; overlay: string | n
 /** Statuses of a finding whose layered verification is running: its layer jobs' attempts are its repro attempts. */
 export const VERIFYING = new Set<FindingStatus>(['repro_queued', 'repro_running']);
 
+/** What the verdict of a check can make a finding: the verdict type is the status, one to one. Could not check is none. */
+const VERDICT_STATUSES = ['reproduced', 'flaky', 'not_reproduced'] as const;
+type VerdictStatus = (typeof VERDICT_STATUSES)[number];
+const isVerdictStatus = (s: string): s is VerdictStatus => VERDICT_STATUSES.some((v) => v === s);
+
+const FOLLOW_VERDICTS_EVERY_MS = 5_000;
+/** A lead as sent carries no severity. Its finding is stored as S3 (wrong but usable) until a person says otherwise. */
+const JUDGED_LEAD_SEVERITY = 'S3';
+
+/** A judged check of a lead. */
+type Judged = { lead: StoredLead; check: StoredLeadCheck; verdict: SentVerdict };
+
 export class Findings {
+  private host: CheckerHost | null = null;
+
   constructor(
     private db: Db,
     private clock: Clock,
@@ -86,6 +108,153 @@ export class Findings {
 
   private now() {
     return this.clock.now().toISOString();
+  }
+
+  /** The checker seam (checker/host.ts): the findings of leads as sent follow the verdicts from here on. */
+  register(host: CheckerHost): void {
+    this.host = host;
+    host.every('findings.verdicts', FOLLOW_VERDICTS_EVERY_MS, () => this.followVerdicts());
+  }
+
+  /**
+   * One pass over the leads as sent. A lead whose check has a verdict, and that has no finding yet, joins the finding
+   * of the leads with its key or becomes a new one. Then every such finding takes the latest verdict of its leads.
+   * Read from the store each time, so a pass that was cut short is made up for by the next.
+   */
+  followVerdicts(): void {
+    const host = this.host;
+    if (!host) return;
+    const leads = host.store.leads;
+    const marks = VERDICT_STATUSES.map(() => '?').join(', ');
+    const without = all<{ project_id: string; lead_id: string }>(
+      this.db,
+      `SELECT project_id, lead_id FROM leads WHERE finding_id IS NULL AND status IN (${marks}) ORDER BY received_at, lead_id`,
+      ...VERDICT_STATUSES,
+    );
+    for (const row of without) {
+      const lead = leads.get(row.project_id, row.lead_id);
+      const judged = lead ? this.lastJudged([lead]) : null;
+      // Nothing reaches the findings without a verdict.
+      if (!lead || !judged || !isVerdictStatus(judged.verdict.verdict.type)) continue;
+      const same = leads.withKey(lead.project_id, lead.lead.key).find((l) => l.finding_id !== null);
+      if (same?.finding_id) this.joinFinding(host, lead, same.finding_id);
+      else this.findingOfLead(host, judged, judged.verdict.verdict.type);
+    }
+    for (const row of all<{ id: string }>(this.db, 'SELECT DISTINCT finding_id AS id FROM leads WHERE finding_id IS NOT NULL ORDER BY 1')) {
+      const judged = this.lastJudged(leads.ofFinding(row.id));
+      if (judged && isVerdictStatus(judged.verdict.verdict.type)) this.takeVerdict(row.id, judged, judged.verdict.verdict.type);
+    }
+  }
+
+  /** The check judged last among the checks of these leads. */
+  private lastJudged(of: readonly StoredLead[]): Judged | null {
+    let last: Judged | null = null;
+    for (const lead of of)
+      for (const check of this.host?.store.leads.checksOf(lead.project_id, lead.lead_id) ?? []) {
+        if (check.state !== 'judged' || !check.verdict) continue;
+        if (!last || check.updated_at > last.check.updated_at || (check.updated_at === last.check.updated_at && check.id > last.check.id))
+          last = { lead, check, verdict: check.verdict };
+      }
+    return last;
+  }
+
+  /** How a verdict is written on the history of a finding. The check id in it says the verdict was taken. */
+  private verdictNote(j: Judged): string {
+    return `verdict ${j.verdict.verdict.type} of the check ${j.check.id} of the lead ${j.lead.lead_id}`;
+  }
+
+  /** Whether a lead as sent is behind this finding. */
+  private ofLead(findingId: string): boolean {
+    return !!one(this.db, 'SELECT 1 FROM leads WHERE finding_id = ?', findingId);
+  }
+
+  /**
+   * A new finding for a judged lead, with the status of the verdict. The finding record names the session and the
+   * step it was seen in: the step of the lead's job that was running when the trigger input was made. A lead whose
+   * step control does not hold makes no finding, and says so.
+   */
+  private findingOfLead(host: CheckerHost, j: Judged, status: VerdictStatus): void {
+    const { lead } = j;
+    const input = host.store.records.byId('input', lead.lead.trigger.input_id);
+    const actedAt = input?.record.type === 'input' ? input.record.input.acted_at : null;
+    const step =
+      lead.job_id && actedAt
+        ? one<{ id: string; session_id: string }>(
+            this.db,
+            'SELECT id, session_id FROM steps WHERE job_id = ? AND started_at <= ? ORDER BY started_at DESC, seq DESC LIMIT 1',
+            lead.job_id,
+            actedAt,
+          )
+        : undefined;
+    const at = this.now();
+    if (!step) {
+      const why = actedAt
+        ? 'no finding: control holds no step of the job in which the trigger input was made'
+        : 'no finding: control does not hold the input that triggered the lead';
+      if (lead.status_reason !== why) host.store.leads.setStatus(lead.project_id, lead.lead_id, lead.status, why, at);
+      return;
+    }
+    const id = newId('finding', this.clock.now().getTime());
+    const l = lead.lead;
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO findings (id, project_id, status, title, severity, expected, actual, reported_steps, symptom_check, screen_id,
+             reported_step_id, reported_session_id, reported_at, dedupe_key, evidence_json, updated_at, kind, symptom_kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, '', '', NULL, ?, ?, ?, ?, '[]', ?, 'bug', 'static')`,
+        )
+        .run(
+          id,
+          lead.project_id,
+          status,
+          l.observed.text,
+          JUDGED_LEAD_SEVERITY,
+          l.expectation.text,
+          l.observed.text,
+          step.id,
+          step.session_id,
+          lead.received_at,
+          // The dedupe key of the finding is the key of the lead as sent, in the form this column takes.
+          sha256Hex(l.key).slice(0, 16),
+          at,
+        );
+      this.db
+        .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, NULL, ?, 'control', ?)")
+        .run(id, at, status, this.verdictNote(j));
+      host.store.leads.setFinding(lead.project_id, lead.lead_id, id, at);
+    })();
+    const f = this.get(id);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+  }
+
+  /** A judged lead with the key of a finding is that finding seen again. */
+  private joinFinding(host: CheckerHost, lead: StoredLead, findingId: string): void {
+    this.db.transaction(() => {
+      host.store.leads.setFinding(lead.project_id, lead.lead_id, findingId, this.now());
+      this.patch(findingId, { occurrences: host.store.leads.ofFinding(findingId).length }, { publish: false });
+    })();
+    const f = this.get(findingId);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
+  }
+
+  /**
+   * The finding takes a verdict, once (its history names the check). While the finding still has the status of a
+   * verdict it moves to this one. A finding somebody decided on (rejected, confirmed, filed, ...) keeps its status
+   * and gets the verdict as a note.
+   */
+  private takeVerdict(findingId: string, j: Judged, status: VerdictStatus): void {
+    if (one(this.db, 'SELECT 1 FROM finding_events WHERE finding_id = ? AND instr(note, ?) > 0', findingId, j.check.id)) return;
+    const cur = this.get(findingId);
+    const to = isVerdictStatus(cur.status) ? status : cur.status;
+    const at = this.now();
+    this.db.transaction(() => {
+      if (to !== cur.status) this.db.prepare('UPDATE findings SET status = ?, updated_at = ? WHERE id = ?').run(to, at, findingId);
+      this.db
+        .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, 'control', ?)")
+        .run(findingId, at, cur.status, to, this.verdictNote(j));
+    })();
+    const f = this.get(findingId);
+    this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
   }
 
   get(id: string): Finding {
@@ -237,6 +406,8 @@ export class Findings {
         'conflict',
         `finding ${id} is ${cur.status}; ${action} needs one of: ${FINDING_USER_ACTION_FROM[action].join(', ')}`,
       );
+    if (action === 'retry_repro' && this.ofLead(id))
+      throw new ControlError('conflict', `finding ${id} follows the verdict of its lead: to retry, ask for a check of its lead`);
     if (action === 'unmerge') {
       if (!cur.duplicate_of) throw new ControlError('conflict', `finding ${id} is not merged into a cluster; nothing to unmerge`);
       if (!this.flow.unmerge) throw new ControlError('conflict', 'unmerge is not available on this control');
