@@ -267,7 +267,8 @@ Control uses a feature only when the engine lists its capability:
 | `revisits` | Serves a screen's revisits ([View routes](#view-routes)). Only read along with `map`. |
 | `usage` | Reports what it spent on a project (`GET /usage`): the CPU time of its perception |
 | `ruleset` | Lists its shipped rules, takes a project's ruleset settings and tries a user rule ([Ruleset routes](#ruleset-routes)) |
-| `action_facts`, `verify_plans`, `verify_reports`, `warning_dismiss`, `plan_deadline`, `round_status` | Named routes of version 1, which are gone. The names still parse, and nothing depends on them. |
+
+The capability names of version 1 are unknown names now and are dropped when the hello answer is read.
 
 `EngineHealth.status` is `ok`, `degraded` or `down`. `EngineHealth.components` (optional) lists the engine's parts, each with its own `name`, `status`, `detail` and `metric`: control shows `perception` as a health row of its own. Errors use the control API's error body, `{ error: { code, message, details?, request_id? } }`.
 
