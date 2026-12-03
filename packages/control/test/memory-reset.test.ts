@@ -80,7 +80,7 @@ function fillMirrors(ctl: Awaited<ReturnType<typeof seeded>>, projectId = PROJEC
       BEFORE,
     );
   }
-  for (const status of ['suspect', 'warning', 'capped', 'unmapped', 'dismissed']) {
+  for (const status of ['suspect', 'warning', 'dismissed']) {
     run(
       `INSERT INTO engine_leads (lead_id, project_id, status, lead_json, raised_at, pulled_at, updated_at, note, dismiss_state, dismiss_attempts)
        VALUES (?, ?, ?, '{}', ?, ?, ?, ?, ?, ?)`,
@@ -91,8 +91,8 @@ function fillMirrors(ctl: Awaited<ReturnType<typeof seeded>>, projectId = PROJEC
       BEFORE,
       BEFORE,
       status === 'dismissed' ? 'not a bug' : null,
-      status === 'capped' ? 'pending' : null,
-      status === 'capped' ? 2 : 0,
+      null,
+      0,
     );
   }
   const from = { project_id: p, checker: 'engine' as const, run_id: null, job_id: null };
@@ -174,24 +174,7 @@ describe('memory starts from zero', () => {
     expect(REBUILT).toBe('rebuilt');
   });
 
-  it('closes the new leads of the older inbox with the note "rebuilt" and asks the engine for nothing', async () => {
-    const ctl = await seeded();
-    fillMirrors(ctl);
-    const counts = resetProject(ctl.db, PROJECT, AT);
-    const old = all<{ lead_id: string; status: string; note: string | null; dismiss_state: string | null; dismiss_attempts: number }>(
-      ctl.db,
-      'SELECT lead_id, status, note, dismiss_state, dismiss_attempts FROM engine_leads WHERE project_id = ? ORDER BY lead_id',
-      PROJECT,
-    );
-    const by = Object.fromEntries(old.map((l) => [l.lead_id.split('_')[1], l]));
-    for (const s of ['warning', 'capped', 'unmapped'])
-      expect(by[s], s).toMatchObject({ status: 'dismissed', note: REBUILT, dismiss_state: null, dismiss_attempts: 0 });
-    expect(by.suspect).toMatchObject({ status: 'suspect', note: null });
-    expect(by.dismissed).toMatchObject({ status: 'dismissed', note: 'not a bug' });
-    expect(counts.closed.engine_leads).toBe(3);
-  });
-
-  it('stops a verification the engine had not finished and keeps a finished report', async () => {
+  it('writes nothing to the leads and verifications stored before: their reader shows them closed', async () => {
     const ctl = await seeded();
     const { findingId } = fillMirrors(ctl);
     const second = one<{ id: string }>(
@@ -203,16 +186,15 @@ describe('memory starts from zero', () => {
     ctl.db
       .prepare("INSERT INTO engine_verifications (finding_id, project_id, state, created_at, updated_at) VALUES (?, ?, 'running', ?, ?)")
       .run(second, PROJECT, BEFORE, BEFORE);
+    const stored = () => ({
+      leads: all(ctl.db, 'SELECT * FROM engine_leads WHERE project_id = ? ORDER BY lead_id', PROJECT),
+      verifications: all(ctl.db, 'SELECT * FROM engine_verifications WHERE project_id = ? ORDER BY finding_id', PROJECT),
+    });
+    const before = stored();
     const counts = resetProject(ctl.db, PROJECT, AT);
-    const state = (id: string | undefined) =>
-      one<{ state: string; error: string | null; report_json: string | null }>(
-        ctl.db,
-        'SELECT state, error, report_json FROM engine_verifications WHERE finding_id = ?',
-        id,
-      );
-    expect(state(second)).toEqual({ state: 'stopped', error: REBUILT, report_json: null });
-    expect(state(findingId)).toEqual({ state: 'done', error: null, report_json: '{"outcome":"reproduced"}' });
-    expect(counts.closed.engine_verifications).toBe(1);
+    expect(stored()).toEqual(before);
+    expect(counts.closed).toEqual({ lead_checks: expect.any(Number), leads: expect.any(Number) });
+    expect(counts.kept).toMatchObject({ engine_leads: before.leads.length, engine_verifications: before.verifications.length });
   });
 
   it("keeps control's own map and steering picks, for runs with the built-in checker", async () => {

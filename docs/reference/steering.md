@@ -39,7 +39,7 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 | Area names: "Task" and "Tasks" (case, plural "s") count as one area for the brake and the run metrics | always | `areaKey`, `mergeAreas` |
 | Missions are never assigned targets: the mission decides where the agent goes | mission jobs | `Steering.assign` |
 | Randomness: the chance that a target is drawn at random instead of ranked (one random target in the assignment stream) | the run's discovery `randomness` (default 20 %) | `DiscoveryMode.randomness` |
-| In the agent: an act that neither executes the assignment nor is the one follow-up an executed target leaves is refused (Rover routes to the target first); Escape, Back, sign-in, and the acts that lead to a target Rover has no route to always pass | always | `AssignmentLoop` (agent) |
+| In the agent: no act is refused for the assignment. An act executes it only when the brain sets `for_assignment` on that act; a skip is logged as the brain said it | always | `AssignmentLoop` (agent) |
 | Target lease | `timeouts.claim_lease_ms`, renewed by `claim.renew` | settings |
 
 On a run the engine checks, the targets left for a job come from the engine (`POST /engine/v2/targets`, [engine contract](engine-contract.md#map-routes)).
@@ -52,7 +52,7 @@ On a run the engine checks, the targets left for a job come from the engine (`PO
 | `random` | Drawn at random (the randomness share) |
 | `free` | Nothing to assign (memory has no open target, or a mission) |
 
-Each assignment ends `executed` (an act named the target and landed) or `skipped` (with the brain's reason), or stays open when the job ends. Run metrics report `follow_rate` = executed / (assigned + random). Findings are attributed to the job's latest assignment before they were reported ([settings.md](settings.md#run-metrics)).
+Each assignment ends `executed` (the brain set `for_assignment` on an act and it landed) or `skipped` (with the brain's reason), or stays open when the job ends. Run metrics report `follow_rate` = executed / (assigned + random). Findings are attributed to the job's latest assignment before they were reported ([settings.md](settings.md#run-metrics)).
 
 ## Run steering metrics
 
@@ -72,5 +72,5 @@ curl -s -H "authorization: Bearer <API_TOKEN>" "<CONTROL_URL>/api/v1/runs/<RUN_I
 | Symptom | Fix |
 |---|---|
 | Assignments are `free` | Memory has no open target: every element was tried, or the describe calls don't list `elements`. |
-| Acts come back "Not done: your assigned target is …" | Expected: the act ignored the assignment. The brain executes the target or calls `skip_target(reason)`. Counter: `assignment_refusals`. |
+| The same assignment stays `pending` after acts on its element | The acts did not carry `for_assignment: true`, or did not land. Only an act with the flag that lands executes the assignment; the brain can also call `skip_target(reason)`. |
 | Many skips | Read the skip reasons in `picks.outcome_reason`: targets that are gone, need data, or sit behind a dialog point at a stale map or a ranking problem. |

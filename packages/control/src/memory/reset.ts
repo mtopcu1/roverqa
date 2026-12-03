@@ -2,7 +2,8 @@
 // them), in one transaction:
 // - control's mirrors of what the engine holds are emptied: the engine starts from nothing too, so every row of them
 //   would name something the engine no longer has;
-// - the open leads are closed with the reason "rebuilt", in the inbox of leads as sent and in the older one;
+// - the open leads as sent are closed with the reason "rebuilt". What was stored before leads were kept as sent is
+//   not written to: its one reader shows every lead of it closed and every unfinished verification stopped;
 // - control's own map and its steering picks are left as they are. They are the archive: after the switch only runs
 //   with the built-in checker read them, and a run with an engine has the engine's map and assignments instead;
 // - findings, their events, their repro attempts, their verification reports and their evidence are not touched.
@@ -39,6 +40,7 @@ const KEPT: readonly (readonly [table: string, where: string])[] = [
   ['findings', 'project_id = ?'],
   ['finding_events', `finding_id IN (${FINDINGS})`],
   ['repro_attempts', `finding_id IN (${FINDINGS})`],
+  ['engine_leads', 'project_id = ?'],
   ['engine_verifications', 'project_id = ?'],
   ['screens', 'project_id = ?'],
   ['transitions', 'project_id = ?'],
@@ -48,7 +50,7 @@ const KEPT: readonly (readonly [table: string, where: string])[] = [
 /** What the reset of one project did, by table: rows emptied, leads closed, rows kept. */
 export interface MemoryResetCounts {
   emptied: Record<string, number>;
-  closed: { leads: number; engine_leads: number; lead_checks: number; engine_verifications: number };
+  closed: { leads: number; lead_checks: number };
   kept: Record<string, number>;
 }
 
@@ -82,21 +84,6 @@ export function resetProject(db: Db, projectId: string, at: string): MemoryReset
       leads: db
         .prepare(
           "UPDATE leads SET status = 'closed', status_reason = ?, updated_at = ? WHERE project_id = ? AND status IN ('open', 'checking')",
-        )
-        .run(REBUILT, at, projectId).changes,
-      // The older inbox has no closed: a lead that was new there (a warning, one past the cap, one no finding could be
-      // made of) is dismissed with the reason as its note. Nothing is told to the engine: it dropped its leads itself.
-      engine_leads: db
-        .prepare(
-          `UPDATE engine_leads SET status = 'dismissed', note = ?, updated_at = ?, dismiss_state = NULL, dismiss_attempts = 0,
-             dismiss_error = NULL, dismiss_tried_at = NULL
-           WHERE project_id = ? AND status IN ('warning', 'capped', 'unmapped')`,
-        )
-        .run(REBUILT, at, projectId).changes,
-      // A verification the engine had not finished can't finish: its jobs are gone and the engine forgot its plan.
-      engine_verifications: db
-        .prepare(
-          "UPDATE engine_verifications SET state = 'stopped', error = ?, updated_at = ? WHERE project_id = ? AND state IN ('planning', 'running')",
         )
         .run(REBUILT, at, projectId).changes,
     };

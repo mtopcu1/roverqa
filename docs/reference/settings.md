@@ -282,7 +282,6 @@ Agents attach counters to the next step they finish (`Step.result.counters`). Ru
 | Counter | Counted when | Switch |
 |---|---|---|
 | `brain_resets` | The brain's Claude session restarted with a compact brief | `brain.context_reset` |
-| `assignment_refusals` | An act that neither executed the assigned target nor was its one follow-up was refused | always (discovery) |
 | `describe_calls`, `describe_reused` | A screenshot was described / an identical one reused its description | `vision_cost.skip_identical`, `identical_match` |
 | `check_calls`, `check_input_tokens`, `check_crops`, `check_crop_fallbacks` | Suspect-gate symptom checks (vision calls, their input tokens, calls on a crop, crops that fell back to full) | `vision_cost.symptom_decision_on_full` |
 | `action_kind.<kind>`, `action_hints` | A kind of action was tried on a screen / the brain got a "not tried here yet" hint | `brain.action_coverage_hints` |

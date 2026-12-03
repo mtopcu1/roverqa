@@ -64,6 +64,36 @@ describe('the agent keeps no second way to say what it did', () => {
   });
 });
 
+describe('the agent measures and reports; it decides nothing and holds nothing back (T86)', () => {
+  it('a report is asked its one question and sent: no gate moves it to another step or picks another frame to compare', () => {
+    const gone = [
+      'runSuspectGate',
+      'walkBackTrigger',
+      'WalkBack',
+      'RecordedStep',
+      'comparableBefore',
+      'BASELINE_CANDIDATES',
+      'checkSameView',
+      'SAME_VIEW_QUESTION',
+      'gateScreenId',
+      'triggerStepId',
+      'alreadyVisible',
+      'movedTo',
+    ];
+    expect(using(new RegExp(`\\b(${gone.join('|')})\\b`))).toEqual([]);
+  });
+
+  it('no act is refused for the assignment, and a skip is sent on as it was said', () => {
+    expect(using(/\bassignmentRefusal\b|\bassignment_refusals\b|\brouteBeforeSkip\b|\bLEAVING\b|steering\.refusal\(/)).toEqual([]);
+  });
+
+  it('an act is for the assignment when the brain says so with the act: no words are matched against a label', () => {
+    const steering = sources.find((s) => s.file === 'host/steering.ts')?.text ?? '';
+    expect(steering).not.toMatch(/\bnames\(|\bFOLLOW_UPS\b|\bcontains\(|const words\b/);
+    expect(using(/steering\.names\(/)).toEqual([]);
+  });
+});
+
 describe('a module has one path', () => {
   it('no file only re-exports another under an old path', () => {
     for (const dir of ['runtime']) expect(existsSync(join(SRC, dir))).toBe(false);

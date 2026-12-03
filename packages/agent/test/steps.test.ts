@@ -1,6 +1,6 @@
 import { type ActVerification, Step, UsageRecord } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { type ActRecord, type Shot, STEP_HISTORY, type StepFrame, StepRecorder } from '../src/host/steps.js';
+import { type ActRecord, type Shot, type StepFrame, StepRecorder } from '../src/host/steps.js';
 import { sessionContext } from './helpers/fixtures.js';
 
 const shot = (n: number): Shot => ({
@@ -101,24 +101,13 @@ describe('StepRecorder', () => {
     expect(r.latest()?.shot.ref).toEqual(shot(2).ref);
   });
 
-  it('keeps the last act and puts acts and scrolls in the walk-back history, oldest first', () => {
+  it('keeps the latest act as the last act', () => {
     const r = new StepRecorder(sessionContext());
-    r.recordAct(act('step_a'), 'screen_1');
-    r.recordScroll({ stepId: 'step_b', instruction: 'scroll down', before: shot(2), after: shot(3), screenId: 'screen_1' });
-    expect(r.lastAct?.stepId).toBe('step_a');
-    expect(r.history.map((h) => [h.stepId, h.verification === null, h.screenId])).toEqual([
-      ['step_a', false, 'screen_1'],
-      ['step_b', true, 'screen_1'],
-    ]);
-    expect(r.history[0]).toMatchObject({ instruction: 'click Save', before: shot(1), after: shot(2) });
-  });
-
-  it(`keeps only the latest ${STEP_HISTORY} steps`, () => {
-    const r = new StepRecorder(sessionContext());
-    for (let i = 0; i < STEP_HISTORY + 5; i++) r.recordAct(act(`step_${i}`), null);
-    expect(r.history).toHaveLength(STEP_HISTORY);
-    expect(r.history[0]?.stepId).toBe('step_5');
-    expect(r.lastAct?.stepId).toBe(`step_${STEP_HISTORY + 4}`);
+    expect(r.lastAct).toBeNull();
+    r.recordAct(act('step_a'));
+    expect(r.lastAct).toMatchObject({ stepId: 'step_a', instruction: 'click Save', before: shot(1), after: shot(2) });
+    r.recordAct(act('step_b'));
+    expect(r.lastAct?.stepId).toBe('step_b');
   });
 
   it('picks a timed act only for an ignored or unanswered first try on the reported step', () => {
@@ -129,14 +118,14 @@ describe('StepRecorder', () => {
       });
     const r = new StepRecorder(sessionContext());
     expect(r.timedAct('step_a')).toBeNull();
-    r.recordAct(timed('second_click'), null);
+    r.recordAct(timed('second_click'));
     expect(r.timedAct('step_a')).toMatchObject({ act: { stepId: 'step_a' }, firstTry: shot(9), response: { reaction: 'second_click' } });
     expect(r.timedAct('step_b')).toBeNull();
-    r.recordAct(timed('none'), null);
+    r.recordAct(timed('none'));
     expect(r.timedAct('step_a')?.response.reaction).toBe('none');
-    r.recordAct(timed('within_grace'), null);
+    r.recordAct(timed('within_grace'));
     expect(r.timedAct('step_a')).toBeNull();
-    r.recordAct(timed('none', null), null);
+    r.recordAct(timed('none', null));
     expect(r.timedAct('step_a')).toBeNull();
   });
 });

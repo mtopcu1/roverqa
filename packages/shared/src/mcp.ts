@@ -47,8 +47,8 @@ const ScreenSummary = z.object({
 
 /**
  * The agent's assigned target (spec §21.2): what to do next. The brain executes it (its own judgement on how: values to
- * type, the follow-up the reason names) or skips it with skip_target(reason). `status` new: assigned since the last tool
- * answer; pending: still open.
+ * type, the follow-up the reason names) and says so with the act (`for_assignment`), or skips it with
+ * skip_target(reason). `status` new: assigned since the last tool answer; pending: still open.
  */
 export const AssignmentView = named(
   'AssignmentView',
@@ -77,6 +77,10 @@ export const MCP_TOOLS = {
       'Do ONE interaction plus its immediate follow-up, like a user would ("click Settings", "type hello into the search box and press Enter"). Never chain goals ("open X, then edit Y"): such instructions are rejected; send them as separate act() calls. Include exact text to type. Use {{cred:name}} for credentials. Rover checks whether the action had an effect; "act_failed" means the action did not land, which is not an app bug by itself.',
     input: z.object({
       instruction: z.string().min(1).describe('What to do, in plain language. Include exact text to type.'),
+      for_assignment: z
+        .boolean()
+        .optional()
+        .describe('Set true on the act that carries out your assigned target. Only this flag closes the assignment.'),
     }),
     output: z.object({
       /** `infra_error`: the vision service refused; nothing is known about the app, and the job is ending. */
@@ -142,13 +146,11 @@ export const MCP_TOOLS = {
   },
   skip_target: {
     description:
-      'Skip your assigned target, with the concrete reason you see on its screen (e.g. "the element is not on the screen", "it needs data that does not exist", "a dialog blocks it"). From another screen, Rover first routes you to the target (skipped: false) so you can look; then the skip is logged, the next target assigned, Rover routes there and returns its checklist.',
+      'Skip your assigned target, with the concrete reason (e.g. "the element is not on the screen", "it needs data that does not exist", "a dialog blocks it"). The skip is logged as you said it, the next target is assigned, Rover routes there and returns its checklist.',
     input: z.object({
       reason: z.string().min(1).describe('One short sentence: the concrete reason this target cannot or should not be done.'),
     }),
     output: z.object({
-      /** False: Rover routed to the target's screen first instead of logging the skip. */
-      skipped: z.boolean(),
       assignment: AssignmentView,
       route: z
         .object({

@@ -135,7 +135,7 @@ describe('act-outcome check (spec §22)', () => {
   });
   const mapped = (rect: SubStep['rect']) => ({ substeps: [tap(rect)], planShots: new Map(), tokens: { input: 0, output: 0, calls: 0 } });
 
-  it('second click: the retry on the SAME element changed the screen → note + first-try screen for the gate', async () => {
+  it('second click: the retry on the SAME element changed the screen → note, and the question of a report is asked of the screen now', async () => {
     const { host, link } = make(SCREENS.list, [
       { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
       { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
@@ -145,9 +145,14 @@ describe('act-outcome check (spec §22)', () => {
     expect(r.verification).toMatchObject({ verified: true, retried: true, first_try_substeps: 1 });
     expect(r.verification?.note).toMatch(/^second click/);
     expect(renderToolOutput('act', r)).toMatch(/second click/);
-    const firstTry = host.lastActVerification?.firstTry;
-    expect(firstTry).toBeDefined();
-    // The gate asks on the screen after the first try (where "nothing happened" shows), not the current one.
+    const v = host.lastActVerification!;
+    // The frame after the first try is kept as evidence of the timing; nothing is asked of it.
+    expect(v.firstTry).toBeDefined();
+    let asked = 0;
+    yesNo = () => {
+      asked++;
+      return 'yes';
+    };
     await host.call('report_suspect', {
       title: 'Archive needs two clicks',
       severity: 'S4',
@@ -157,24 +162,25 @@ describe('act-outcome check (spec §22)', () => {
       symptom_check: 'Is the row still listed?',
       symptom_kind: 'static',
     });
+    expect(asked).toBe(1);
     const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
     expect(suspect.gate?.symptom?.answer).toBe('yes');
-    expect(suspect.gate?.symptom?.image.crop_of?.sha256 ?? suspect.gate?.symptom?.image.sha256).toBe(firstTry!.ref.sha256);
+    expect(suspect.gate?.symptom?.image.sha256).toBe(v.after.ref.sha256);
     expect(suspect.gate?.act?.verification.first_try_substeps).toBe(1);
   });
 
-  it('default: the gate decides on the full screenshots only, and counts its checks', async () => {
+  it('default: one question on the full screenshot, sent whatever the answer, and its check is counted', async () => {
     const { host, link } = make(SCREENS.list, [
       { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
       { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
     ]);
     await host.call('look', {});
     await host.call('act', { instruction: 'click the Archive button' });
-    const v = host.lastActVerification!;
-    // first try (full) → current screen (full) → the full screen before the act.
-    const answers: ('yes' | 'no')[] = ['no', 'yes', 'no'];
     let asked = 0;
-    yesNo = () => answers[asked++] ?? 'no';
+    yesNo = () => {
+      asked++;
+      return 'no';
+    };
     await host.call('report_suspect', {
       title: 'Header shows a stale count',
       severity: 'S4',
@@ -184,17 +190,17 @@ describe('act-outcome check (spec §22)', () => {
       symptom_check: 'Does the header show a stale count?',
       symptom_kind: 'static',
     });
-    expect(asked).toBe(3);
+    expect(asked).toBe(1);
     const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(suspect.gate?.symptom?.answer).toBe('yes');
+    expect(suspect.gate?.symptom?.answer).toBe('no');
     expect(suspect.gate?.symptom?.image.crop_of).toBeUndefined();
-    expect(suspect.gate?.symptom?.before_image).toEqual(v.before!.ref);
-    expect(host.pendingCounterSnapshot).toMatchObject({ check_calls: 3 });
+    expect(suspect.gate?.symptom?.before_image).toBeUndefined();
+    expect(host.pendingCounterSnapshot).toMatchObject({ check_calls: 1 });
     expect(host.pendingCounterSnapshot.check_crops).toBeUndefined();
     expect(host.pendingCounterSnapshot.check_input_tokens).toBeGreaterThan(0);
   });
 
-  it('legacy crop-first: second click + before/after: first try "no", current screen "yes" but already visible before the act → kept as the trigger', async () => {
+  it('legacy crop-first: the crop around the acted-on element, then the full screen; no earlier frame is asked', async () => {
     const { host, link } = make(SCREENS.list, [
       { after: SCREENS.list, mapped: mapped({ left: 100, top: 40, width: 96, height: 29 }) },
       { after: SCREENS.detail, mapped: mapped({ left: 106, top: 42, width: 106, height: 32 }) },
@@ -203,11 +209,7 @@ describe('act-outcome check (spec §22)', () => {
     await host.call('act', { instruction: 'click the Archive button' });
     host.ctx.cost.symptom_decision_on_full = false;
     const v = host.lastActVerification!;
-    expect(v.firstTry).toBeDefined();
-    expect(v.before).toBeDefined();
-    // Gate order (each on the crop around the clicked element, then the full screen while the answer is "no"):
-    // first try (no before comparison: it equals the before screen) → current screen → the same crop before the act.
-    const answers: ('yes' | 'no')[] = ['no', 'no', 'yes', 'yes'];
+    const answers: ('yes' | 'no')[] = ['no', 'yes'];
     let asked = 0;
     yesNo = () => answers[asked++] ?? 'no';
     await host.call('report_suspect', {
@@ -219,16 +221,11 @@ describe('act-outcome check (spec §22)', () => {
       symptom_check: 'Does the header show a stale count?',
       symptom_kind: 'static',
     });
-    // Then the walk-back asks on the act's after frame ("no"): no earlier step shows it, the act stays the trigger.
-    expect(asked).toBe(5);
+    expect(asked).toBe(2);
     const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    // "Already visible" never rejects a static symptom (it only moves the trigger).
     expect(suspect.gate?.symptom?.answer).toBe('yes');
-    expect(suspect.gate?.symptom?.explanation).toMatch(/^Already visible before the trigger.*kept the last act as the trigger/);
-    const img = suspect.gate?.symptom?.image;
-    expect(img?.crop_of?.sha256).not.toBe(v.firstTry!.ref.sha256); // answered on the current screen's crop
-    const b = suspect.gate?.symptom?.before_image;
-    expect(b?.crop_of).toEqual({ sha256: v.before!.ref.sha256, rect: img!.crop_of!.rect }); // same crop, before the act
+    expect(suspect.gate?.symptom?.image.sha256).toBe(v.after.ref.sha256);
+    expect(host.pendingCounterSnapshot).toMatchObject({ check_calls: 2, check_crops: 1, check_crop_fallbacks: 1 });
   });
 
   it('a retry that taps elsewhere is a corrected misclick, not a second click', async () => {
@@ -437,7 +434,7 @@ describe('assignment flow (spec §21.2)', () => {
       }),
     }) as unknown as ConstructorParameters<typeof FakeLink>[0];
 
-  it('follow: an act that ignores the assignment is refused after Rover routed to the target; naming it executes it', async () => {
+  it('follow: an act runs whatever it names; only the act the brain marks for the assignment executes it', async () => {
     n = 0;
     const calls: unknown[] = [];
     const { host, hands } = make(SCREENS.list, [{ after: SCREENS.list }, { after: SCREENS.detail }], rpcs(calls));
@@ -446,16 +443,18 @@ describe('assignment flow (spec §21.2)', () => {
     const first = await host.call('act', { instruction: 'press Escape' });
     expect(first.rejected).toBeNull();
     expect(renderToolOutput('act', first)).toMatch(
-      /Your next assigned target: "Invite" \(button\) on Members › List \[scr_target001\] — untried, high confidence, visited once\. Execute it, or skip_target\(reason\)\./,
+      /Your next assigned target: "Invite" \(button\) on Members › List \[scr_target001\] — untried, high confidence, visited once\. Execute it with act\(\.\.\., for_assignment: true\), or skip_target\(reason\)\./,
     );
     const acts = hands.acts.length;
+    // Nothing is refused: an act for something else runs, and so does one that names the target without the flag.
     const off = await host.call('act', { instruction: 'click the Archive button' });
-    expect(off.rejected).toMatch(
-      /Not done: your assigned target is "Invite" \(button\) on Members › List.*Rover routed you there \(1 known step\)/,
-    );
-    expect(hands.acts.length).toBe(acts);
-    expect(hands.replays).toEqual([[{ aiTap: 'Members' }]]);
-    const done = await host.call('act', { instruction: 'click the Invite button' });
+    expect(off.rejected).toBeNull();
+    const named = await host.call('act', { instruction: 'click the Invite button' });
+    expect(named.rejected).toBeNull();
+    expect(hands.acts.length).toBeGreaterThanOrEqual(acts + 2);
+    expect(hands.replays).toEqual([]);
+    expect(calls.filter((c) => (c as { executed?: string | null }).executed)).toEqual([]);
+    const done = await host.call('act', { instruction: 'click the Invite button', for_assignment: true });
     expect(done.rejected).toBeNull();
     expect(calls).toContainEqual(expect.objectContaining({ executed: 'pck_test0000' }));
     expect(renderToolOutput('act', done)).toMatch(/Your next assigned target: "Remove" \(button\)/);
@@ -464,25 +463,21 @@ describe('assignment flow (spec §21.2)', () => {
     expect(calls.some((c) => (c as { renew?: unknown }).renew)).toBe(true);
   });
 
-  it('skip_target: judged on the target screen (Rover routes there first), then logged with its reason and the next target assigned', async () => {
+  it('skip_target: logged with its reason as the brain said it, then Rover routes to the next target', async () => {
     n = 0;
     const calls: unknown[] = [];
     const { host, hands } = make(SCREENS.list, [{ after: SCREENS.list }, { after: SCREENS.detail }], rpcs(calls));
     await host.call('look', {});
     await host.call('act', { instruction: 'press Escape' });
-    const first = await host.call('skip_target', { reason: 'I would rather test the board' });
-    expect(first).toMatchObject({ skipped: false, route: { outcome: 'arrived' }, assignment: { element: { label: 'Invite' } } });
-    expect(hands.replays).toEqual([[{ aiTap: 'Members' }]]);
-    expect(renderToolOutput('skip_target', first)).toMatch(/Not skipped yet: you weren't on the target's screen/);
-    expect(calls.filter((c) => (c as { reason?: string }).reason)).toHaveLength(0);
-    const r = await host.call('skip_target', { reason: 'Invite needs an e-mail server the app does not have' });
+    const r = await host.call('skip_target', { reason: 'I would rather test the board' });
     expect(calls).toContainEqual({
       job_id: 'job_test0001',
       pick_id: 'pck_test0000',
       screen_id: expect.anything(),
-      reason: 'Invite needs an e-mail server the app does not have',
+      reason: 'I would rather test the board',
     });
-    expect(r).toMatchObject({ skipped: true, assignment: { status: 'new', element: { label: 'Remove' } } });
+    expect(hands.replays).toEqual([[{ aiTap: 'Members' }]]);
+    expect(r).toMatchObject({ route: { outcome: 'arrived' }, assignment: { status: 'new', element: { label: 'Remove' } } });
     expect(MCP_TOOLS.skip_target.output.parse(r)).toBeTruthy();
     expect(renderToolOutput('skip_target', r)).toMatch(/Skip logged\.\nYour next assigned target: "Remove"[\s\S]*Checklist for/);
   });

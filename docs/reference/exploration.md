@@ -1,6 +1,6 @@
 # Exploration (agent side)
 
-Reference for people tuning agents, contributors and coding agents. How a Rover agent explores an app: control assigns it one target per step, it routes there without thinking per step, executes the target (or skips it with a reason), and checks every action's effect itself. How control scores targets is in [steering.md](steering.md).
+Reference for people tuning agents, contributors and coding agents. How a Rover agent explores an app: control assigns it one target per step, it replays the known route there without thinking per step, executes the target (or skips it with a reason), and checks every action's effect itself. How control scores targets is in [steering.md](steering.md).
 
 ## The loop
 
@@ -18,12 +18,12 @@ flowchart LR
 | Step | Who decides | What happens |
 |---|---|---|
 | assignment | control | One target (screen + element or region) with a one-line reason, in every `act()` result. Claims, the diversity brake and the randomness are applied in control. The agent holds the claim and renews it while working. |
-| `skip_target(reason)` | Claude | Skip the target with the concrete reason; control logs it and assigns the next. |
-| route | agent | The known path to the target's screen is replayed from memory (see [Routes](#routes)). |
+| `skip_target(reason)` | Claude | Skip the target with the concrete reason; control logs it as given and assigns the next. Rover then routes to the next target's screen. |
+| route | Claude asks, agent replays | `route_to(screen)` replays the known path to the target's screen from memory; after a skip the agent replays it to the next target without being asked (see [Routes](#routes)). |
 | `checklist()` | agent | Untried elements, untried input classes, Escape/Back, double-click, unscrolled parts. |
 | `act()` | Claude, checked by the agent | One interaction plus its immediate follow-up. The agent checks the effect (see [Act-outcome check](#act-outcome-check)). |
 
-An act that names the assigned element (or tried it) and lands executes the assignment; the next one comes in the same result. Inside a target the brain decides how: values to type, and one follow-up act of its own (finish the form or dialog the target opened, or the follow-up the reason names). Any other act is refused with the assignment, after Rover routed to the target's screen; Escape, Back, sign-in, and the acts that lead to a target Rover has no route to always pass. The arrival checklist is still pushed on the first arrival at a screen.
+An act executes the assignment when the brain sets `for_assignment: true` on it and it lands; the next assignment comes in the same result. The agent does not read the words of an act to decide this, and it refuses no act for the assignment: acts without the flag (getting to the target with `route_to`, finishing the form or dialog the target opened, the follow-up the reason names) run and leave the assignment open. Inside a target the brain decides how, for example which values to type. The arrival checklist is still pushed on the first arrival at a screen.
 
 ## Act-outcome check
 
@@ -123,7 +123,7 @@ Questions are rejected the same way: `act()` does things, `look()` finds things 
 
 ## Routes
 
-`route_to(screen)` and every route to an assigned target on another screen replay the known shortest path from control's memory:
+`route_to(screen)` and the route to the next target after a skip replay the known shortest path from control's memory:
 
 1. Each hop replays its recorded Midscene flow: one locate per action, no planning call. A recorded flow that no longer runs falls back to planning the hop's action once.
 2. Intermediate stops are confirmed with one yes/no vision question instead of a full describe (`vision_cost.skip_on_route_prediction`, default on). Off: every stop is described and identified.

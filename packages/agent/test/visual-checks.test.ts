@@ -2,7 +2,7 @@
 // answered in short structured fields. Parsing must survive small models that answer with prose.
 import { describe, expect, it } from 'vitest';
 import { imageRefFor, solidPng } from '../src/image/png.js';
-import { runSuspectGate } from '../src/repro/gate.js';
+import { askSymptom } from '../src/repro/gate.js';
 import { checkSymptom, symptomPrompt, visualNote } from '../src/vision/checks.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { describePrompt, parseDescription, parseYesWhat, VISUAL_CHECK_FIELDS } from '../src/vision/describe.js';
@@ -99,12 +99,12 @@ describe('symptom checks', () => {
     expect(visualNote(a.visual)).toBe(' (also seen: clipped or overlapping: the dialog footer is clipped)');
   });
 
-  it('the gate notes them in the explanation', async () => {
+  it('the one question of a report notes them in the explanation', async () => {
     const png = solidPng(64, 36, [250, 250, 250]);
     const v = fakeVision(
       '{"explanation": "An error toast is shown.", "answer": "yes", "clipping": "no", "low_contrast": "toast text is pale yellow on white"}',
     );
-    const g = await runSuspectGate({
+    const g = await askSymptom({
       vision: v,
       png,
       shot: imageRefFor(png),
@@ -116,7 +116,7 @@ describe('symptom checks', () => {
       answer: 'yes',
       explanation: 'An error toast is shown. (also seen: hard to read: toast text is pale yellow on white)',
     });
-    const off = await runSuspectGate({
+    const off = await askSymptom({
       vision: fakeVision('{"explanation": "x", "answer": "yes"}'),
       png,
       shot: imageRefFor(png),

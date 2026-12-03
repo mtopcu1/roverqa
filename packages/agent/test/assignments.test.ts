@@ -235,7 +235,7 @@ describe('a skip of the brain', () => {
     await host.call('act', { instruction: 'click the Settings link' });
     expect(assignments.results).toHaveLength(1);
     const out = await host.call('skip_target', { reason: 'the Export button is not on the screen' });
-    expect(out.skipped).toBe(true);
+    expect(out.assignment).toMatchObject({ kind: 'free' });
     expect(assignments.results[1]).toEqual({
       assignment_id: next.id,
       result: { type: 'skipped', reason_code: 'other', said: 'the Export button is not on the screen' },

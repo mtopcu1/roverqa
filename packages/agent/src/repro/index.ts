@@ -12,7 +12,7 @@ import { runReproAnalysisJob } from './analysis.js';
 import { type BrainRepro, ReproRunner } from './runner.js';
 
 export { runReproAnalysisJob } from './analysis.js';
-export { runSuspectGate } from './gate.js';
+export { askSymptom } from './gate.js';
 export { ReproRunner } from './runner.js';
 
 /** Minutes the brain gets for one brain-guided attempt. */

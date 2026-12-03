@@ -33,7 +33,6 @@ import { type BrowserPort, type InputCause, SharedHands } from '../hands/index.j
 import { hammingDistance, padRect, perceptualHash } from '../image/png.js';
 import { maskAppText } from '../masking/credentials.js';
 import { type CredentialHands, credentialHands } from '../masking/index.js';
-import { routeLine } from '../mcp/render.js';
 import { OfflineError } from '../transport/client.js';
 import { newId, nowIso } from '../util/ids.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -125,7 +124,7 @@ type Landing =
   | { kind: 'observed'; o: ObserveResult; cheap: CheapCheck | null; atCapture: AtCapture };
 
 export class SessionHost {
-  /** Step numbers, the latest step and screenshot, the last act and the walk-back history. */
+  /** Step numbers, the latest step and screenshot, and the last act. */
   private readonly steps: StepRecorder;
   private lastToolEnd: number | null = null;
   private brainThought: string | null = null;
@@ -191,7 +190,6 @@ export class SessionHost {
       store: (shot) => this.store(shot),
       look: () => this.look(),
       screenId: () => this.observer.last?.location.screen_id ?? null,
-      gateScreenId: () => this.observer.screenId,
       maskText: (text) => this.maskText(text),
       dedupeHint: async (findingId) =>
         (
@@ -590,9 +588,8 @@ export class SessionHost {
       cheap: landing.cheap,
     });
     // Classification by trying (spec §21.3): report what the element did; not after a refused model call (it never acted).
-    let tried: string | null = null;
     if (prevObs && tool === 'act' && !r.outcome.infra) {
-      tried = this.reportElementOutcome(draft.id, prevObs, instruction, r.substeps, outcomeClass, verification, o);
+      this.reportElementOutcome(draft.id, prevObs, instruction, r.substeps, outcomeClass, verification, o, declared);
       for (const k of actionKindsOf(instruction, r.substeps, browser)) this.count(`action_kind.${k}`);
       this.actionCoverage.note(this.screenKey(prevObs), actionKindsOf(instruction, r.substeps, browser));
     }
@@ -612,13 +609,11 @@ export class SessionHost {
       this.observer.last,
       tool === 'act' ? { instruction, ok: r.outcome.status !== 'failed' && !r.outcome.infra && outcomeClass !== 'inert' } : undefined,
     );
-    this.recordAct(draft.id, instruction, r, before, verification, prevObs, o?.location.screen_id ?? run.cheapCheck?.screenId ?? null);
+    this.recordAct(draft.id, instruction, r, before, verification, prevObs);
     this.steering.renewClaim();
     if (tool === 'act')
       await this.steering.afterAct(
-        instruction,
         { ...this.here(), screenId: prevObs?.location.screen_id ?? null },
-        tried,
         r.outcome.status !== 'failed' && !r.outcome.infra,
         { declared, inputIds: r.inputIds },
       );
@@ -642,8 +637,8 @@ export class SessionHost {
   }
 
   /**
-   * May this act run? A brain act must ask for one interaction, an act that ignores the assignment is refused, and a credential is
-   * typed only into the sign-in form (SPEC §10), checked before anything is typed.
+   * May this act run? A brain act must ask for one interaction, and a credential is typed only into the sign-in form
+   * (SPEC §10), checked before anything is typed. Nothing is refused for the assignment.
    */
   private async admitAct(
     instruction: string,
@@ -652,10 +647,6 @@ export class SessionHost {
   ): Promise<{ refusal: string | null; loginCheck: { tokens: { input: number; output: number }; ms: number } | null }> {
     const single = tool === 'act' ? checkSingleGoal(instruction) : null;
     if (single && !single.ok) return { refusal: single.hint ?? 'Rejected: act() performs one interaction.', loginCheck: null };
-    if (tool === 'act' && !carriesCredential(instruction)) {
-      const refusal = await this.assignmentRefusal(instruction);
-      if (refusal) return { refusal, loginCheck: null };
-    }
     if (!carriesCredential(instruction) && !replayTypesCredential(replay)) return { refusal: null, loginCheck: null };
     const gate = await this.credentialGate();
     if (gate.refusal) {
@@ -698,7 +689,7 @@ export class SessionHost {
     return { kind: 'observed', o, cheap, atCapture: o.atCapture };
   }
 
-  /** Keep the act for the findings gate, the timing reports and the walk-back. */
+  /** Keep the act for the question of a report and the timing reports. */
   private recordAct(
     stepId: string,
     instruction: string,
@@ -706,22 +697,18 @@ export class SessionHost {
     before: Shot,
     verification: ActVerification,
     prevObs: LastObservation | null,
-    screenId: string | null,
   ): void {
     const pointer = [...r.substeps].reverse().find((s) => s.kind === 'action' && s.rect);
-    this.steps.recordAct(
-      {
-        stepId,
-        verification,
-        targetRect: pointer?.rect ?? null,
-        before: { png: before.png, ref: before.ref },
-        ...(r.firstTry ? { firstTry: { png: r.firstTry.png, ref: r.firstTry.ref } } : {}),
-        after: { png: r.after.png, ref: r.after.ref },
-        instruction,
-        screenName: prevObs?.location.name ?? null,
-      },
-      screenId,
-    );
+    this.steps.recordAct({
+      stepId,
+      verification,
+      targetRect: pointer?.rect ?? null,
+      before: { png: before.png, ref: before.ref },
+      ...(r.firstTry ? { firstTry: { png: r.firstTry.png, ref: r.firstTry.ref } } : {}),
+      after: { png: r.after.png, ref: r.after.ref },
+      instruction,
+      screenName: prevObs?.location.name ?? null,
+    });
   }
 
   /** The screen the brain is shown after an act, and the screens it passed through on the way. */
@@ -842,7 +829,9 @@ export class SessionHost {
     outcome: ActVerification['outcome'],
     verification: ActVerification,
     o: ObserveResult | null,
-  ): string | null {
+    /** The brain said the act is for the assignment: the assigned element is the one it tried. */
+    forAssignment: boolean,
+  ): void {
     const key = this.screenKey(prev);
     const typed = substeps
       .filter((s) => s.kind === 'action' && s.action_type === 'Input')
@@ -854,11 +843,9 @@ export class SessionHost {
     const prompts = substeps.filter((s) => s.kind === 'action' || s.kind === 'locate').map((s) => s.locate_prompt);
     const assigned = this.steering.assignedElement;
     const el: ScreenElement | null =
-      (assigned &&
-        this.steering.names(instruction, this.here()) &&
-        prev.description.elements.find((e) => e.label.toLowerCase() === assigned.toLowerCase())) ||
+      (assigned && forAssignment && prev.description.elements.find((e) => e.label.toLowerCase() === assigned.toLowerCase())) ||
       matchElement(prev.description, instruction, ...prompts);
-    if (!el) return null;
+    if (!el) return;
     this.ledger.markTried(key, el.label);
     const confidence = this.ledger.confidenceOf(key, el.label) ?? el.confidence;
     // A confident-looking control that does nothing, even after the deep-locate retry, is a dead-control candidate.
@@ -875,7 +862,6 @@ export class SessionHost {
       to_observation_id: outcome === 'inert' ? null : (o?.observation.id ?? null),
       confidence_after: confidence,
     });
-    return el.label;
   }
 
   private sendElementOutcome(p: Omit<ElementOutcome, 'id' | 'project_id' | 'job_id' | 'session_id' | 'at'>): void {
@@ -893,7 +879,6 @@ export class SessionHost {
 
   async scroll(direction: McpToolInput<'scroll'>['direction'], amount: McpToolInput<'scroll'>['amount']): Promise<ScreenView> {
     const draft = this.beginStep();
-    const prior = this.steps.lastShot;
     const said = { instruction: `scroll ${direction} ${amount}`, thought: this.brainThought };
     let [t0, actMs] = [Date.now(), 0];
     const perform = async () => {
@@ -956,15 +941,6 @@ export class SessionHost {
         error: null,
       },
     );
-    // A scroll can cause a bug too (lazy loading, sticky headers) or reveal one: the walk-back may make it the trigger.
-    if (prior)
-      this.steps.recordScroll({
-        stepId: draft.id,
-        instruction: `scroll ${direction} ${amount}`,
-        before: { png: prior.png, ref: prior.ref },
-        after: { png: shot.png, ref: shot.ref },
-        screenId: o.location.screen_id,
-      });
     this.mission.note(this.observer.last);
     return this.view(o, draft.seq);
   }
@@ -1040,50 +1016,20 @@ export class SessionHost {
   // --------------------------------------------- steering loop ------------------------------------------------
 
   /**
-   * An act that ignores the assignment is refused (AssignmentLoop.refusal). When the target is on another screen,
-   * Rover routes there first, so the brain's next act can execute it.
-   */
-  private async assignmentRefusal(instruction: string): Promise<string | null> {
-    const refusal = this.steering.refusal(instruction, this.here());
-    if (!refusal) return null;
-    this.count('assignment_refusals');
-    const t = this.steering.target;
-    if (!t || t.screen_id === this.observer.screenId) return refusal;
-    const r = await this.routeTo(t.screen_id);
-    if (r.outcome !== 'arrived') this.steering.navigating();
-    return `${refusal} ${routeLine(r.outcome, r.steps_total, r.failed_at_step)}`;
-  }
-
-  /**
-   * The brain's skip_target(reason) (spec §21.2): control logs the skip and assigns the next target; Rover routes
-   * there, runs the hover pre-check and returns the arrival checklist.
+   * The brain's skip_target(reason) (spec §21.2): the skip goes to control as the brain said it; control logs it and
+   * assigns the next target. Rover routes there, runs the hover pre-check and returns the arrival checklist.
    */
   async skipTarget(reason: string): Promise<McpToolOutput<'skip_target'>> {
-    // Judged where the target is: from another screen, Rover routes there first and the brain looks again.
-    const there = this.steering.routeBeforeSkip(this.here()) ? await this.routeTo(this.steering.target!.screen_id) : null;
-    const skipped = there?.outcome !== 'arrived';
-    if (there && !skipped) {
-      const view = this.steering.view();
-      if (view) view.status = 'pending';
-      return {
-        skipped,
-        assignment: view ?? freeView(),
-        route: { outcome: there.outcome, steps_total: there.steps_total, failed_at_step: there.failed_at_step },
-        screen: there.screen,
-        checklist: await this.checklist(),
-      };
-    }
-    await this.steering.skip(there ? `${reason} (no route there: ${there.outcome})` : reason, this.observer.screenId);
+    await this.steering.skip(reason, this.observer.screenId);
     const t = this.steering.target;
     let route: McpToolOutput<'skip_target'>['route'] = null;
     if (t && t.screen_id !== this.observer.screenId) {
       const r = await this.routeTo(t.screen_id);
       route = { outcome: r.outcome, steps_total: r.steps_total, failed_at_step: r.failed_at_step };
-      if (r.outcome !== 'arrived') this.steering.navigating();
     } else if (t) route = { outcome: 'already_there', steps_total: 0, failed_at_step: null };
     const screen = await this.currentView();
     const checklist = await this.checklist();
-    return { skipped, assignment: this.steering.view() ?? freeView(), route, screen, checklist };
+    return { assignment: this.steering.view() ?? freeView(), route, screen, checklist };
   }
 
   /** Arrival checklist for the current screen (spec §21.6), after the hover pre-check of unsure candidates. */

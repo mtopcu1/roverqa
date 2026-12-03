@@ -6,7 +6,7 @@ import type { z } from 'zod';
 import { buildSystemPrompt } from '../src/brain/prompt.js';
 import { parseScrollInstruction, type ReplayDriver } from '../src/hands/recorded.js';
 import { imageRefFor, perceptualHash, pngSize } from '../src/image/png.js';
-import { type RecordedStep, runSuspectGate, symptomCrop, walkBackTrigger } from '../src/repro/gate.js';
+import { askSymptom, symptomCrop } from '../src/repro/gate.js';
 import { quietLink } from '../src/repro/index.js';
 import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, TYPED_VALUE, WRONG_SCREEN } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
@@ -670,12 +670,14 @@ describe('repro runner: symptom kinds', () => {
   });
 });
 
-describe('suspect gate: symptom kinds', () => {
+describe('the one question of a report: symptom kinds', () => {
   const verification = { status: 'verified', checks: [], note: null } as never;
-  it('regression: an unchanged count after a delete passes the gate as a change symptom', async () => {
+  const shot = (png: Buffer) => ({ png, ref: imageRefFor(png) });
+
+  it('regression: an unchanged count after a delete is a yes to a change symptom', async () => {
     const v = vision(['yes']);
     const before = { png: detail, ref: imageRefFor(detail) };
-    const g = await runSuspectGate({
+    const g = await askSymptom({
       vision: v,
       png: detail,
       shot: imageRefFor(detail),
@@ -687,14 +689,14 @@ describe('suspect gate: symptom kinds', () => {
     expect(v.prompts).toHaveLength(1);
   });
 
-  // No screen before the trigger to compare with: the gate asks the plain question on the current screen (the repro
+  // No screen before the last act to compare with: the plain question is asked on the current screen (the repro
   // later refuses to judge a change without a before image). It must not try a before/after comparison with nothing.
   it.each([
     ['no act yet', null],
     ['an act without a before screen', { stepId: 'stp_test0001', verification, before: null }],
-  ])('a change symptom with %s is checked on the current screen alone', async (_, lastAct) => {
+  ])('a change symptom with %s is asked of the current screen alone', async (_, lastAct) => {
     const v = vision(['yes']);
-    const g = await runSuspectGate({
+    const g = await askSymptom({
       vision: v,
       png: detail,
       shot: imageRefFor(detail),
@@ -711,10 +713,10 @@ describe('suspect gate: symptom kinds', () => {
   });
 
   // The legacy crop-first order (decision not on the full screen): each crop asked counts, and each crop that did not
-  // answer "yes" counts as a fallback to the full screen. The counts of the first-try frame and the current one add up.
+  // answer "yes" counts as a fallback to the full screen.
   it('legacy crop-first: counts the crops asked and the fallbacks to the full screen', async () => {
     const targetRect = { left: 0, top: 0, width: 10, height: 10 };
-    const yes = await runSuspectGate({
+    const yes = await askSymptom({
       vision: vision(['yes']),
       png: detail,
       shot: imageRefFor(detail),
@@ -730,291 +732,83 @@ describe('suspect gate: symptom kinds', () => {
       image: { crop_of: { sha256: imageRefFor(detail).sha256 } },
     });
 
-    // First try: crop no, full no. Current screen: crop no, full yes, then the same question on the screen before
-    // (it differs from the current one): no, so the current "yes" stands.
-    const v = vision(['no', 'no', 'no', 'yes', 'no']);
-    const g = await runSuspectGate({
+    // Crop no, full yes. The screen before differs from the current one and is not asked about.
+    const v = vision(['no', 'yes']);
+    const g = await askSymptom({
       vision: v,
       png: detail,
       shot: imageRefFor(detail),
       question: 'Does the dialog show an error?',
-      lastAct: { stepId: 'stp_test0001', verification, before: shot(list), firstTry: shot(list), targetRect },
+      lastAct: { stepId: 'stp_test0001', verification, before: shot(list), targetRect },
       decisionOnFull: false,
     });
-    expect(g.symptom).toMatchObject({ crops: 2, cropFallbacks: 2 });
-    expect(g.symptom.calls).toHaveLength(5);
-    expect(g.gate.symptom).toMatchObject({ answer: 'yes', image: { sha256: imageRefFor(detail).sha256 } });
-  });
-
-  // The relational question, as the brain asked it in the acceptance run.
-  const pagination = "Is the upper number in 'Showing X–Y of Z' larger than Z?";
-  const shot = (png: Buffer) => ({ png, ref: imageRefFor(png) });
-  const step = (id: string, instruction: string, before: Buffer, after: Buffer, screenId = 'scr_list', act = true): RecordedStep => ({
-    stepId: id,
-    verification: act ? verification : null,
-    instruction,
-    before: shot(before),
-    after: shot(after),
-    screenId,
-  });
-  // list = the list unfiltered (no bug); detail = filtered by Done ("Showing 1–9 of 8"); dialog = detail scrolled down.
-  const { listNoise } = SCREENS;
-
-  it('static: "already visible before the trigger" is never a rejection; with no history the last act stays the trigger', async () => {
-    const v = vision(['yes', 'yes']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: 'Does the dialog show an error?',
-      lastAct: { stepId: 'stp_test0001', verification, before: shot(detail) },
-    });
-    expect(g.gate.symptom?.answer).toBe('yes');
-    expect(g.gate.act?.step_id).toBe('stp_test0001');
-  });
-
-  it('regression: select Done ×2, scroll, report → the trigger walks back to the first select', async () => {
-    const history = [
-      step('stp_sign0001', 'sign in', listNoise, listNoise, 'scr_login'),
-      step('stp_open0001', 'open the task list', listNoise, list),
-      step('stp_done0001', 'select Done in the Any status dropdown', list, detail),
-      step('stp_done0002', 'select Done in the Any status dropdown', detail, detail),
-      step('stp_scrl0001', 'scroll down page', detail, dialog, 'scr_list', false),
-    ];
-    // Answers in order: the reported screen (yes), the screen before the last act (yes → already visible), then the
-    // walk-back on after frames, newest first: scroll (yes), 2nd select (yes), 1st select (yes), open the list (no:
-    // the walk stops there; the sign-in on another screen is never asked).
-    const v = vision(['yes', 'yes', 'yes', 'yes', 'yes', 'no']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: pagination,
-      lastAct: { stepId: 'stp_done0002', verification, before: shot(detail) },
-      history,
-      screenId: 'scr_list',
-      decisionOnFull: true,
-    });
-    expect(g.triggerStepId).toBe('stp_done0001');
-    expect(g.gate.act?.step_id).toBe('stp_done0001');
-    expect(g.gate.symptom).toMatchObject({
-      answer: 'yes',
-      image: { sha256: imageRefFor(detail).sha256 },
-      before_image: { sha256: imageRefFor(list).sha256 },
-    });
-    expect(g.gate.symptom?.explanation).toMatch(/earlier step "select Done/);
-    expect(v.prompts).toHaveLength(6);
-  });
-
-  it('walk-back stops at the first frame where the symptom is absent', async () => {
-    const history = [
-      step('stp_a0000001', 'open the list', listNoise, list),
-      step('stp_a0000002', 'select Done', list, detail),
-      step('stp_a0000003', 'select Done', detail, detail),
-    ];
-    const v = vision(['yes', 'yes', 'no']);
-    const w = await walkBackTrigger(v, pagination, history, 'scr_list');
-    expect(w.step?.stepId).toBe('stp_a0000002');
-    expect(w.onArrival).toBe(false);
-    expect(v.prompts).toHaveLength(3);
-  });
-
-  it('regression: a bug visible on arrival → the trigger is the navigation that reached the screen', async () => {
-    const history = [
-      step('stp_sign0001', 'sign in', listNoise, list, 'scr_login'),
-      step('stp_nav00001', 'open the board', list, detail, 'scr_board'),
-      step('stp_scrl0001', 'scroll down page', detail, dialog, 'scr_board', false),
-    ];
-    const v = vision(['yes', 'yes']);
-    const w = await walkBackTrigger(v, 'Is a column of the board cut off?', history, 'scr_board');
-    expect(w.step?.stepId).toBe('stp_nav00001');
-    expect(w.onArrival).toBe(true);
-    // Capped to the same screen: the sign-in frame is never asked.
-    expect(v.prompts).toHaveLength(2);
-  });
-
-  it('regression: a bug that appears only after a scroll → the trigger is the scroll', async () => {
-    const history = [
-      step('stp_done0001', 'select Done in the Any status dropdown', list, detail),
-      step('stp_scrl0001', 'scroll down page', detail, dialog, 'scr_list', false),
-      step('stp_scrl0002', 'scroll down page', dialog, dialog, 'scr_list', false),
-    ];
-    // The report came after a second scroll, so the walk-back runs: 2nd scroll (yes), 1st scroll (yes), select (no).
-    const v = vision(['yes', 'yes', 'yes', 'yes', 'no']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: 'Does the footer overlap the last row?',
-      lastAct: { stepId: 'stp_done0001', verification, before: shot(list) },
-      history,
-      screenId: 'scr_list',
-      decisionOnFull: true,
-    });
-    expect(g.triggerStepId).toBe('stp_scrl0001');
-    // A scroll has no act verification: the gate's act is null (control accepts that).
-    expect(g.gate.act).toBeNull();
-    expect(g.gate.symptom).toMatchObject({ answer: 'yes', before_image: { sha256: imageRefFor(detail).sha256 } });
-  });
-
-  it('regression: a symptom the agent confirmed with one more step (a reload) moves the trigger to the step before', async () => {
-    // Post a comment (the count stays), reload (now it shows), report: the last act no longer shows the symptom.
-    const history = [step('stp_post0001', 'post a comment', list, detail), step('stp_rld00001', 'reload the page', detail, dialog)];
-    const v = vision(['no', 'yes']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: 'Is the comment count still unchanged right after posting a comment?',
-      kind: 'change',
-      lastAct: { stepId: 'stp_rld00001', verification, before: shot(detail) },
-      history,
-      screenId: 'scr_list',
-    });
-    expect(g.triggerStepId).toBe('stp_post0001');
-    expect(g.gate.symptom).toMatchObject({
-      answer: 'yes',
-      image: { sha256: imageRefFor(detail).sha256 },
-      before_image: { sha256: imageRefFor(list).sha256 },
-    });
-    expect(g.gate.symptom?.explanation).toMatch(/gone by the report/);
-    expect(v.prompts).toHaveLength(2);
-  });
-
-  it('a static symptom absent now and on the step before stays rejected, one extra question only', async () => {
-    const history = [
-      step('stp_open0001', 'open the list', listNoise, list),
-      step('stp_post0001', 'post a comment', list, detail),
-      step('stp_rld00001', 'reload the page', detail, dialog),
-    ];
-    const v = vision(['no', 'no']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: 'Does the list show the deleted task?',
-      lastAct: { stepId: 'stp_rld00001', verification, before: shot(detail) },
-      history,
-      screenId: 'scr_list',
-      decisionOnFull: true,
-    });
-    expect(g.triggerStepId).toBeUndefined();
-    expect(g.gate.symptom?.answer).toBe('no');
-    expect(g.gate.act?.step_id).toBe('stp_rld00001');
-    expect(v.prompts).toHaveLength(2);
-  });
-
-  it('regression: a change symptom on a screen the last act came back to compares that screen as last seen (open, delete, back on the list)', async () => {
-    const history = [
-      step('stp_open0001', 'open the task list', listNoise, list),
-      step('stp_task0001', 'open a task', list, detail, 'scr_detail'),
-      step('stp_del00001', 'delete the task', detail, dialog),
-    ];
-    // Same view state? (yes), then the change question.
-    const v = vision(['yes', 'yes']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: 'Is the total task count the same in both images?',
-      lastAct: { stepId: 'stp_del00001', verification, before: shot(detail) },
-      history,
-      screenId: 'scr_list',
-      kind: 'change',
-    });
-    expect(g.gate.symptom).toMatchObject({ answer: 'yes', kind: 'change', before_image: { sha256: imageRefFor(list).sha256 } });
-    expect(v.prompts).toHaveLength(2);
-  });
-
-  it('regression: a change symptom is compared with its screen in the same view state, not the newest frame of it (filtered list vs whole list)', async () => {
-    const history = [
-      step('stp_open0001', 'open the task list', listNoise, list),
-      step('stp_filt0001', 'select a project in the project filter', list, listNoise),
-      step('stp_new00001', 'create a task', listNoise, detail, 'scr_detail'),
-      step('stp_del00001', 'delete the task', detail, dialog),
-    ];
-    // The filtered list is another view state (no), the whole list is the same (yes), then the change question.
-    const v = vision(['no', 'yes', 'yes']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: 'Is the total task count the same in both images?',
-      lastAct: { stepId: 'stp_del00001', verification, before: shot(detail) },
-      history,
-      screenId: 'scr_list',
-      kind: 'change',
-    });
-    expect(g.gate.symptom).toMatchObject({ answer: 'yes', before_image: { sha256: imageRefFor(list).sha256 } });
-    expect(g.symptom.calls).toHaveLength(3);
-  });
-
-  it("regression: a change symptom whose act opened a view the session saw before keeps the act's own before frame (no earlier frame equal to the report)", async () => {
-    const history = [
-      step('stp_next0001', 'click Next', list, dialog, 'scr_dialog'),
-      step('stp_esc00001', 'press Escape', dialog, list),
-      step('stp_next0002', 'click Next', list, dialog, 'scr_dialog'),
-    ];
-    const v = vision(['yes']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: dialog,
-      shot: imageRefFor(dialog),
-      question: 'Did clicking Next open a dialog instead of the next page?',
-      lastAct: { stepId: 'stp_next0002', verification, before: shot(list) },
-      history,
-      screenId: 'scr_dialog',
-      kind: 'change',
-    });
-    expect(g.gate.symptom).toMatchObject({ answer: 'yes', before_image: { sha256: imageRefFor(list).sha256 } });
-    expect(v.prompts).toHaveLength(1);
-  });
-
-  it('change symptoms keep the before/after rule: no walk-back', async () => {
-    const v = vision(['yes']);
-    const g = await runSuspectGate({
-      vision: v,
-      png: detail,
-      shot: imageRefFor(detail),
-      question: 'Is the total task count the same in both images?',
-      lastAct: { stepId: 'stp_test0001', verification, before: shot(detail) },
-      history: [step('stp_test0001', 'delete the task', list, detail)],
-      screenId: 'scr_list',
-      kind: 'change',
-    });
-    expect(g.triggerStepId).toBeUndefined();
-    expect(v.prompts).toHaveLength(1);
-  });
-
-  // A "needs two clicks" act: the frame after the first try still equals the before frame; the current screen is
-  // after the second click, where the change finally showed.
-  const secondClick = (v: ReturnType<typeof vision>) =>
-    runSuspectGate({
-      vision: v,
-      png: detail,
-      shot: imageRefFor(detail),
-      question: 'After one click on Done, does the task still not show status Done?',
-      lastAct: { stepId: 'stp_test0001', verification, before: shot(list), firstTry: shot(list) },
-      kind: 'change',
-    });
-
-  it('regression: a change symptom after a second click is judged on the first-try frame', async () => {
-    const v = vision(['yes']);
-    const g = await secondClick(v);
-    expect(g.gate.symptom).toMatchObject({
-      answer: 'yes',
-      kind: 'change',
-      image: { sha256: imageRefFor(list).sha256 },
-      before_image: { sha256: imageRefFor(list).sha256 },
-    });
-    expect(v.prompts).toHaveLength(1);
-  });
-
-  it('a change symptom not shown on the first-try frame falls back to the current screen', async () => {
-    const v = vision(['no', 'yes']);
-    const g = await secondClick(v);
-    expect(g.gate.symptom).toMatchObject({ answer: 'yes', kind: 'change', image: { sha256: imageRefFor(detail).sha256 } });
+    expect(g.symptom).toMatchObject({ crops: 1, cropFallbacks: 1 });
     expect(g.symptom.calls).toHaveLength(2);
+    expect(g.gate.symptom).toMatchObject({ answer: 'yes', image: { sha256: imageRefFor(detail).sha256 } });
+    expect(v.prompts).toHaveLength(2);
+  });
+
+  it('by default the acted-on element crops nothing: the question is asked of the full screenshot', async () => {
+    const v = vision(['no']);
+    const g = await askSymptom({
+      vision: v,
+      png: detail,
+      shot: imageRefFor(detail),
+      question: 'Does the dialog show an error?',
+      lastAct: { stepId: 'stp_test0001', verification, targetRect: { left: 0, top: 0, width: 10, height: 10 } },
+      decisionOnFull: true,
+    });
+    expect(g.symptom).toMatchObject({ crops: 0, cropFallbacks: 0 });
+    expect(g.gate.symptom?.image).toEqual(imageRefFor(detail));
+    expect(v.prompts).toHaveLength(1);
+  });
+
+  it('a static symptom is asked once, of the screen now: no earlier frame is asked', async () => {
+    // The screen before the last act differs from the screen now, and the act needed a second click (it has a
+    // first-try frame). Neither is asked about, whatever the answer.
+    for (const answer of ['yes', 'no'] as const) {
+      const v = vision([answer]);
+      const lastAct = { stepId: 'stp_test0001', verification, before: shot(detail), firstTry: shot(list) };
+      const g = await askSymptom({
+        vision: v,
+        png: dialog,
+        shot: imageRefFor(dialog),
+        question: 'Does the dialog show an error?',
+        lastAct,
+      });
+      expect(v.prompts).toHaveLength(1);
+      expect(g.symptom.calls.map((c) => c.asked?.frames.map((f) => f.ref.sha256))).toEqual([[imageRefFor(dialog).sha256]]);
+      expect(g.gate.symptom).toMatchObject({ answer, explanation: `said ${answer}`, image: { sha256: imageRefFor(dialog).sha256 } });
+      expect(g.gate.act).toEqual({ step_id: 'stp_test0001', verification });
+    }
+  });
+
+  it('a change symptom is asked once, of the screen before the last act and the screen now', async () => {
+    // A "needs two clicks" act: the first-try frame is not asked about, and a "no" is not asked again elsewhere.
+    for (const answer of ['yes', 'no'] as const) {
+      const v = vision([answer]);
+      const lastAct = { stepId: 'stp_test0001', verification, before: shot(list), firstTry: shot(list) };
+      const g = await askSymptom({
+        vision: v,
+        png: detail,
+        shot: imageRefFor(detail),
+        question: 'After one click on Done, does the task still not show status Done?',
+        lastAct,
+        kind: 'change',
+      });
+      expect(v.prompts).toHaveLength(1);
+      expect(v.prompts[0]).toContain('Image 1 (LEFT) is the screen BEFORE');
+      expect(g.symptom.calls.map((c) => c.asked?.frames.map((f) => f.ref.sha256))).toEqual([
+        [imageRefFor(list).sha256, imageRefFor(detail).sha256],
+      ]);
+      expect(g.gate.symptom).toMatchObject({
+        answer,
+        kind: 'change',
+        image: { sha256: imageRefFor(detail).sha256 },
+        before_image: { sha256: imageRefFor(list).sha256 },
+      });
+      expect(g.gate.act).toEqual({ step_id: 'stp_test0001', verification });
+    }
   });
 });
 

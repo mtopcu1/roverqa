@@ -1,5 +1,6 @@
 // SuspectFlow at its own seam: a scripted vision caller, a real StepRecorder and a real SuspectReporter on a fake
-// link. A report is checked by the gate, sent masked, and the gate's vision calls are counted on the recorder.
+// link. A report's one question is asked, the report is sent masked with the answer, and the vision calls of the
+// question are counted on the recorder.
 import type { SuspectReport } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { type Shot, StepRecorder } from '../src/host/steps.js';
@@ -22,7 +23,7 @@ const vision: VisionCaller = {
 };
 
 describe('SuspectFlow', () => {
-  it('checks a report at the gate, sends it masked, and counts the check on the next step', async () => {
+  it('asks the one question of a report, sends it masked with the answer, and counts the check on the next step', async () => {
     const ctx = { ...sessionContext(), credentials: [{ name: 'pin', value: '42' }] };
     const steps = new StepRecorder(ctx);
     const link = new FakeLink({ 'finding.dedupe_hint': () => ({ possible_duplicate: null }) });
@@ -51,7 +52,6 @@ describe('SuspectFlow', () => {
         throw new Error('a step was already seen');
       },
       screenId: () => 'scr_test0001',
-      gateScreenId: () => 'scr_test0001',
       maskText: (t) => t,
       dedupeHint: async () => null,
     });

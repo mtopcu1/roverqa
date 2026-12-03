@@ -39,7 +39,7 @@ export type HealthDeps = CheckDeps &
   WarmPoolDeps & {
     /** Runs whose queue is held after a budget or auth refusal: the Queue row (runs/queue-hold.ts). */
     holds?: Pick<QueueHolds, 'held'>;
-    /** What the hosts and agents report about the target apps (app-health.ts); without it control probes alone. */
+    /** What the hosts and agents report about the target apps (app-health.ts); without it every app row says nobody checked. */
     apps?: AppHealthBook;
     /** The health of app instances (instances.ts): the unhealthy ones show on their app's row. */
     instances?: Pick<InstanceHealth, 'list' | 'hostReport'>;
