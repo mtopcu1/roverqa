@@ -114,6 +114,11 @@ export class Preflight {
       secrets: Pick<SecretStore, 'resolve'>;
       clock: Clock;
       fetch: FetchFn;
+      /**
+       * Runs before the checks of a run that is about to start: control asks the engine for a fresh hello here, so
+       * the checker written on the run is chosen on what the engine says now (checker/choice.ts). Never rejects.
+       */
+      beforeRun?: () => Promise<void>;
     },
   ) {}
 
@@ -126,6 +131,7 @@ export class Preflight {
   /** The checks of every vision endpoint the project's jobs may use. */
   async project(projectId: string): Promise<RunPreflight> {
     const project = this.d.store.project(projectId);
+    await this.d.beforeRun?.();
     const eps = endpointsOf(project.vision_roles.insight_endpoint_id, this.d.settings.get().vision_endpoints);
     const checks = await Promise.all(eps.map((ep) => this.endpoint(ep)));
     return { ok: preflightOk(checks), checks };
