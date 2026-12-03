@@ -82,6 +82,7 @@ export class RunsJobQueue implements JobQueue {
       status: 'cancelled',
       ended_at: this.d.clock.now().toISOString(),
       outcome_summary: why,
+      outcome: { type: 'cancelled' },
     };
     this.d.store.putJob(cancelled);
     after(() => this.d.bus.publish(cancelled.project_id, { type: 'job.updated', job: cancelled }));

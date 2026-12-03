@@ -42,7 +42,7 @@ import { reserveLookup, VerificationBursts } from './dispatch-order.js';
 import { Dispatcher } from './dispatcher.js';
 import type { Preflight } from './preflight.js';
 import { QueueHolds } from './queue-hold.js';
-import { runReport } from './run-report.js';
+import { endedJobs, jobOutcomeOf, notEnded, type RunEnd, runEnd, runEndFields, runReport } from './run-report.js';
 
 type JobStatus = z.infer<typeof JobStatusSchema>;
 
@@ -161,7 +161,8 @@ export class Runs {
    */
   private endJob(job: Job, status: TerminalJobStatus, summary: string | null = null, infra: InfraError | null = null): Job {
     const note = summary ? { outcome_summary: summary.slice(0, 500) } : {};
-    const ended: Job = { ...job, status, ended_at: this.now(), ...note, infra_error: status === 'blocked' ? infra : null };
+    const outcome = jobOutcomeOf(status, job.outcome, summary, infra);
+    const ended: Job = { ...job, status, ended_at: this.now(), ...note, infra_error: status === 'blocked' ? infra : null, outcome };
     this.db.transaction(() => {
       this.store.putJob(ended);
       if (job.agent_id)
@@ -741,7 +742,7 @@ export class Runs {
     this.placer?.release(job.id);
     this.db.transaction(() => {
       this.store.putJob({
-        ...job,
+        ...notEnded(job),
         status: 'queued',
         agent_id: null,
         app_instance: null,
@@ -804,23 +805,18 @@ export class Runs {
     const run = this.store.run(runId);
     // A held run stays open: Resume requeues its blocked jobs.
     if (['completed', 'failed', 'cancelled'].includes(run.status) || run.queue_hold) return;
-    const jobs = this.store.jobsOfRun(runId);
-    if (jobs.length === 0 || !jobs.every((j) => TERMINAL.includes(j.status))) return;
-    const reason = this.stopReason(runId);
-    // Nothing got done: every job failed or was blocked; `infra_error` when a refusal blocked one of them.
-    const allFailed = jobs.every((j) => j.status === 'failed' || j.status === 'blocked');
-    const refused = allFailed && jobs.some((j) => j.status === 'blocked');
-    const neverStarted = jobs.every((j) => j.status === 'cancelled' && !j.started_at);
-    const done: Run = {
-      ...run,
-      status: allFailed ? 'failed' : neverStarted ? 'cancelled' : 'completed',
-      ended_at: this.now(),
-      end_reason: refused ? 'infra_error' : allFailed ? 'error' : (reason ?? 'done'),
-      report: this.report(runId),
-    };
+    const end = this.end(runId);
+    if (!end) return;
+    const done: Run = { ...run, ...runEndFields(end, this.stopReason(runId)), ended_at: this.now(), report: this.report(runId) };
     this.store.putRun(done);
     this.onRunEnded?.(runId);
     this.emitRun(done);
+  }
+
+  /** How the run ends, by the one rule over the outcomes of its jobs; null while a job of it has not ended (or it has none). */
+  end(runId: string): RunEnd | null {
+    const jobs = endedJobs(this.store.jobsOfRun(runId));
+    return jobs && jobs.length > 0 ? runEnd(jobs) : null;
   }
 
   report(runId: string): NonNullable<Run['report']> {
