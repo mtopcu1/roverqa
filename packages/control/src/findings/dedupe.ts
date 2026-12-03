@@ -4,8 +4,6 @@
 //     act:Input, scroll, route_to, ...); for a change symptom the trigger element is the same too (a change symptom is
 //     the app's reaction to that action, so "Delete" and "Sign out" are different bugs however alike the wording),
 //   * and the same symptom: equal after normalisation (dedupe_key) or an embedding cosine ≥ dedupe_threshold.
-// An agent's suspect and an engine lead need only the same screen and symptom: the lead is about the fact that showed
-// the effect, not the step the agent reported, so its trigger and symptom kind can differ for the same bug.
 // There is no cross-screen semantic rule any more: two "the count stays the same" / "still signed in" texts embed
 // close for any two change symptoms, and merged two unrelated bugs. A user can unmerge a wrong cluster; the pair is
 // remembered (unmerged_from) and never clusters again.
