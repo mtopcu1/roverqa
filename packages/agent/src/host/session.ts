@@ -40,7 +40,7 @@ import type { VisionCaller } from '../vision/client.js';
 import { identityKey, projectKeyContext } from '../vision/describe.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal, describesLogin, replayTypesCredential } from '../vision/login.js';
 import { ActPipeline, type ActRun, type ActTimeouts, type CheapCheck } from './act.js';
-import { type ControlLink, discoveryFacts } from './link.js';
+import type { ControlLink } from './link.js';
 import { MissionCheck } from './mission-check.js';
 import { emptyDescription, type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { actStatus, neverActed, stepResult } from './refused.js';
@@ -221,7 +221,6 @@ export class SessionHost {
       store: (shot) => this.store(shot),
       steps: this.steps,
       planShots: (draft, mapped, refHash, offset) => this.observer.planShots(draft, mapped, refHash, offset),
-      facts: discoveryFacts(this.link, ctx),
       ...(this.inputs.recorder ? { records: this.inputs.recorder } : {}),
       ...(ctx.log ? { log: ctx.log } : {}),
     });
@@ -609,7 +608,6 @@ export class SessionHost {
       landing.atCapture,
       result,
     );
-    this.actPipeline.fact(draft.id, r, { instruction, browser }, before, outcomeClass, [prevObs?.id, o?.observation.id]);
     this.mission.note(
       this.observer.last,
       tool === 'act' ? { instruction, ok: r.outcome.status !== 'failed' && !r.outcome.infra && outcomeClass !== 'inert' } : undefined,

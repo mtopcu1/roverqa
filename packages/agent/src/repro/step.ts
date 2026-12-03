@@ -1,21 +1,18 @@
-// One replayed step's input, the same for the repro runner (repro/runner.ts) and the verification runner
-// (verify/runner.ts): its recorded actions, each located by its content description (never at the recorded
-// position), or an AI step from its instruction when an action can't be located that way. Also records the step's
-// input as the action fact reads it (repro/facts.ts).
+// One replayed step's input (repro/runner.ts): its recorded actions, each located by its content description (never
+// at the recorded position), or an AI step from its instruction when an action can't be located that way. The hands
+// of a replay on a fresh browser are made here too, for the repro runner and the replay of a plan (verify/plan.ts).
 import type { JobAssignment, ReplayAction, ReproStep } from '@roverqa/shared';
 import {
   asReplayDriver,
   type BrowserPort,
-  baselineMsFromEnv,
   type ClickTarget,
   type Located,
   POINTER,
   type ReplayDriver,
   SharedHands,
 } from '../hands/index.js';
-import { type ControlLink, type ReplayFactIds, replayFacts } from '../host/link.js';
+import type { ControlLink } from '../host/link.js';
 import { credentialHands } from '../masking/index.js';
-import { recordedSubStep, type StepAct } from './facts.js';
 
 export interface ReplayHandsDeps {
   assignment: JobAssignment;
@@ -27,30 +24,17 @@ export interface ReplayHandsDeps {
   sleep?: ((ms: number) => Promise<void>) | undefined;
   hostLoad?: (() => number) | undefined;
   isStopped?: (() => boolean) | undefined;
-  /** The baseline frame's wait in ms, 0 = off (default: ROVERQA_BASELINE_MS, else 300). */
-  baselineMs?: number | undefined;
 }
 
 /**
  * An attempt's hands on a fresh browser. The one credential seam: references in and out, and every screenshot
  * (evidence, vision checks, a brain-guided fallback on the same browser) with typed credential fields blurred, as in a
- * discovery session. The settle wait runs in the hands, on their clock (not in the Playwright driver). A replay has no
- * session: each fresh browser is one fact attempt (`seq` from 1); `facts` null sends none.
+ * discovery session. The settle wait runs in the hands, on their clock (not in the Playwright driver).
  */
-export async function replayHands(
-  d: ReplayHandsDeps,
-  facts: Pick<ReplayFactIds, 'attempt' | 'planId'> | null,
-): Promise<SharedHands<ReplayDriver>> {
+export async function replayHands(d: ReplayHandsDeps): Promise<SharedHands<ReplayDriver>> {
   const a = d.assignment;
   return new SharedHands({
     port: credentialHands(asReplayDriver(await d.makeHands()), a.credentials),
-    ...(facts
-      ? {
-          facts: replayFacts(d.link, { projectId: a.job.project_id, jobId: a.job.id, buildId: a.pinning.build_id, ...facts }),
-          putBlob: (sha256: string, png: Buffer, mime: string) => d.link.putBlob(sha256, png, mime),
-          baselineMs: d.baselineMs ?? baselineMsFromEnv(),
-        }
-      : {}),
     graceMs: d.graceMs,
     settleMs: d.settleMs,
     now: d.now,
@@ -88,8 +72,6 @@ export interface LocatedHit {
 }
 
 interface Performed {
-  /** The step's input, for its action fact. */
-  act: StepAct;
   /** Every action located by its description, in order (also those before a failure). */
   located: LocatedHit[];
 }
@@ -102,20 +84,14 @@ export type StepResult =
 export async function performStep(h: SharedHands<ReplayDriver>, s: ReproStep, o: StepOptions): Promise<StepResult> {
   const actions = s.actions ?? [];
   let t0 = o.now();
-  const act: StepAct = { zero: t0, instruction: s.instruction, substeps: [], failed: false };
   const located: LocatedHit[] = [];
   if (!o.ai && locatable(actions)) {
     let target: ClickTarget | null = null;
     for (const a of actions) {
       const r = await h.act({ kind: 'recorded', action: a, locateWithinMs: o.graceMs }, { timeoutMs: o.actMs });
-      act.substeps.push(recordedSubStep(act.substeps.length, a, r.located, r.startedAt, r.returnedAt, r.error));
-      if (r.error) {
-        act.failed = true;
-        return { ok: false, error: r.error, act, located };
-      }
+      if (r.error) return { ok: false, error: r.error, located };
       // Response times count from the input, not from before the locate (Rover's own vision call).
       t0 = r.inputAt;
-      act.zero = t0;
       const at = r.located;
       if (at && a.locate_prompt) located.push({ action: a, prompt: a.locate_prompt, at });
       // The last action decides: a key press after the click leaves no single element to prove.
@@ -124,13 +100,10 @@ export async function performStep(h: SharedHands<ReplayDriver>, s: ReproStep, o:
           ? { action: a, prompt: a.locate_prompt, center: at.center, rect: at.rect }
           : null;
     }
-    return { ok: true, t0, target, act, located };
+    return { ok: true, t0, target, located };
   }
   // No recorded actions (a map hop learned without them) or a pointer action without a description: AI step.
   const out = await h.act({ kind: 'instruction', text: s.instruction }, { timeoutMs: o.actMs });
-  act.zero = out.inputAt;
-  act.substeps = out.outcome.mapped.substeps;
-  act.failed = out.outcome.status === 'failed';
-  if (act.failed) return { ok: false, error: `AI step failed: ${out.outcome.error ?? 'unknown'}`, act, located };
-  return { ok: true, t0: out.inputAt, target: null, act, located };
+  if (out.outcome.status === 'failed') return { ok: false, error: `AI step failed: ${out.outcome.error ?? 'unknown'}`, located };
+  return { ok: true, t0: out.inputAt, target: null, located };
 }

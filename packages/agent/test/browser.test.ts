@@ -2,9 +2,9 @@
 // one: chromium.test.ts fails there without it); everything else in the agent is covered without a browser.
 import { Persona, Timeouts, VisionCostPolicy } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { BrowserHands } from '../src/hands/browser.js';
 import { SessionHost } from '../src/host/session.js';
 import { hammingDistance, perceptualHash, pngSize } from '../src/image/png.js';
-import { BrowserHands } from '../src/runtime/browser.js';
 import { VisionClient } from '../src/vision/client.js';
 import { hasChromium } from './helpers/chromium.js';
 import { FakeLink, sessionContext, visionEndpoint } from './helpers/fixtures.js';

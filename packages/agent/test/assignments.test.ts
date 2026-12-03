@@ -16,9 +16,9 @@ import {
   unknown,
 } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { ActOptions, ActOutcome } from '../src/hands/port.js';
 import { SessionHost } from '../src/host/session.js';
 import { type AssignmentPort, Assignments } from '../src/host/steering.js';
-import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';

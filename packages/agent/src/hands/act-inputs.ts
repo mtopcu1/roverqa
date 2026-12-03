@@ -9,8 +9,28 @@ import type { InputReaction, SubStep } from '@roverqa/shared';
 import { type InputCause, type InputDraft, noneWithin, notWatched, reactedAfter } from './inputs.js';
 import type { Observed, ObservedInput } from './reaction.js';
 import { NOT_INPUT } from './timed.js';
-import { matchInputs } from './tries.js';
 import type { Shot } from './types.js';
+
+/** One watched device action with the sub-step that describes it. */
+interface Matched {
+  /** Position of the sub-step in the act's sub-steps. */
+  at: number;
+  step: SubStep;
+}
+
+/**
+ * Each watched device action with its sub-step: the act's action sub-steps from `from` on (no Sleep / Finished /
+ * Assert), matched in order. Null when they don't line up (a different count, or a name the port reported that the
+ * sub-step doesn't carry): no sub-step is guessed for an input then.
+ */
+export function matchInputs(each: readonly ObservedInput[], substeps: readonly SubStep[], from: number): Matched[] | null {
+  const steps = substeps.flatMap((s, at) =>
+    at >= from && s.kind === 'action' && !NOT_INPUT.has(s.action_type ?? '') ? [{ step: s, at }] : [],
+  );
+  if (steps.length !== each.length) return null;
+  const named = each.every((e, i) => e.name === null || e.name === steps[i]?.step.action_type);
+  return named ? steps : null;
+}
 
 /** How the screen reacted to one input: its first reaction and when it came to rest. */
 export interface Reaction {

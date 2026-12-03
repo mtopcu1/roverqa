@@ -12,12 +12,12 @@ import {
   VisionCostPolicy,
   VisionEndpoint,
 } from '@roverqa/shared';
+import type { MappedSubSteps } from '../../src/hands/dump.js';
+import type { ActOptions, ActOutcome, BrowserPort as Hands } from '../../src/hands/port.js';
+import { newVisionStats } from '../../src/hands/vision-guard.js';
 import type { ControlLink } from '../../src/host/link.js';
 import type { SessionContext } from '../../src/host/session.js';
 import { solidPng } from '../../src/image/png.js';
-import type { MappedSubSteps } from '../../src/runtime/dump.js';
-import type { ActOptions, ActOutcome, Hands } from '../../src/runtime/hands.js';
-import { newVisionStats } from '../../src/runtime/vision-guard.js';
 import { OfflineError } from '../../src/transport/client.js';
 import type { DurableType, PayloadOf } from '../../src/transport/outbox.js';
 

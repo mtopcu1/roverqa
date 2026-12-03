@@ -2,10 +2,10 @@
 // the page tests need Playwright's Chromium (skipped where it isn't installed; CI installs it).
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
+import type { BrowserPort as Hands } from '../src/hands/port.js';
+import { asReplayDriver, performOnPage } from '../src/hands/recorded.js';
+import { type DateOrder, sameInputValue, toInputValue } from '../src/hands/typed-value.js';
 import { credentialHands } from '../src/masking/index.js';
-import { asReplayDriver, performOnPage } from '../src/repro/replay.js';
-import type { Hands } from '../src/runtime/hands.js';
-import { type DateOrder, sameInputValue, toInputValue } from '../src/runtime/typed-value.js';
 import { hasChromium } from './helpers/chromium.js';
 
 const DMY: DateOrder = ['day', 'month', 'year'];

@@ -1,14 +1,14 @@
 // The reaction watch (hands/reaction.ts): an act's first reaction and settle are measured from frames watched from
 // the moment its real input reaches the page, not from the first look after the act's helper returned. A scripted
 // screen reacts 300 ms after the input while the helper (Midscene: plan, act, re-plan with a vision call) takes 10 s.
-import { ActionFact, type SubStep } from '@roverqa/shared';
+import type { SubStep } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReactionWatch } from '../src/hands/index.js';
+import type { ActOptions, ActOutcome } from '../src/hands/port.js';
 import { ActPipeline, type CapturedShot } from '../src/host/act.js';
 import { type Shot, StepRecorder } from '../src/host/steps.js';
 import { imageRefFor } from '../src/image/png.js';
 import { credentialHands } from '../src/masking/index.js';
-import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { FakeHands, SCREENS, sessionContext } from './helpers/fixtures.js';
 
@@ -81,7 +81,6 @@ class SlowHelper extends FakeHands {
 }
 
 function pipeline(hands: FakeHands) {
-  const facts: ActionFact[] = [];
   const steps = new StepRecorder(sessionContext());
   const shot = async (): Promise<Shot> => {
     const png = await hands.screenshot();
@@ -99,34 +98,18 @@ function pipeline(hands: FakeHands) {
     peek: shot,
     store: () => {},
     planShots: async (_draft, _mapped, refHash) => ({ passed: [], refHash }),
-    facts: {
-      context: { project_id: 'prj_test0001', job_id: 'job_test0001', session_id: 'ses_test0001', source: 'discovery' },
-      send: (f) => void facts.push(f),
-      dropped: (e) => {
-        throw new Error(`fact dropped: ${e}`);
-      },
-    },
-    baselineMs: 0,
   });
-  return { p, steps, capture, facts };
+  return { p, steps, capture };
 }
 
-/** Run an act and its fact while the fake clock runs. */
+/** Run an act while the fake clock runs. */
 async function runAct(hands: FakeHands, instruction = 'click Open') {
-  const { p, steps, capture, facts } = pipeline(hands);
+  const { p, steps, capture } = pipeline(hands);
   const draft = steps.begin(null);
-  const done = (async () => {
-    const before = await capture();
-    const r = await p.run(draft, { instruction, browser: null, replay: null }, before);
-    p.fact(draft.id, r, { instruction, browser: null }, before, 'exit', [undefined, undefined]);
-    return r;
-  })();
+  const done = (async () => p.run(draft, { instruction, browser: null, replay: null }, await capture()))();
   await vi.advanceTimersByTimeAsync(30_000);
-  const r = await done;
-  return { r, fact: facts[0]! };
+  return { r: await done };
 }
-
-const ms = (a: string | null | undefined, b: string | null | undefined) => Date.parse(a ?? '') - Date.parse(b ?? '');
 
 beforeEach(() => {
   vi.useFakeTimers({ now: t0, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
@@ -137,7 +120,7 @@ afterEach(() => {
 
 describe('first reaction watched from the input', () => {
   it('a reaction 300 ms after the input reads as 300 ms, not the 8 s the helper took after it', async () => {
-    const { r, fact } = await runAct(new SlowHelper(300));
+    const { r } = await runAct(new SlowHelper(300));
     // Seen on the first frame after 300 ms (checks every 250 ms), long before the helper returned.
     expect(r.response).toMatchObject({ reaction: 'immediate', grace_used: false });
     expect(r.response?.response_ms).toBeGreaterThanOrEqual(300);
@@ -146,12 +129,10 @@ describe('first reaction watched from the input', () => {
     expect(r.settle.firstReactionMs).toBe(r.response?.response_ms);
     // Settled one quiet window after the reaction, not when the helper returned.
     expect(r.settle.settledMs).toBeLessThan(2_000);
-    // The fact: acted at the input (2 s into the act), reacted within a check of 300 ms, no first-look bound.
-    ActionFact.parse(fact);
-    expect(ms(fact.timestamps.acted_at, new Date(t0).toISOString())).toBe(2_000);
-    expect(ms(fact.timestamps.first_reaction_at, fact.timestamps.acted_at)).toBeLessThanOrEqual(550);
-    expect(fact.timestamps.first_look_at).toBeUndefined();
-    expect(ms(fact.timestamps.settled_at, fact.timestamps.acted_at)).toBeLessThan(2_000);
+    // Acted at the input (2 s into the act), reacted within a check of 300 ms, no first-look bound.
+    expect(r.inputAt - t0).toBe(2_000);
+    expect(r.settle.firstReactionMs).toBeLessThanOrEqual(550);
+    expect(r.settle.firstLookMs).toBeUndefined();
   });
 
   it('a reaction 1.5 s after the input is still timed from frames: slow, inside the grace period', async () => {
@@ -161,20 +142,19 @@ describe('first reaction watched from the input', () => {
     expect(r.response?.response_ms).toBeLessThanOrEqual(1_750);
   });
 
-  it('a port that reports no input falls back to the first look, and the fact says it is only an upper bound', async () => {
-    const { r, fact } = await runAct(new SlowHelper(300, false));
+  it('a port that reports no input falls back to the first look, and the settle says it is only an upper bound', async () => {
+    const { r } = await runAct(new SlowHelper(300, false));
     // From the input as the dump times it, to the look after the helper returned: the whole wait.
     expect(r.response?.response_ms).toBeGreaterThanOrEqual(8_000);
-    ActionFact.parse(fact);
-    expect(fact.timestamps.first_look_at).toBe(fact.timestamps.first_reaction_at);
-    expect(ms(fact.timestamps.first_look_at, fact.timestamps.acted_at)).toBeGreaterThanOrEqual(8_000);
+    expect(r.settle.firstLookMs).toBe(r.settle.firstReactionMs);
+    expect(r.settle.firstLookMs).toBeGreaterThanOrEqual(8_000);
   });
 
-  it('an untimed act (press Escape) is not watched: its reaction is an upper bound in the fact, never a slow response', async () => {
-    const { fact } = await runAct(new SlowHelper(300), 'press Escape');
-    ActionFact.parse(fact);
-    expect(fact.timestamps.first_reaction_at).not.toBeNull();
-    expect(fact.timestamps.first_look_at).toBe(fact.timestamps.first_reaction_at);
+  it('an untimed act (press Escape) is not watched: its reaction is an upper bound, never a slow response', async () => {
+    const { r } = await runAct(new SlowHelper(300), 'press Escape');
+    expect(r.settle.firstReactionMs).not.toBeNull();
+    expect(r.settle.firstLookMs).toBe(r.settle.firstReactionMs);
+    expect(r.response).toBeNull();
   });
 });
 

@@ -1,9 +1,9 @@
 // A stop reaches a repro job even when its browser hangs: after the stop grace the job ends `failed` with a reason.
 import type { JobAssignment } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
+import type { BrowserPort as Hands } from '../src/hands/port.js';
 import type { ControlLink } from '../src/host/link.js';
 import { JobRunner } from '../src/job.js';
-import type { Hands } from '../src/runtime/hands.js';
 import { assignment } from './helpers/fixtures.js';
 
 /** Hands whose every call never returns: a browser stuck on a modal, a screenshot that never comes back. */

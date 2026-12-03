@@ -18,16 +18,12 @@ const sources = readdirSync(SRC, { recursive: true, encoding: 'utf8' })
 const using = (pattern: RegExp) => sources.filter((s) => pattern.test(s.text)).map((s) => s.file);
 
 describe('the agent keeps no second way to say what it did', () => {
-  it.each([
-    'hands/fact.ts',
-    'hands/tries.ts',
-    'hands/baseline.ts',
-    'repro/facts.ts',
-    'verify/runner.ts',
-    'verify/conditions.ts',
-  ])('%s is gone', (file) => {
-    expect(existsSync(join(SRC, file))).toBe(false);
-  });
+  it.each(['hands/fact.ts', 'hands/tries.ts', 'hands/baseline.ts', 'repro/facts.ts', 'verify/runner.ts', 'verify/conditions.ts'])(
+    '%s is gone',
+    (file) => {
+      expect(existsSync(join(SRC, file))).toBe(false);
+    },
+  );
 
   it.each(['actionFact', 'factAction', 'baselineMsFromEnv', 'DEFAULT_BASELINE_MS'])('the hands do not export %s', (name) => {
     expect(Object.keys(hands)).not.toContain(name);

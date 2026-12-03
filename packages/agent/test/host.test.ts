@@ -1,8 +1,8 @@
 import { ScreenObservation, Step, SuspectReport, UsageRecord, VisionCostPolicy } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { MappedSubSteps } from '../src/hands/dump.js';
 import { SessionHost, StopRequested } from '../src/host/session.js';
 import { perceptualHash } from '../src/image/png.js';
-import type { MappedSubSteps } from '../src/runtime/dump.js';
 import { RpcFailure } from '../src/transport/client.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
