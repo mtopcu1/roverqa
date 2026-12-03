@@ -474,7 +474,7 @@ export class ReproRunner {
     const shot = before.ref;
     this.d.link.putBlob(shot.sha256, before.png, shot.mime);
     const q = `Is ${JSON.stringify(t.prompt)} visible on this screen, and does it look enabled (not greyed out, not disabled, not covered)?`;
-    const r = await checkSymptomOn(this.d.vision, before.png, shot, q, t.rect ?? null, null, {
+    const r = await checkSymptomOn(this.d.vision, before.png, shot, q, t.rect ?? null, {
       decisionOnFull: this.d.assignment.vision.cost.symptom_decision_on_full,
     });
     return this.uploaded(r);
@@ -512,7 +512,7 @@ export class ReproRunner {
       // Static: the before screen is evidence only, never a rejection ("already visible before the trigger" does not
       // apply to a replay; it threw away replays that showed the bug).
       r = withBefore(
-        await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null, null, {
+        await checkSymptomOn(this.d.vision, png, shot, this.plan.symptom_check, this.plan.crop_hint?.rect ?? null, {
           decisionOnFull,
         }),
         before,

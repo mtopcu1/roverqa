@@ -1,6 +1,6 @@
 // The session's one way to send a `finding.suspect`: ids, time and masking are filled in here, so the three kinds of
-// report (a gated report from the brain, a report the gate couldn't check, a slow response Rover measured itself)
-// only say what they found. Credential values in any text the report carries (the brain's words, the gate's vision
+// report (a report from the brain with the answer to its one question, a report whose question could not be asked, a
+// slow response Rover measured itself) only say what they found. Credential values in any text the report carries (the brain's words, the gate's vision
 // answers) are replaced by their `{{cred:name}}` references before the frame leaves the agent (spec §10).
 //
 // Every report also travels as a `Report` record on the session's stream (docs/reference/engine-contract.md): what
@@ -27,7 +27,7 @@ import {
   type VisionCostPolicy,
 } from '@roverqa/shared';
 import { maskAgentText, maskAppText, maskNullable, type NamedValue } from '../masking/credentials.js';
-import { runSuspectGate } from '../repro/gate.js';
+import { type Asked, askSymptom } from '../repro/gate.js';
 import { newId, nowIso } from '../util/ids.js';
 import { measurement, readAnswer, unreadAnswer } from '../vision/checks.js';
 import type { VisionCaller } from '../vision/client.js';
@@ -101,7 +101,7 @@ export interface ReportStream {
   send(record: StreamRecord): void;
 }
 
-type GateResult = Awaited<ReturnType<typeof runSuspectGate>>;
+type GateResult = Asked;
 type ReportInput = McpToolInput<'report_suspect'>;
 type ReportOutput = McpToolOutput<'report_suspect'>;
 
@@ -115,9 +115,8 @@ export interface SuspectFlowDeps {
   store(shot: Shot): void;
   /** Take a fresh look (a report before anything was seen). */
   look(): Promise<unknown>;
-  /** The described screen, and the screen the gate's walk-back keys on (a route-confirmed one counts too). */
+  /** The described screen. */
   screenId(): string | null;
-  gateScreenId(): string | null;
   /** Mask credential values in text the brain is told. */
   maskText(text: string): string;
   /** Control's duplicate hint for a sent finding (none when control can't answer). */
@@ -140,8 +139,8 @@ export interface SlowResponse {
 }
 
 /**
- * The session's suspects: the brain's reports through the suspect gate (SPEC §22), reports the gate couldn't check,
- * and slow responses Rover measures itself. Keeps the titles for the context-reset brief.
+ * The session's suspects: the brain's reports with the answer to their one question, reports whose question could
+ * not be asked, and slow responses Rover measures itself. Every report is sent, at the step it was made. Keeps the titles for the context-reset brief.
  */
 export class SuspectFlow {
   /** Suspect titles so far (masked), for the session journal. */
@@ -215,7 +214,7 @@ export class SuspectFlow {
     });
   }
 
-  /** The brain's report: gate it, send it with its evidence, and tell the brain what happened. */
+  /** The brain's report: ask its one question, send it with the answer and its evidence, and tell the brain. */
   async report(a: ReportInput): Promise<ReportOutput> {
     const at = await this.reportedAt();
     const findingId = newId('finding');
@@ -230,13 +229,11 @@ export class SuspectFlow {
       return this.reportUngated(a, findingId, at, errorMessage(e));
     }
     this.record({ what: a.actual, expected: a.expected }, this.measurements(g));
-    // The walk-back moved the trigger to an earlier act: the finding's path ends there, not at the late report.
-    const moved = g.triggerStepId && g.triggerStepId !== at.stepId ? g.triggerStepId : null;
     this.noteGate(g, at.shot);
-    const { kind, evidence, timing } = this.evidenceFor(at, g, moved);
+    const { kind, evidence, timing } = this.evidenceFor(at);
     this.d.reporter.send({
       finding_id: findingId,
-      step_id: moved ?? at.stepId,
+      step_id: at.stepId,
       screen_id: this.d.screenId(),
       ...(kind !== 'bug' ? { kind } : {}),
       title: a.title,
@@ -298,9 +295,9 @@ export class SuspectFlow {
     s.send({ type: 'rejected', rejected: { stream: s.stream, kind: 'report', reason: reason.slice(0, RECORD_TEXT_MAX), raw: candidate } });
   }
 
-  /** Suspect gate (SPEC §22): symptom vision check (full screenshot by default) + the last act's verification. */
+  /** The report's one question (full screenshot by default), with the last act's verification beside it. */
   private gate(a: ReportInput, at: StepAt): Promise<GateResult> {
-    return runSuspectGate({
+    return askSymptom({
       vision: this.d.vision,
       png: at.shot.png,
       shot: at.shot.ref,
@@ -309,8 +306,6 @@ export class SuspectFlow {
       decisionOnFull: this.d.cost.symptom_decision_on_full,
       visualChecks: this.d.cost.ask_clipping_contrast,
       kind: a.symptom_kind ?? 'static',
-      history: this.d.steps.history,
-      screenId: this.d.gateScreenId(),
     });
   }
 
@@ -338,24 +333,14 @@ export class SuspectFlow {
    * react: its evidence explains itself with three frames, and a "no reaction" is its own kind
    * (docs/findings.md#no-reaction).
    */
-  private evidenceFor(
-    at: StepAt,
-    g: GateResult,
-    moved: string | null,
-  ): { kind: FindingKind; evidence: SuspectReport['evidence']; timing: FindingTiming | null } {
+  private evidenceFor(at: StepAt): { kind: FindingKind; evidence: SuspectReport['evidence']; timing: FindingTiming | null } {
     const { shot, stepId: lastStepId } = at;
-    const timed = moved ? null : this.d.steps.timedAct(lastStepId);
+    const timed = this.d.steps.timedAct(lastStepId);
     if (!timed) {
-      const evidence: SuspectReport['evidence'] = moved
-        ? [
-            { kind: 'screenshot', image: g.symptom.check.image, step_id: moved, caption: 'Screen right after the step that caused it' },
-            { kind: 'screenshot', image: shot.ref, step_id: lastStepId, caption: 'Screen when the suspect was reported' },
-            { kind: 'step', step_id: moved, caption: 'Step that led here' },
-          ]
-        : [
-            { kind: 'screenshot', image: shot.ref, step_id: lastStepId, caption: 'Screen when the suspect was reported' },
-            { kind: 'step', step_id: lastStepId, caption: 'Step that led here' },
-          ];
+      const evidence: SuspectReport['evidence'] = [
+        { kind: 'screenshot', image: shot.ref, step_id: lastStepId, caption: 'Screen when the suspect was reported' },
+        { kind: 'step', step_id: lastStepId, caption: 'Step that led here' },
+      ];
       return { kind: 'bug', evidence, timing: null };
     }
     const r = timed.response;
@@ -376,7 +361,10 @@ export class SuspectFlow {
     return { kind: r.reaction === 'none' ? 'no_reaction' : 'bug', evidence, timing };
   }
 
-  /** What the brain is told about its report. */
+  /**
+   * What the brain is told about its report: the answer to its question. The status is what a report with that answer
+   * is stored as; the report was sent either way.
+   */
   private reply(findingId: string, g: GateResult, possibleDuplicate: ReportOutput['possible_duplicate']): ReportOutput {
     if (g.gate.symptom?.answer !== 'yes')
       return {
@@ -385,8 +373,8 @@ export class SuspectFlow {
         possible_duplicate: null,
         message:
           g.gate.symptom?.answer === 'unclear'
-            ? `Not recorded as a suspect yet: the symptom check couldn't tell (${this.d.maskText(g.gate.symptom.explanation)}). It is kept for review. If you can make the symptom clearer on screen, report it again.`
-            : `Not recorded as a suspect: the screen doesn't show the symptom (${this.d.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
+            ? `Sent with the answer "unclear" to your symptom question (${this.d.maskText(g.gate.symptom.explanation)}). If you can make the symptom clearer on screen, report it again.`
+            : `Sent with the answer "no" to your symptom question (${this.d.maskText(g.gate.symptom?.explanation ?? 'no answer')}). Check your last action really happened, then keep exploring.`,
       };
     return {
       finding_id: findingId,
@@ -399,8 +387,8 @@ export class SuspectFlow {
   }
 
   /**
-   * The gate's vision check failed (endpoint down): the report still goes to control, with no symptom check, so it is
-   * kept (as rejected at the gate, with Retry repro) instead of lost with a tool error.
+   * The question could not be asked (endpoint down): the report still goes to control, with no answer, so it is kept
+   * instead of lost with a tool error.
    */
   private reportUngated(a: ReportInput, findingId: string, at: StepAt, error: string): ReportOutput {
     const act = this.d.steps.lastAct;
@@ -426,7 +414,7 @@ export class SuspectFlow {
       finding_id: findingId,
       status: 'rejected_at_gate',
       possible_duplicate: null,
-      message: `Kept for review, but not checked: the symptom check could not run (${this.d.maskText(error.slice(0, 200))}). Keep exploring.`,
+      message: `Sent, but not checked: the symptom question could not be asked (${this.d.maskText(error.slice(0, 200))}). Keep exploring.`,
     };
   }
 
@@ -440,20 +428,9 @@ export class SuspectFlow {
     return looked;
   }
 
-  /**
-   * The last act and its verification for the suspect gate; `targetRect` (the acted-on element) is used to crop the
-   * symptom check.
-   */
-  private lastActForGate(): Parameters<typeof runSuspectGate>[0]['lastAct'] {
+  /** The last act and its verification, to go with the question; `targetRect` (the acted-on element) crops it. */
+  private lastActForGate(): Parameters<typeof askSymptom>[0]['lastAct'] {
     const v = this.d.steps.lastAct;
-    return v
-      ? {
-          stepId: v.stepId,
-          verification: v.verification,
-          targetRect: v.targetRect,
-          before: v.before,
-          ...(v.firstTry ? { firstTry: v.firstTry } : {}),
-        }
-      : null;
+    return v ? { stepId: v.stepId, verification: v.verification, targetRect: v.targetRect, before: v.before } : null;
   }
 }

@@ -41,9 +41,6 @@ export function asked(a: SymptomAnswer, question: string, frames: Asked['frames'
   return a;
 }
 
-/** The question of the same-view check, as a measurement states it. */
-export const SAME_VIEW_QUESTION = 'Do the two frames show the same view of the screen (the same filters, tab, sort and page)?';
-
 /**
  * A clear answer of an instrument carries no score of its own: the reading was clear. How far an instrument can be
  * trusted is for the reader of the record to decide, from the instrument's name.
@@ -138,23 +135,6 @@ Answer a yes/no question about them. Judge only what is visible; compare the two
 Question: ${question}
 First describe what each image shows for this question, then answer. The answer is "yes" when the images show what the question describes, even if that looks wrong or like a bug, and also when both images look the same and that is what the question asks about; "no" only when they show something else.
 Return ONLY JSON: {"explanation": "<one short sentence: image 1 shows …, image 2 shows …>", "answer": "yes" | "no" | "unclear"}`;
-}
-
-/**
- * Same view, same state: whether two screenshots show the same screen with the same view settings (filters, search,
- * tab, sort, page), whatever the data in it. Picks the frame a change symptom is compared with.
- */
-export function sameViewPrompt(): string {
-  return `This image holds two screenshots of the same app side by side, split by a dark bar.
-Do both show the same screen in the same view state: the same page, with the same filters, search text, selected tab, sort order and page of any list? Ignore the data itself (rows, counts, values, messages) and any dialog or notification on top.
-Return ONLY JSON: {"explanation": "<one short sentence naming the view state of each image>", "answer": "yes" | "no" | "unclear"}`;
-}
-
-/** The same-view question on a candidate|after composite (`sideBySide(candidate, after)`). */
-export async function checkSameView(vision: VisionCaller, composite: Buffer): Promise<SymptomAnswer> {
-  const r = answered(await vision.call(composite, sameViewPrompt(), { json: true, maxTokens: 160 }));
-  const j = (extractJson(r.text) ?? {}) as Record<string, unknown>;
-  return { answer: normalizeAnswer(j.answer), explanation: String(j.explanation ?? r.text).slice(0, 300), usage: r.usage, ms: r.ms };
 }
 
 /** A change symptom's question on the before|after composite (`sideBySide(before, after)`). */

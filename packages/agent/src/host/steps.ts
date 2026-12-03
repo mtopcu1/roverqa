@@ -1,10 +1,8 @@
 // The session's step record and the one place a step's bookkeeping lives: numbering, the counters and usage records
 // a step carries, the assembled and masked `Step` frame, the latest finished step and screenshot, the last act with
-// its outcome check, and the short history of acts and scrolls the suspect gate walks back through. The session host
-// owns the browser and the vision calls; the act pipeline, the observer and the suspect flow record through this.
+// its outcome check. The session host owns the browser and the vision calls; the act pipeline, the observer and the suspect flow record through this.
 import { type ActVerification, type ImageRef, type Rect, type ResponseTiming, Step, type SubStep, type UsageRecord } from '@roverqa/shared';
 import { maskAgentText, maskNullable, type NamedValue } from '../masking/credentials.js';
-import type { RecordedStep } from '../repro/gate.js';
 import { newId } from '../util/ids.js';
 import { type UsageScope, usageRecord } from '../util/usage.js';
 
@@ -30,9 +28,6 @@ export interface StepFrame {
   result: Step['result'];
 }
 
-/** Acts and scrolls kept for the suspect gate's walk-back (see walkBackTrigger()). */
-export const STEP_HISTORY = 20;
-
 /** A screenshot in memory with its blob reference. */
 export interface Shot {
   png: Buffer;
@@ -56,11 +51,11 @@ export interface ActRecord {
   verification: ActVerification;
   /** The acted-on element, used to crop the symptom check. */
   targetRect: Rect | null;
-  /** The screen right before the act, for the gate's before/after comparison. */
+  /** The screen right before the act: what a change symptom is asked against, and evidence of the act's timing. */
   before: Shot;
   /**
-   * Second click or no reaction (see act()): the screen at the end of the grace period after the first try, where
-   * its symptom shows. Kept in memory; stored as a blob only when a report uses it.
+   * Second click or no reaction (see act()): the screen at the end of the grace period after the first try.
+   * Evidence of the act's timing. Kept in memory; stored as a blob only when a report uses it.
    */
   firstTry?: Shot;
   /** The screen after the whole act (after the second click, when there was one). */
@@ -90,7 +85,6 @@ export class StepRecorder {
   private lastId: string | null = null;
   private shot: Shot | null = null;
   private act: ActRecord | null = null;
-  private readonly recent: RecordedStep[] = [];
 
   constructor(private readonly scope: StepScope) {}
 
@@ -255,31 +249,8 @@ export class StepRecorder {
     return { act, firstTry: act.firstTry, response: { ...response, reaction: response.reaction } };
   }
 
-  /** An act finished: it is the last act, and its frames join the walk-back history. */
-  recordAct(act: ActRecord, screenId: string | null): void {
+  /** An act finished: it is the last act. */
+  recordAct(act: ActRecord): void {
     this.act = act;
-    this.remember({
-      stepId: act.stepId,
-      verification: act.verification,
-      instruction: act.instruction,
-      before: act.before,
-      after: act.after,
-      screenId,
-    });
-  }
-
-  /** A scroll finished: its frames join the walk-back history (it is not an act). */
-  recordScroll(step: Omit<RecordedStep, 'verification'>): void {
-    this.remember({ ...step, verification: null });
-  }
-
-  /** The latest acts and scrolls, oldest first, at most STEP_HISTORY. */
-  get history(): RecordedStep[] {
-    return this.recent;
-  }
-
-  private remember(s: RecordedStep): void {
-    this.recent.push(s);
-    if (this.recent.length > STEP_HISTORY) this.recent.shift();
   }
 }

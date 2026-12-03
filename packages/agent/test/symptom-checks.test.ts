@@ -1,8 +1,9 @@
 // The symptom checks on their own: which frames an answer says it was asked of, and which part of the screen before
-// the trigger goes with a "yes" (the same region when it fits on that screen, the whole screen when it does not).
+// the trigger a replay attaches to a "yes" without asking about it (the same region when it fits on that screen, the
+// whole screen when it does not).
 import type { Rect } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { imageRefFor, pngSize, solidPng } from '../src/image/png.js';
+import { imageRefFor, solidPng } from '../src/image/png.js';
 import { checkChangeOn, checkSymptomOn, withBefore } from '../src/repro/gate.js';
 import type { VisionCaller } from '../src/vision/client.js';
 
@@ -27,45 +28,30 @@ const QUESTION = 'Is an error shown?';
 const REGION: Rect = { left: 200, top: 100, width: 100, height: 100 };
 const after = frame(400, 300);
 
-/** A "yes" on the crop of REGION (the legacy crop-first order), compared with `before` when given. */
-const yesOnCrop = (vision: VisionCaller, before: ReturnType<typeof frame> | null = null) =>
-  checkSymptomOn(vision, after.png, after.ref, QUESTION, REGION, before);
+/** The question on the crop of REGION first (the legacy crop-first order). */
+const yesOnCrop = (vision: VisionCaller) => checkSymptomOn(vision, after.png, after.ref, QUESTION, REGION);
 
 describe('a static symptom, crop first', () => {
   it('the answer on the crop says it was asked of the screenshot', async () => {
     const r = await yesOnCrop(answers('yes'));
     expect(r.check.image.crop_of).toEqual({ sha256: after.ref.sha256, rect: REGION });
     expect(r.calls.map((c) => c.asked)).toEqual([{ question: QUESTION, frames: [{ png: after.png, ref: after.ref }] }]);
+    expect(r).toMatchObject({ crops: 1, cropFallbacks: 0 });
   });
 
-  it('a yes that the screen before did not show stays a yes, with the same region of that screen as evidence', async () => {
-    const before = frame(400, 300, 90);
-    const r = await yesOnCrop(answers('yes', 'no'), before);
-    expect(r.check.answer).toBe('yes');
-    expect(r.alreadyVisible).toBe(false);
-    expect(r.check.explanation).toBe('seen (not visible before the trigger)');
-    expect(r.check.before_image?.crop_of).toEqual({ sha256: before.ref.sha256, rect: REGION });
-    expect(pngSize(r.beforePng!)).toEqual({ width: 100, height: 100 });
-    expect(r.calls[1]!.asked).toEqual({ question: QUESTION, frames: [before] });
+  it('a crop that does not show it is asked once more on the whole screenshot, and that answer stands', async () => {
+    const r = await yesOnCrop(answers('no', 'yes'));
+    expect(r.check).toMatchObject({ answer: 'yes', image: after.ref });
+    expect(r.calls).toHaveLength(2);
+    expect(r).toMatchObject({ crops: 1, cropFallbacks: 1 });
+    expect(r.check.before_image).toBeUndefined();
   });
 
-  it('a yes that the screen before showed too becomes unclear', async () => {
-    const r = await yesOnCrop(answers('yes', 'yes'), frame(400, 300, 90));
-    expect(r.check.answer).toBe('unclear');
-    expect(r.alreadyVisible).toBe(true);
-    expect(r.check.explanation).toBe('Already visible before the trigger, so the trigger did not cause it: seen');
-  });
-
-  it.each([
-    ['ends exactly at its edges', 300, 200, true],
-    ['is narrower than the region reaches', 299, 300, false],
-    ['is shorter than the region reaches', 400, 199, false],
-  ])('the screen before that %s', async (_name, width, height, cropped) => {
-    const before = frame(width, height, 90);
-    const r = await yesOnCrop(answers('yes', 'no'), before);
-    if (cropped) expect(r.check.before_image?.crop_of).toEqual({ sha256: before.ref.sha256, rect: REGION });
-    else expect(r.check.before_image).toEqual(before.ref);
-    expect(r.beforePng!.equals(before.png)).toBe(!cropped);
+  it('with the decision on the full screenshot the region is not used: one question, no crop', async () => {
+    const r = await checkSymptomOn(answers('yes'), after.png, after.ref, QUESTION, REGION, { decisionOnFull: true });
+    expect(r.check).toMatchObject({ answer: 'yes', image: after.ref });
+    expect(r.calls).toHaveLength(1);
+    expect(r).toMatchObject({ crops: 0, cropFallbacks: 0 });
   });
 });
 

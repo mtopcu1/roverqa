@@ -81,7 +81,7 @@ export function renderAssignment(a: AssignmentView): string {
   const what = a.element ? `"${a.element.label}" (${a.element.type.replace('_', ' ')})` : 'this screen';
   const head =
     a.status === 'new' ? `Your next assigned target${a.kind === 'random' ? ' (random draw)' : ''}` : 'Your assigned target (still open)';
-  return `${head}: ${what} on ${a.screen_name ?? 'an unknown screen'}${a.screen_id ? ` [${a.screen_id}]` : ''} — ${a.reason}. Execute it, or skip_target(reason).`;
+  return `${head}: ${what} on ${a.screen_name ?? 'an unknown screen'}${a.screen_id ? ` [${a.screen_id}]` : ''} — ${a.reason}. Execute it with act(..., for_assignment: true), or skip_target(reason).`;
 }
 
 export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOutput<N>): string {
@@ -125,12 +125,7 @@ export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOut
     }
     case 'skip_target': {
       const r = out as McpToolOutput<'skip_target'>;
-      const lines = r.skipped
-        ? ['Skip logged.', renderAssignment(r.assignment)]
-        : [
-            "Not skipped yet: you weren't on the target's screen. Look at it here: execute it, or skip_target(reason) with what you see.",
-            renderAssignment(r.assignment),
-          ];
+      const lines = ['Skip logged.', renderAssignment(r.assignment)];
       if (r.route) lines.push(routeLine(r.route.outcome, r.route.steps_total, r.route.failed_at_step));
       lines.push(renderScreen(r.screen), renderChecklist(r.checklist));
       return lines.join('\n');
