@@ -170,8 +170,18 @@ describe('the built-in checker', () => {
     const base = stream.report(inputId(streamOf().input(0)));
     if (base.type !== 'report') throw new Error('not a report');
     put(StreamRecord.parse({ type: 'report', report: { ...base.report, measurements: [asked('yes', [frame(1)])] } }));
-    const [lead] = await leadsOf(x);
+    // The same for a claim read from a timing measurement.
+    const timed = stream.report(inputId(streamOf().input(0)));
+    if (timed.type !== 'report') throw new Error('not a report');
+    put(
+      StreamRecord.parse({
+        type: 'report',
+        report: { ...timed.report, measurements: [{ ...asked('yes', [frame(1)]), instrument: 'timing' }] },
+      }),
+    );
+    const [lead, slow] = await leadsOf(x);
     expect(lead!.gate).toEqual({ type: 'held', reason: 'gap_in_stream' });
+    expect(slow!.gate).toEqual({ type: 'held', reason: 'gap_in_stream' });
     expect(await x.adapter.leads.verify(PROJECT, lead!.id)).toMatchObject({ known: false });
   });
 

@@ -99,6 +99,15 @@ function yesNo(m: Measurement): Known<'yes' | 'no'> {
 export function readClaim(report: Report, inputs: readonly Input[]): Claim {
   const at = inputs.find((i) => i.id === report.at_input);
   const base = { triggerInputId: report.at_input };
+  if (report.measurements.length === 0)
+    return { ...base, answer: unknown('evidence_missing', 'the report has no measurement'), evidence: null, wanted: null };
+  if (!at)
+    return {
+      ...base,
+      answer: unknown('gap_in_stream', 'the input the report was made at is not in its stream'),
+      evidence: null,
+      wanted: null,
+    };
   const first = report.measurements.find((m) => m.instrument === 'vision_question');
   if (!first) {
     const timing = report.measurements.find((m) => m.instrument === 'timing');
@@ -110,13 +119,6 @@ export function readClaim(report: Report, inputs: readonly Input[]): Claim {
       said || !timing.answer.known ? yesNo(timing) : unknown('expectation_unknown', 'the report carries no limit for the time it measured');
     return { ...base, answer, evidence: timing, wanted: said ? { instrument: 'timing', question: timing.question } : null };
   }
-  if (!at)
-    return {
-      ...base,
-      answer: unknown('gap_in_stream', 'the input the report was made at is not in its stream'),
-      evidence: null,
-      wanted: null,
-    };
   const wanted: Wanted = { instrument: 'vision_question', question: first.question };
   const asked = report.measurements.filter((m) => m.instrument === 'vision_question' && m.question === first.question);
   const earlier = inputs.filter((i) => i.seq < at.seq);

@@ -1068,9 +1068,9 @@ export class ReproLayers {
   }
 
   /**
-   * Nothing confirmed. While verifying, every attempt of the verification is folded by the one verdict rule: attempts
-   * with and without the symptom make it flaky; as many attempts without it as a confirmation needs, and none with
-   * it, make it not reproduced; anything less is inconclusive, with the reason. After confirmation (shortening): a
+   * No single path confirmed. While verifying, every attempt is folded by the one verdict rule: as many with the
+   * symptom as a confirmation needs and none without it is reproduced all the same; both kinds make it flaky; as many
+   * without it and none with it, not reproduced; anything less is inconclusive, with the reason. After confirmation: a
    * partial path is kept as flaky, else the full path stands.
    */
   private noCandidateConfirmed(f: Finding, full: ReplayVerdict | null): Finding {
