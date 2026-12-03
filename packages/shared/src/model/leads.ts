@@ -5,8 +5,11 @@
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
 import { Lead, OracleLayer } from '../engine/lead.js';
+import { LeadV2, Verdict } from '../engine/results.js';
 import type { RouteDef } from '../route-def.js';
 import { FindingStatus, SEVERITIES, Severity } from './findings.js';
+import { Unknown } from './known.js';
+import { RunChecker } from './runs.js';
 import { WarningDismissal } from './warnings.js';
 
 /**
@@ -249,6 +252,50 @@ export function buildLeadInbox(items: readonly LeadItem[], q: LeadInboxQuery, di
   return { groups: sortLeadGroups(shown, q.sort), counts: { status, layer }, disable_rule: disableRule };
 }
 
+/**
+ * Where a lead as sent is: `open` (not checked, or its check could not say: then `could_not_check` has why),
+ * `checking`, the verdict of its check (`reproduced`, `not_reproduced`, `flaky`), `dismissed`, or `closed`.
+ */
+export const SENT_LEAD_STATUSES = ['open', 'checking', 'reproduced', 'not_reproduced', 'flaky', 'dismissed', 'closed'] as const;
+
+/** One lead as its checker sent it, with where it is and what its last check said. */
+export const SentLead = named(
+  'SentLead',
+  z.object({
+    lead_id: z.string(),
+    /** Who raised and checks it: the engine, or the checks built into control. */
+    checker: RunChecker,
+    /** The run whose input triggered it; null when control does not hold that input. */
+    run_id: id('run').nullable(),
+    status: z.enum(SENT_LEAD_STATUSES),
+    /** Why it has this status when there is something to say (e.g. why it was closed); null otherwise. */
+    status_reason: z.string().nullable(),
+    /** `held`: the checker sent it below its gate (a warning), with the reason as sent. */
+    gate: z.object({ held: z.boolean(), reason: z.string().nullable() }),
+    /** The verdict of its last judged check; null while it has none. `could_not_check` carries the reason. */
+    verdict: Verdict.shape.verdict.nullable(),
+    /** Why its check waits for the checker; null when it does not wait. */
+    waiting: Unknown.nullable(),
+    received_at: Timestamp,
+    updated_at: Timestamp,
+    /** The lead as sent; `sightings` are the inputs it was seen at again. */
+    lead: LeadV2,
+  }),
+);
+export type SentLead = z.infer<typeof SentLead>;
+
+export const SentLeads = named(
+  'SentLeads',
+  z.object({
+    /** Oldest first. Leads with the same `lead.key` are about the same defect. */
+    leads: z.array(SentLead),
+    /** Why the leads of a checker could not be read last time; empty when every checker answered. */
+    waiting: z.array(z.object({ checker: RunChecker, unknown: Unknown })),
+  }),
+  "A project's leads as their checkers sent them: gate, sightings and the verdict of the last check.",
+);
+export type SentLeads = z.infer<typeof SentLeads>;
+
 // The routes live here, next to their shapes, and are spread into API_ROUTES (api.ts imports this file, so the
 // prefix is spelled out rather than imported).
 const v1 = (p: string) => `/api/v1${p}`;
@@ -264,6 +311,15 @@ export const LEAD_ROUTES = [
     params: project,
     query: z.object({ status: LeadInboxStatus.default('new'), layer: OracleLayer.optional(), sort: LeadSort.default('newest') }),
     response: LeadInbox,
+  },
+  {
+    method: 'get',
+    path: v1('/projects/{project_id}/leads/sent'),
+    operationId: 'listSentLeads',
+    summary: 'The leads as their checkers sent them: held or passed, sightings, and the verdict of the last check',
+    tag: 'findings',
+    params: project,
+    response: SentLeads,
   },
   {
     method: 'post',

@@ -76,7 +76,7 @@ export class RunMetricsStore {
       runId,
       runId,
     );
-    return computeRunMetrics({
+    const computed = computeRunMetrics({
       run,
       now: this.clock.now().toISOString(),
       final,
@@ -93,6 +93,8 @@ export class RunMetricsStore {
       })),
       usage,
     });
+    // The assignments of the run, counted from the results as stored: the skips by the reason the agent gave.
+    return { ...computed, assignments: this.store.assignments.counts({ run_id: runId }) };
   }
 
   /** Compute and store the latest snapshot. */

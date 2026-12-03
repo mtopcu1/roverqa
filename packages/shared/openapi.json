@@ -3778,6 +3778,48 @@
         }
       }
     },
+    "/api/v1/projects/{project_id}/leads/sent": {
+      "get": {
+        "operationId": "listSentLeads",
+        "summary": "The leads as their checkers sent them: held or passed, sightings, and the verdict of the last check",
+        "tags": [
+          "findings"
+        ],
+        "parameters": [
+          {
+            "name": "project_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The leads as their checkers sent them: held or passed, sightings, and the verdict of the last check",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SentLeads"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{project_id}/leads/actions": {
       "post": {
         "operationId": "leadAction",
@@ -15253,6 +15295,50 @@
               ],
               "additionalProperties": false
             }
+          },
+          "unhealthy": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "project_id": {
+                  "type": "string",
+                  "pattern": "^prj_[0-9A-Za-z]{4,40}$"
+                },
+                "instance_id": {
+                  "type": "string"
+                },
+                "check": {
+                  "type": "string",
+                  "enum": [
+                    "reachable",
+                    "start_screen"
+                  ]
+                },
+                "detail": {
+                  "type": "string"
+                },
+                "reporter": {
+                  "type": "string",
+                  "enum": [
+                    "host",
+                    "agent"
+                  ]
+                },
+                "at": {
+                  "$ref": "#/components/schemas/Timestamp"
+                }
+              },
+              "required": [
+                "project_id",
+                "instance_id",
+                "check",
+                "detail",
+                "reporter",
+                "at"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -25562,6 +25648,57 @@
               "findings": []
             },
             "$ref": "#/components/schemas/RunReproLayers"
+          },
+          "assignments": {
+            "type": "object",
+            "properties": {
+              "open": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "executed": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "skipped": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "skipped_by": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                }
+              },
+              "follow_rate": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "open",
+              "executed",
+              "skipped",
+              "skipped_by",
+              "follow_rate"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -26814,6 +26951,200 @@
           "ref",
           "path",
           "label"
+        ],
+        "additionalProperties": false
+      },
+      "SentLead": {
+        "type": "object",
+        "properties": {
+          "lead_id": {
+            "type": "string"
+          },
+          "checker": {
+            "$ref": "#/components/schemas/RunChecker"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^run_[0-9A-Za-z]{4,40}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "checking",
+              "reproduced",
+              "not_reproduced",
+              "flaky",
+              "dismissed",
+              "closed"
+            ]
+          },
+          "status_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gate": {
+            "type": "object",
+            "properties": {
+              "held": {
+                "type": "boolean"
+              },
+              "reason": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "held",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "reproduced"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "not_reproduced"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "flaky"
+                      }
+                    },
+                    "required": [
+                      "type"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "could_not_check"
+                      },
+                      "reason": {
+                        "$ref": "#/components/schemas/Unknown"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Unknown"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "updated_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "lead": {
+            "$ref": "#/components/schemas/LeadV2"
+          }
+        },
+        "required": [
+          "lead_id",
+          "checker",
+          "run_id",
+          "status",
+          "status_reason",
+          "gate",
+          "verdict",
+          "waiting",
+          "received_at",
+          "updated_at",
+          "lead"
+        ],
+        "additionalProperties": false
+      },
+      "SentLeads": {
+        "type": "object",
+        "properties": {
+          "leads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SentLead"
+            }
+          },
+          "waiting": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "checker": {
+                  "$ref": "#/components/schemas/RunChecker"
+                },
+                "unknown": {
+                  "$ref": "#/components/schemas/Unknown"
+                }
+              },
+              "required": [
+                "checker",
+                "unknown"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "leads",
+          "waiting"
         ],
         "additionalProperties": false
       },

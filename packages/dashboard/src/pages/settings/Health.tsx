@@ -4,7 +4,7 @@ import type { HealthCheck } from '@roverqa/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { Empty, ErrorNote, Loading } from '../../components/ui.js';
 import { useM, useNow, useQ } from '../../data/hooks.js';
-import { checkedAgo, checkSource, healthTone, usedBy } from '../../data/settings-view.js';
+import { checkedAgo, checkSource, healthTone, unhealthyInstance, usedBy } from '../../data/settings-view.js';
 import { CopyButton, Dot, Section, SettingsPage } from './common.js';
 import { SecretsCard } from './Secrets.js';
 import { VisionEndpointCard } from './Vision.js';
@@ -99,6 +99,13 @@ export function HealthRow({ c, now, testing, onTest }: { c: HealthCheck; now: nu
           <div className="health-source meta" data-testid="health-source">
             {about}
           </div>
+        )}
+        {c.unhealthy && c.unhealthy.length > 0 && (
+          <ul className="health-instances" data-testid="health-instances">
+            {c.unhealthy.map((u) => (
+              <li key={`${u.project_id}:${u.instance_id}:${u.check}`}>{unhealthyInstance(u, now)}</li>
+            ))}
+          </ul>
         )}
         {c.fix && c.status !== 'ok' && (
           <div className={`fix ${tone}`}>

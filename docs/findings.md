@@ -1,5 +1,5 @@
 ---
-reviewed: 2026-12-01
+reviewed: 2026-12-03
 ---
 
 # Findings and GitHub issues
@@ -380,6 +380,21 @@ A lead is not a finding. Only a lead sent to verification becomes one, and from 
 > Old **Unusual behaviour** links (`/warnings`) open **Leads** on the **App vs itself** layer.
 
 **Disable this rule for the project** shows on ruleset leads, switched off: it needs a ruleset setting that control doesn't have yet, and the switch says so.
+
+### Leads as sent
+
+**As sent**, next to **Inbox** at the top of **Leads**, lists every lead the way its checker sent it. The checker is the engine, or the checks built into Rover. Nothing is grouped or left out.
+
+| You see | It means |
+|---|---|
+| **Warning** and `Not sure this is clickable` | The checker saw something odd but nobody knows what the element should do. It is not verified. |
+| **Held back** and a reason | The checker sent the lead below its own limit, with its reason. It is not verified. |
+| `Could not check:` and a reason | The check ran and could not say. The lead is open again, and the reason says why in plain words. For example, the replay did not reach the place where it was seen. |
+| `Waiting for the checker:` and a reason | The check can't start yet, for example because a service is down. |
+| **Seen again N times** | The same defect was seen at other moments. Open it to list them. |
+| `Closed:` and a reason | Rover closed the lead, for example because the app was not healthy when it was seen. |
+
+A run says who checks it: the run's page shows `checked by the engine` or `checked by the built-in checks`, and the **Runs** list shows it after the kind of run. A job that ended **blocked** says why under the run's title. **Assigned targets** on a run's page counts the targets the checker gave the agents: done, skipped by reason, and still open.
 
 ### Dismissals and the engine
 

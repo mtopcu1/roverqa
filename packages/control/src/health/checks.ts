@@ -37,6 +37,8 @@ export interface CheckResult {
   source?: HealthCheckSource | null;
   /** The projects that use the app (target app rows). */
   used_by?: HealthCheck['used_by'];
+  /** The unhealthy instances of the app (target app rows). */
+  unhealthy?: HealthCheck['unhealthy'];
 }
 
 export type FetchFn = (url: string, init?: RequestInit) => Promise<Response>;

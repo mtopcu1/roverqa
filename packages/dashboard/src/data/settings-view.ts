@@ -48,8 +48,17 @@ export function checkSource(c: Pick<HealthCheck, 'source'>, now: number): string
   if (!s || t == null) return null;
   const ago = `${fmtSpan(Math.max(0, now - t))} ago`;
   if (s.by === 'host') return `checked by host ${s.name ?? '?'}, ${ago}`;
-  if (s.by === 'agent') return `reported by agent ${s.name ?? '?'} at job start, ${ago}`;
+  if (s.by === 'agent') return `reported by ${s.name ? `agent ${s.name}` : 'an agent'} at job start, ${ago}`;
   return `checked by control, ${ago}`;
+}
+
+/** One unhealthy app instance: "app-1 · start screen check failed: the app shows a blank page · said the agent 3 min ago". */
+export function unhealthyInstance(u: NonNullable<HealthCheck['unhealthy']>[number], now: number): string {
+  const t = toMs(u.at);
+  const check = u.check === 'start_screen' ? 'start screen' : 'reachable';
+  const what = u.detail ? `: ${u.detail}` : '';
+  const when = t == null ? '' : ` ${fmtSpan(Math.max(0, now - t))} ago`;
+  return `${u.instance_id} · ${check} check failed${what} · said ${u.reporter === 'host' ? 'a host' : 'the agent'}${when}`;
 }
 
 /** "used by TaskBoard" / "used by 3 projects: Shop, Admin, Docs"; null without projects. */

@@ -42,14 +42,12 @@ export function checkApp(d: CheckDeps, f: AppFacts): CheckResult {
   return { ...out, used_by: f.app.projects };
 }
 
-/** One unhealthy instance, as the row says it: the instance, the check that failed, who said so and when. */
-export function unhealthyLine(u: UnhealthyInstance): string {
-  const check = u.check.check === 'start_screen' ? 'start screen' : 'reachable';
-  const what = u.detail ? ` (${u.detail})` : '';
-  return `instance ${u.instance_id} failed its ${check} check${what}, said the ${u.check.reporter} at ${u.check.at}`;
+/** One unhealthy instance, as the row says it in a line. What was found, who said so and when are in `unhealthy`. */
+function unhealthyLine(u: UnhealthyInstance): string {
+  return `instance ${u.instance_id} failed its ${u.check.check === 'start_screen' ? 'start screen' : 'reachable'} check`;
 }
 
-/** The unhealthy instances of the app on its row: the row is red, and names each with its failed check. */
+/** The unhealthy instances of the app on its row: the row is red, and lists each with its failed check. */
 function withUnhealthy(r: CheckResult, f: AppFacts): CheckResult {
   const sick = f.unhealthy ?? [];
   const [first] = sick;
@@ -62,6 +60,14 @@ function withUnhealthy(r: CheckResult, f: AppFacts): CheckResult {
     detail: bad ? `${r.detail}; ${lines}` : lines,
     fix: bad && r.fix ? r.fix : first.check.check === 'start_screen' ? START_FIX : REACH_FIX(f.app.url),
     source: bad && r.source ? r.source : { by: first.check.reporter, name: null, at: first.check.at },
+    unhealthy: sick.map((u) => ({
+      project_id: u.project_id,
+      instance_id: u.instance_id,
+      check: u.check.check,
+      detail: u.detail ?? '',
+      reporter: u.check.reporter,
+      at: u.check.at,
+    })),
   };
 }
 

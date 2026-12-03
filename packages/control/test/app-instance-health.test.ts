@@ -299,8 +299,12 @@ describe('health per app instance', () => {
     blankStart(c);
     const row = checkApp(c.ctl.healthDeps, facts());
     expect(row.status).toBe('fail');
-    expect(row.detail).toBe(`instance app-1 failed its start screen check (the app shows a blank page), said the agent at ${AT}`);
+    expect(row.detail).toBe('instance app-1 failed its start screen check');
     expect(row.source).toEqual({ by: 'agent', name: null, at: AT });
+    // The same, as fields the Health page lists: the instance, the check, who said so and when.
+    expect(row.unhealthy).toEqual([
+      { project_id: P, instance_id: 'app-1', check: 'start_screen', detail: 'the app shows a blank page', reporter: 'agent', at: AT },
+    ]);
     expect(c.fetched).toEqual([]);
   });
 

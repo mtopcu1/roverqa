@@ -1,7 +1,7 @@
 // Leads and verdicts as sent: the leads of a checker enter the one inbox as they were sent, grouped by the key they
 // came with; the check of a lead is asked for by its id; the verdict and the judgement of every attempt are stored
 // and shown as sent. Control computes no key, translates no id and makes up no record.
-import { type ControlMessage, type Job, type LeadV2, newRecordId, type Verdict } from '@roverqa/shared';
+import { type ControlMessage, type Job, type LeadV2, newRecordId, SentLeads as SentLeadList, type Verdict } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { sentLeadInbox } from '../src/engine/inbox.js';
 import type { SentLeads } from '../src/engine/leads.js';
@@ -379,6 +379,31 @@ describe('the check of a lead', () => {
     expect(c.store.check(check?.id ?? '')).toMatchObject({ state: 'running', verdict: null });
     expect(item(c, l.id).status).toBe('checking');
     expect(c.logs.some((log) => log.msg.includes('the verdict of another lead'))).toBe(true);
+  });
+
+  it('the leads route serves a lead as sent: its gate, its sightings, and the reason of a verdict of could not check', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const sightings = [{ input_id: newRecordId('input'), state_id: 'state:again' }];
+    const l = serve(engine, { id: 'lead:1', key: 'k:1', sightings }, verdict('could_not_check', ['unknown']));
+    const held = serve(engine, { id: 'lead:held', key: 'k:held', gate: { type: 'held', reason: 'expectation_unknown' } });
+    await settle(c);
+    endJob(c, replayJob(c, `plan:${l.id}`));
+    await settle(c);
+    const res = await fetch(`${c.s.url}/api/v1/projects/${PROJECT}/leads/sent`, { headers: { authorization: `Bearer ${c.s.apiToken}` } });
+    expect(res.status).toBe(200);
+    const body = SentLeadList.parse(await res.json());
+    expect(body.waiting).toEqual([]);
+    expect(body.leads.map((x) => x.lead_id)).toEqual([l.id, held.id]);
+    expect(body.leads[0]).toMatchObject({
+      checker: 'engine',
+      run_id: null,
+      status: 'open',
+      verdict: { type: 'could_not_check', reason: { known: false, reason: 'diverged' } },
+      gate: { held: false, reason: null },
+      lead: { sightings },
+    });
+    expect(body.leads[1]).toMatchObject({ status: 'open', verdict: null, gate: { held: true, reason: 'expectation_unknown' } });
   });
 
   it('a person can ask for the check of an open lead again, and a dismissed lead is not checked', async () => {
