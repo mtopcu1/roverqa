@@ -94,6 +94,7 @@ From `API_ROUTES` in `packages/shared/src/api.ts`, the same table `packages/shar
 | `POST` | `/api/v1/projects/{project_id}/findings/sync-issues` | session or API token | `syncIssues` | Read the labels and state of Rover-filed issues now (also runs periodically) |
 | `GET` | `/api/v1/projects/{project_id}/leads` | session or API token | `listLeads` | The Leads inbox: leads from every oracle layer, grouped, by status (default: new) and layer |
 | `POST` | `/api/v1/projects/{project_id}/leads/actions` | session or API token | `leadAction` | Send leads to verification, or dismiss them |
+| `GET` | `/api/v1/projects/{project_id}/leads/sent` | session or API token | `listSentLeads` | The leads as their checkers sent them: held or passed, sightings, and the verdict of the last check |
 | `GET` | `/api/v1/projects/{project_id}/map` | session or API token | `getMap` | Current derived map: screens, transitions, flows |
 | `POST` | `/api/v1/projects/{project_id}/map/recompute` | session or API token | `recomputeMap` | Recompute the derived layer from raw observations and corrections |
 | `POST` | `/api/v1/projects/{project_id}/missions/split` | session or API token | `splitChangelog` | Split a free-text changelog into missions for review (spec §19) |

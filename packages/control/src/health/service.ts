@@ -482,6 +482,7 @@ export class HealthService {
       duration_ms: durationMs,
       ...(r.source !== undefined ? { source: r.source } : {}),
       ...(r.used_by ? { used_by: r.used_by } : {}),
+      ...(r.unhealthy ? { unhealthy: r.unhealthy } : {}),
     };
     this.results.set(def.id, check);
     return check;

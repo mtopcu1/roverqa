@@ -11,6 +11,7 @@ import { personaName, runKindLabel, type Tone } from '../data/derive.js';
 import { fmtDateTime, fmtSpan, fmtTokens, toMs } from '../data/format.js';
 import { useNow, usePagedList, useProjectId, useQ, useSessionSteps } from '../data/hooks.js';
 import { runTag } from '../data/run-number.js';
+import { assignmentsLine, blockedLine, checkerLabel, checkerSuffix } from '../data/unknown-words.js';
 
 const RUN_TONE: Record<Run['status'], Tone> = {
   queued: 'warn',
@@ -79,7 +80,7 @@ function RunList() {
                   <tr key={r.id} className="clickable" onClick={() => navigate(`/runs/${r.id}`)}>
                     <td>
                       <RowLink to={`/runs/${r.id}`}>{runTag(r, items, runs.data?.page.total)}</RowLink>{' '}
-                      <span className="muted">{runKindLabel(r).replace(' run', '')}</span>
+                      <span className="muted">{runKindLabel(r).replace(' run', '') + checkerSuffix(r)}</span>
                     </td>
                     <td>
                       <Badge tone={RUN_TONE[r.status]}>{r.status}</Badge>
@@ -168,6 +169,17 @@ function NoRuns({ hasProject, onLaunch }: { hasProject: boolean; onLaunch: () =>
 const endedBadly = (jobs: readonly Job[] | undefined) =>
   (jobs ?? []).filter((j) => (j.status === 'failed' || j.status === 'blocked') && j.outcome_summary);
 
+/** The targets the checker assigned in the run and what came of them, the skips by reason. Nothing when none was assigned. */
+function RunAssignments({ runId }: { runId: string | null }) {
+  const q = useQ('getRunMetrics', runId ? { params: { run_id: runId } } : null);
+  const line = assignmentsLine(q.data?.assignments);
+  return line ? (
+    <p className="secondary run-assignments" data-testid="run-assignments">
+      {line}
+    </p>
+  ) : null;
+}
+
 function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; sessionParam: string | null; stepParam: string | null }) {
   const projectId = useProjectId();
   const now = useNow(1000);
@@ -229,7 +241,7 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
         sub={
           run ? (
             <>
-              {runKindLabel(run)} · {run.status} · {fmtDateTime(run.started_at ?? run.created_at)}
+              {runKindLabel(run)} · {run.status} · {checkerLabel(run)} · {fmtDateTime(run.started_at ?? run.created_at)}
               {run.report?.mission_outcome ? ` · ${run.report.mission_outcome}` : ''}
             </>
           ) : (
@@ -248,8 +260,14 @@ function RunReplay({ runId, sessionParam, stepParam }: { runId: string | null; s
           {[...new Set(failedJobs.map((j) => j.outcome_summary))].map((m) => (
             <div key={m}>{m}</div>
           ))}
+          {[...new Set(failedJobs.map(blockedLine).filter((m) => m !== null))].map((m) => (
+            <div key={m} data-testid="job-blocked-reason">
+              {m}
+            </div>
+          ))}
         </div>
       )}
+      <RunAssignments runId={run?.id ?? null} />
       <div className="row" style={{ marginBottom: 20, gap: 16 }}>
         <div className="chips">
           {sessions.map((s) => {

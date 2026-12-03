@@ -222,5 +222,13 @@ describe('assignment on known targets', () => {
     expect(c.targets.followRate({ run_id: c.run.id })).toBeCloseTo(1 / 3);
     expect(c.targets.followRate({ job_id: job.jobId })).toBeCloseTo(1 / 3);
     expect(c.ctl.store.assignments.counts({ run_id: c.run.id })).toMatchObject({ open: 1, executed: 1, skipped: 2 });
+    // The run's metrics carry the same counts, with the skips by reason, for the run page.
+    expect(c.ctl.runMetrics.compute(c.run.id, false).assignments).toEqual({
+      open: 1,
+      executed: 1,
+      skipped: 2,
+      skipped_by: { other: 1, not_visible: 1 },
+      follow_rate: 1 / 3,
+    });
   });
 });

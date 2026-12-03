@@ -95,6 +95,23 @@ export const HealthCheck = named(
     source: HealthCheckSource.nullable().optional(),
     /** Target app rows: the projects that use this app, by name. Missing on other rows. */
     used_by: z.array(z.object({ project_id: id('project'), name: z.string() })).optional(),
+    /**
+     * Target app rows: the app instances that failed a check, each with the check, who said so and when. Missing or
+     * empty: no instance of this app is known to be unhealthy.
+     */
+    unhealthy: z
+      .array(
+        z.object({
+          project_id: id('project'),
+          instance_id: z.string(),
+          check: z.enum(['reachable', 'start_screen']),
+          /** What was found, in the reporter's words; empty when it said nothing. */
+          detail: z.string(),
+          reporter: z.enum(['host', 'agent']),
+          at: Timestamp,
+        }),
+      )
+      .optional(),
   }),
 );
 export type HealthCheck = z.infer<typeof HealthCheck>;
