@@ -112,10 +112,8 @@ export interface MapRoutes {
   resolveScreenId(id: string | null | undefined): string | null;
 }
 
-/** What the brain is told to explore next, and what it learned about elements. */
+/** What the brain is briefed with, and what it learned about elements. */
 export interface MapSteeringFeed {
-  assign(p: RpcParams<'steer.assign'>): RpcResult<'steer.assign'>;
-  skip(p: RpcParams<'steer.skip'>): RpcResult<'steer.skip'>;
   vocabulary(jobId: string): RpcResult<'memory.vocabulary'>;
   brief(jobId: string): Brief;
   recordOutcome(o: ElementOutcome): void;
@@ -127,7 +125,6 @@ export interface MapRecall {
   findScreen(projectId: string, p: RpcParams<'memory.find_screen'>): Promise<RpcResult<'memory.find_screen'>>;
   activeClaims(projectId: string): ApiResponse<'getMap'>['active_claims'];
   acquireClaim(p: RpcParams<'claim.acquire'>): RpcResult<'claim.acquire'>;
-  renewClaim(p: RpcParams<'claim.renew'>): RpcResult<'claim.renew'>;
   releaseClaim(p: RpcParams<'claim.release'>): RpcResult<'claim.release'>;
   /** Release every claim a job holds (job end). */
   releaseJobClaims(jobId: string): void;
@@ -309,12 +306,6 @@ export class DefaultMapProvider implements MapProvider {
   }
 
   // steering feed
-  assign(p: RpcParams<'steer.assign'>) {
-    return this.steering.assign(p);
-  }
-  skip(p: RpcParams<'steer.skip'>) {
-    return this.steering.skip(p);
-  }
   vocabulary(jobId: string) {
     return this.steering.vocabularyForJob(jobId);
   }
@@ -337,9 +328,6 @@ export class DefaultMapProvider implements MapProvider {
   }
   acquireClaim(p: RpcParams<'claim.acquire'>) {
     return this.memory.acquireClaim(p);
-  }
-  renewClaim(p: RpcParams<'claim.renew'>) {
-    return this.steering.renewClaim(p);
   }
   releaseClaim(p: RpcParams<'claim.release'>) {
     return this.memory.releaseClaim(p);

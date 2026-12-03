@@ -6,6 +6,8 @@ import {
   type AgentConfig,
   type AgentMessage,
   AgentMessage as AgentMessageSchema,
+  ASSIGNMENT_REQUEST_FRAME,
+  type Assignment,
   boundedMs,
   buildInfo,
   CloseCode,
@@ -128,6 +130,11 @@ export class ControlClient extends EventEmitter {
   /** Control's last `reject` message: the reason a fatal close gives. */
   private rejection: string | null = null;
   private readonly rpcs = new Map<string, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }>();
+  /** The assignment requests control has not answered yet, by request id. */
+  private readonly offers = new Map<
+    string,
+    { resolve: (a: Assignment | null) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+  >();
 
   constructor(private readonly opts: ControlClientOptions) {
     super();
@@ -186,10 +193,12 @@ export class ControlClient extends EventEmitter {
       ws.on('close', (code, reason) => {
         this.welcomed = false;
         this.stopHeartbeat();
-        for (const [id, p] of this.rpcs) {
-          clearTimeout(p.timer);
-          p.reject(new OfflineError('connection closed'));
-          this.rpcs.delete(id);
+        for (const waiting of [this.rpcs, this.offers]) {
+          for (const [id, p] of waiting) {
+            clearTimeout(p.timer);
+            p.reject(new OfflineError('connection closed'));
+            waiting.delete(id);
+          }
         }
         this.emit('disconnected', code);
         if (!settled) {
@@ -267,6 +276,14 @@ export class ControlClient extends EventEmitter {
         this.rpcs.delete(frame.payload.request_id);
         if (frame.payload.ok) p.resolve(frame.payload.result);
         else p.reject(new RpcFailure(frame.payload.error.code, frame.payload.error.message));
+        return;
+      }
+      case 'assignment.offer': {
+        const p = this.offers.get(frame.payload.request_id);
+        if (!p) return;
+        clearTimeout(p.timer);
+        this.offers.delete(frame.payload.request_id);
+        p.resolve(frame.payload.assignment ?? null);
         return;
       }
       default: {
@@ -373,6 +390,32 @@ export class ControlClient extends EventEmitter {
       });
     });
     return def.result.parse(result) as RpcResult<M>;
+  }
+
+  /**
+   * The job's next assignment: asks with `assignment.request` and waits for the `assignment.offer` under the same
+   * request id. Null: control has none for the job right now. Not durable: a request lost with the connection is
+   * asked again by the caller, and control offers the same open assignment again. Throws OfflineError when control is
+   * unreachable, does not answer in time, or is one that does not take the request.
+   */
+  async nextAssignment(jobId: string, timeoutMs = this.opts.rpcTimeoutMs ?? 15_000): Promise<Assignment | null> {
+    if (!this.online) throw new OfflineError();
+    if (!controlAccepts(ASSIGNMENT_REQUEST_FRAME, this.accepted)) throw new OfflineError('this control hands out no assignments');
+    const requestId = `asg-${ulid()}`;
+    return new Promise<Assignment | null>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.offers.delete(requestId);
+        reject(new OfflineError('assignment request timed out'));
+      }, timeoutMs);
+      this.offers.set(requestId, { resolve, reject, timer });
+      this.sendRaw({
+        v: PROTOCOL_VERSION,
+        id: requestId,
+        ts: new Date().toISOString(),
+        type: ASSIGNMENT_REQUEST_FRAME,
+        payload: { request_id: requestId, job_id: jobId },
+      });
+    });
   }
 
   async close(): Promise<void> {

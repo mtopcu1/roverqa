@@ -50,7 +50,7 @@ export interface SteeringMap {
   screens(projectId: string): Screen[];
   /** Moves when memberships are rewritten: cached reads start over. */
   membershipEpoch(): number;
-  ids: { resolve(id: string | null | undefined): string | null; resolveTarget(targetId: string, screenId: string): string };
+  ids: { resolve(id: string | null | undefined): string | null };
 }
 
 export class CandidateCache {

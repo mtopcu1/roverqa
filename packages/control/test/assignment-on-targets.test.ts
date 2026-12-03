@@ -1,7 +1,7 @@
 // Assignment on known targets: an agent asks for an assignment, control asks the checker of the job for targets with
 // the job's stored home area, opens one assignment and records its result. A checker that cannot answer leaves the
 // job unassigned and is shown as that, never as "nothing left to try".
-import type { AgentMessage, Assignment, AssignmentResult, ControlMessage, Target, Targets } from '@roverqa/shared';
+import type { AgentMessage, Assignment, AssignmentResult, ControlMessage, Job, Target, Targets } from '@roverqa/shared';
 import { newRecordId } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type TargetAssignments, targetAssignments } from '../src/steering/steering.js';
@@ -134,6 +134,21 @@ describe('assignment on known targets', () => {
     c.ctl.store.setJobHomeArea(job.jobId, 'area:settings');
     await ask(job);
     expect(engine.targetRequests.at(-1)).toMatchObject({ job_id: job.jobId, home_area: 'area:settings' });
+  });
+
+  it('a mission is never assigned targets: the mission decides where the agent goes, and the checker is not asked', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const job = first(c.held);
+    engine.targets.set(PROJECT, known('tgt:1'));
+    c.ctl.store.putJob({
+      ...c.ctl.store.job(job.jobId),
+      kind: 'mission',
+      mode: { kind: 'mission', goal: 'Try to break the task list', timeout_minutes: 30, no_timeout_acknowledged: false },
+    } as Job);
+    expect(await ask(job)).toBeNull();
+    expect(engine.targetRequests).toEqual([]);
+    expect(c.ctl.store.assignments.ofJob(job.jobId)).toEqual([]);
   });
 
   it('a job has one open assignment: asking again gives the same one, and the checker is not asked for another', async () => {

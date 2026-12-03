@@ -1,7 +1,17 @@
 // The exploration loop in the session host (spec §21, §22) with fake hands and a mocked vision endpoint:
 // act-outcome check + deep-locate retry, multi-goal rejection, classification reports, hover pre-check,
-// shortlist → pick → route → checklist.
-import { ElementOutcome, MCP_TOOLS, Step, type SubStep, type SuspectReport } from '@roverqa/shared';
+// the assignment in the act's answer, skip_target, checklist.
+import {
+  Assignment,
+  type AssignmentResult,
+  ElementOutcome,
+  known,
+  MCP_TOOLS,
+  newRecordId,
+  Step,
+  type SubStep,
+  type SuspectReport,
+} from '@roverqa/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { verifyAct } from '../src/explore/verify.js';
 import { SessionHost } from '../src/host/session.js';
@@ -372,118 +382,68 @@ describe('hover pre-check and arrival checklist (spec §21.4, §21.6)', () => {
   });
 });
 
-describe('assignment flow (spec §21.2)', () => {
-  const target = {
-    target_id: 't1',
-    screen_id: 'scr_target001',
-    screen_name: 'Members › List',
-    area: 'Members',
-    kind: 'element',
-    element: { label: 'Invite', type: 'button', region: 'header' },
-    region_band: null,
-    score: 0.9,
-    reason: 'untried, high confidence, visited once',
-    random: false,
-    // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
-    then: null,
+describe('assignment flow', () => {
+  const offered = (id: string, label: string) =>
+    Assignment.parse({
+      id: newRecordId('assignment'),
+      job_id: 'job_test0001',
+      target: {
+        id,
+        screen_id: 'screen-members',
+        state_id: 'state-members',
+        element: { element_id: known('el_sample_invite', 1, 'engine') },
+        label,
+        why: { type: 'untried' },
+      },
+    });
+  const results = (link: FakeLink) => (link.of('assignment.result') as { result: AssignmentResult }[]).map((p) => p.result);
+  /** A session whose control offers two assignments, one after the other. */
+  const offering = (plan: ConstructorParameters<typeof FakeHands>[1]) => {
+    const made = make(SCREENS.list, plan);
+    const list = [offered('t1', 'Invite'), offered('t2', 'Remove')];
+    const ids = list.map((a) => a.id);
+    made.link.assignments = list;
+    return { ...made, ids };
   };
-  const next = {
-    ...target,
-    target_id: 't2',
-    element: { label: 'Remove', type: 'button' as const, region: null },
-    reason: 'untried: never pressed',
-  };
-  let n = 0;
-  const assignment = (i: number) => ({
-    pick_id: `pck_test000${i}`,
-    kind: 'assigned',
-    target: i === 0 ? target : next,
-    free_reason: null,
-    claim_id: 'clm_test0001',
-    expires_at: null,
-    route_needed: true,
-  });
-  const rpcs = (calls: unknown[]) =>
-    ({
-      'steer.assign': (p: { executed: string | null }) => {
-        calls.push(p);
-        if (p.executed) n++;
-        return assignment(n);
-      },
-      'steer.skip': (p: unknown) => {
-        calls.push(p);
-        n++;
-        return assignment(n);
-      },
-      'claim.renew': (p: unknown) => {
-        calls.push({ renew: p });
-        return { renewed: true, expires_at: null };
-      },
-      // Memory's path starts on the screen it was asked from.
-      'memory.route': (p: { from_screen_id: string | null }) => ({
-        from_start: false,
-        path: [
-          {
-            transition_id: 'trn_test0001',
-            from_screen_id: p.from_screen_id ?? 'scr_x0000001',
-            to_screen_id: 'scr_target001',
-            action: 'click Members',
-            replay: [{ aiTap: 'Members' }],
-          },
-        ],
-      }),
-    }) as unknown as ConstructorParameters<typeof FakeLink>[0];
 
   it('follow: an act runs whatever it names; only the act the brain marks for the assignment executes it', async () => {
-    n = 0;
-    const calls: unknown[] = [];
-    const { host, hands } = make(SCREENS.list, [{ after: SCREENS.list }, { after: SCREENS.detail }], rpcs(calls));
+    const { host, hands, link } = offering([{ after: SCREENS.list }, { after: SCREENS.detail }]);
     await host.call('look', {});
     // No target before the first act: it runs, and its result carries the first assignment.
     const first = await host.call('act', { instruction: 'press Escape' });
     expect(first.rejected).toBeNull();
     expect(renderToolOutput('act', first)).toMatch(
-      /Your next assigned target: "Invite" \(button\) on Members › List \[scr_target001\] — untried, high confidence, visited once\. Execute it with act\(\.\.\., for_assignment: true\), or skip_target\(reason\)\./,
+      /Your next assigned target: "Invite" \(other\) on its screen . nobody has tried it yet\. Execute it with act\(\.\.\., for_assignment: true\), or skip_target\(reason\)\./,
     );
+    // Nothing is refused: an act for something else runs, and so does one that names the target.
     const acts = hands.acts.length;
-    // Nothing is refused: an act for something else runs, and so does one that names the target without the flag.
-    const off = await host.call('act', { instruction: 'click the Archive button' });
-    expect(off.rejected).toBeNull();
-    const named = await host.call('act', { instruction: 'click the Invite button' });
-    expect(named.rejected).toBeNull();
+    expect((await host.call('act', { instruction: 'click the Archive button' })).rejected).toBeNull();
+    expect((await host.call('act', { instruction: 'click the Invite button' })).rejected).toBeNull();
     expect(hands.acts.length).toBeGreaterThanOrEqual(acts + 2);
     expect(hands.replays).toEqual([]);
-    expect(calls.filter((c) => (c as { executed?: string | null }).executed)).toEqual([]);
-    const done = await host.call('act', { instruction: 'click the Invite button', for_assignment: true });
-    expect(done.rejected).toBeNull();
-    expect(calls).toContainEqual(expect.objectContaining({ executed: 'pck_test0000' }));
-    expect(renderToolOutput('act', done)).toMatch(/Your next assigned target: "Remove" \(button\)/);
-    // Claims are renewed automatically while working on the target.
-    for (let i = 0; i < 3; i++) await host.call('act', { instruction: 'press Escape' });
-    expect(calls.some((c) => (c as { renew?: unknown }).renew)).toBe(true);
+    // This session has no app instance and writes no inputs: an act that made none leaves the assignment as it is.
+    expect(results(link)).toEqual([]);
+    expect(link.asked).toBe(1);
   });
 
-  it('skip_target: logged with its reason as the brain said it, then Rover routes to the next target', async () => {
-    n = 0;
-    const calls: unknown[] = [];
-    const { host, hands } = make(SCREENS.list, [{ after: SCREENS.list }, { after: SCREENS.detail }], rpcs(calls));
+  it('skip_target: sent as the brain said it, as the result of the assignment, and the next one is asked for', async () => {
+    const { host, hands, link, ids } = offering([{ after: SCREENS.list }, { after: SCREENS.detail }]);
     await host.call('look', {});
     await host.call('act', { instruction: 'press Escape' });
     const r = await host.call('skip_target', { reason: 'I would rather test the board' });
-    expect(calls).toContainEqual({
-      job_id: 'job_test0001',
-      pick_id: 'pck_test0000',
-      screen_id: expect.anything(),
-      reason: 'I would rather test the board',
-    });
-    expect(hands.replays).toEqual([[{ aiTap: 'Members' }]]);
-    expect(r).toMatchObject({ route: { outcome: 'arrived' }, assignment: { status: 'new', element: { label: 'Remove' } } });
+    expect(results(link)).toEqual([
+      { assignment_id: ids[0], result: { type: 'skipped', reason_code: 'other', said: 'I would rather test the board' } },
+    ]);
+    // The agent is not moved: the answer has the next assignment and the checklist of the screen it is on.
+    expect(hands.replays).toEqual([]);
+    expect(r).toMatchObject({ route: null, assignment: { status: 'new', element: { label: 'Remove' } } });
     expect(MCP_TOOLS.skip_target.output.parse(r)).toBeTruthy();
     expect(renderToolOutput('skip_target', r)).toMatch(/Skip logged\.\nYour next assigned target: "Remove"[\s\S]*Checklist for/);
   });
 
-  it('degrades when steering is offline: no assignment, acts are free', async () => {
-    const { host } = make(SCREENS.list);
+  it('degrades when control is offline: no assignment, acts are free', async () => {
+    const { host, link } = make(SCREENS.list);
+    link.offline = true;
     await host.call('look', {});
     expect((await host.call('act', { instruction: 'press Escape' })).rejected).toBeNull();
     expect((await host.call('act', { instruction: 'click the Archive button' })).rejected).toBeNull();

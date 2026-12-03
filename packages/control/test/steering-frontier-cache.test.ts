@@ -24,7 +24,7 @@ afterEach(() => t.close());
 const project = () => fixtures().project.id;
 const steering = () => t.ctl.memory.steering;
 /** A Steering with nothing cached: the reference every cached answer must equal. */
-const fresh = () => new Steering(t.ctl.db, clock, t.ctl.map, t.ctl.settings);
+const fresh = () => new Steering(t.ctl.db, clock, t.ctl.map);
 const observationCount = () => one<{ n: number }>(t.ctl.db, 'SELECT COUNT(*) AS n FROM observations')!.n;
 
 /** Copy every observation that has a screen `n` times (same session, same screen), as a long history would. */
@@ -85,13 +85,13 @@ function expectSameAsFresh() {
 }
 
 describe('element candidates at scale', () => {
-  it('a warm assignment reads only what changed, not every observation', () => {
+  it('a warm read of the candidates reads only what changed, not every observation', () => {
     growObservations(20);
     const total = observationCount();
     expect(total).toBeGreaterThan(1000);
-    const first = steering().assign({ job_id: 'job_run3a', screen_id: null, executed: null });
-    const warm = countSql(t.ctl.db, () => steering().assign({ job_id: 'job_run3a', screen_id: null, executed: first.pick_id }));
-    expect(warm.result.target).not.toBeNull();
+    steering().elements(project());
+    const warm = countSql(t.ctl.db, () => steering().elements(project()));
+    expect(warm.result.size).toBeGreaterThan(0);
     expect(warm.rows).toBeLessThan(total / 10);
     // The brief the next session gets reads the same cache.
     const brief = countSql(t.ctl.db, () => steering().brief('job_run3a'));

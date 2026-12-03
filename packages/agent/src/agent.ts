@@ -8,6 +8,7 @@ import { BrowserHands } from './hands/browser.js';
 import type { ControlLink } from './host/link.js';
 import { type JobResult, JobRunner } from './job.js';
 import { BlobUploader } from './transport/blobs.js';
+import { FramesAfterBlobs } from './transport/blobs-first.js';
 import { ControlClient, type DurableControlFrame, type HeartbeatPayload, OfflineError } from './transport/client.js';
 import { DurableOutbox } from './transport/outbox.js';
 import { JobSecrets } from './util/secrets.js';
@@ -121,7 +122,10 @@ async function flushAndClose(
   blobs: BlobUploader,
   log: Logger,
   fatal: AgentRejectedError | null,
+  /** Every frame the jobs wrote has gone to the outbox (the ones that waited for their blobs too). */
+  written: Promise<void>,
 ): Promise<void> {
+  await written;
   if (fatal) {
     // Nothing more reaches control with this token: the buffer stays on disk for an agent that is let in again.
     await client.close();
@@ -140,16 +144,27 @@ function blobUploader(o: AgentOptions): BlobUploader {
   });
 }
 
-/** What a job sends to control: frames through the client, blobs through the uploader. */
-function controlLink(client: ControlClient, blobs: Pick<BlobUploader, 'put'>): ControlLink {
+/** A job's link to control, and a way to wait until every frame written on it has gone out. */
+export type AgentLink = ControlLink & { settled(): Promise<void> };
+
+/**
+ * What a job sends to control: frames through the client, blobs through the uploader. A frame goes out after the
+ * blobs put before it (transport/blobs-first.ts), so a record never reaches control before the screenshots it names.
+ */
+export function controlLink(
+  client: Pick<ControlClient, 'sendDurable' | 'rpc' | 'sendLog' | 'sendProgress' | 'nextAssignment'>,
+  blobs: Pick<BlobUploader, 'put' | 'attempted' | 'uploading'>,
+  log?: (message: string) => void,
+): AgentLink {
+  const frames = new FramesAfterBlobs(blobs, (type, payload) => void client.sendDurable(type, payload), log ? { log } : {});
   return {
-    sendDurable: (type, payload) => {
-      client.sendDurable(type, payload);
-    },
+    sendDurable: (type, payload) => frames.send(type, payload),
     rpc: (method, params) => client.rpc(method, params),
     putBlob: (sha, bytes, mime) => blobs.put(sha, bytes, mime),
+    nextAssignment: (jobId) => client.nextAssignment(jobId),
     sendLog: (level, message, jobId) => client.sendLog(level, message, jobId),
     sendProgress: (p) => client.sendProgress(p),
+    settled: () => frames.settled(),
   };
 }
 
@@ -191,7 +206,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
     log: (level, msg) => o.log(level, msg),
   });
 
-  const link = controlLink(client, blobs);
+  const link = controlLink(client, blobs, (m) => o.log('warn', m));
 
   let agentId: string | null = null;
   let resolveDone: (() => void) | null = null;
@@ -254,7 +269,7 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
         job = runner;
         o.log('info', `job ${a.job.id} (${a.job.kind}) started`);
         void settleJob(runner.run(), a.job.id, {
-          send: (payload) => client.sendDurable('job.status', payload),
+          send: (payload) => link.sendDurable('job.status', payload),
           log: (m: string) => o.log('info', m),
         }).then(async (r) => {
           lastResult = r;
@@ -324,6 +339,6 @@ export async function runAgent(o: AgentOptions): Promise<JobResult | null> {
       o.log('warn', `first connect failed: ${errorMessage(e)}${e instanceof OfflineError ? '; retrying in the background' : ''}`);
   });
   await finished;
-  await flushAndClose(client, outbox, blobs, o.log, fatal.error);
+  await flushAndClose(client, outbox, blobs, o.log, fatal.error, link.settled());
   return lastResult;
 }
