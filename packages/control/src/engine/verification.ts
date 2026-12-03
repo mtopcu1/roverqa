@@ -659,9 +659,18 @@ export class LeadChecks {
     this.queue(check, stored);
   }
 
-  /** A lead that is held now is not checked: its open check stops, whatever it was waiting for. */
+  /**
+   * A lead that is held now is not checked: its open check stops, whatever it was waiting for. The same for a lead
+   * that was closed or dismissed while its check ran (it came from an app instance that failed a check, or a person
+   * dismissed it): nothing more is replayed for it, and it stays as it is.
+   */
   private stoppedAsHeld(check: StoredLeadCheck): boolean {
-    const gate = this.d.store.leads.get(check.project_id, check.lead_id)?.lead.gate;
+    const lead = this.d.store.leads.get(check.project_id, check.lead_id);
+    if (lead?.status === 'closed' || lead?.status === 'dismissed') {
+      this.stop(check, `the lead is ${lead.status}${lead.status_reason ? ` (${lead.status_reason})` : ''}: it is not checked`);
+      return true;
+    }
+    const gate = lead?.lead.gate;
     if (gate?.type !== 'held') return false;
     this.stop(check, `${HELD} (${gate.reason})`);
     return true;
