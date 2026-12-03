@@ -273,9 +273,16 @@ export class FindingsPipeline implements FindingsFlow {
   }
 
   /** A repro job's share of its JobAssignment: the plan, the analysis request and, for an engine replay, its plan. */
-  jobAssignment(job: Job): Pick<JobAssignment, 'repro' | 'repro_analysis' | 'verify'> {
+  jobAssignment(job: Job): Pick<JobAssignment, 'repro' | 'repro_analysis' | 'verify' | 'plan'> {
     const verify = this.engine.verifyAssignment?.(job) ?? null;
-    return { repro: this.reproAssignment(job), repro_analysis: this.reproAnalysis(job), ...(verify ? { verify } : {}) };
+    // The replay job of a lead's check carries the plan as its checker sent it (store/leads.ts).
+    const plan = this.d.store.leads.planOfJob(job.id)?.plan;
+    return {
+      repro: this.reproAssignment(job),
+      repro_analysis: this.reproAnalysis(job),
+      ...(verify ? { verify } : {}),
+      ...(plan ? { plan } : {}),
+    };
   }
 
   /** An attempt of an engine replay job (`verify.attempt`): the engine keeps it; it is stored as a repro attempt. */
