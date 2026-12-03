@@ -313,11 +313,11 @@ describe('the agent protocol carries the records', () => {
     expect(ok(ControlMessage, { ...offer, payload: { job_id: 'job_0001' } })).toBe(false);
   });
 
-  it('an agent asks only a control that says it answers, and the old way of asking stays', () => {
+  it('an agent asks only a control that says it answers, and there is no other way of asking', () => {
     expect(controlAccepts(ASSIGNMENT_REQUEST_FRAME, undefined)).toBe(false);
     expect(controlAccepts(ASSIGNMENT_REQUEST_FRAME, [...DURABLE_AGENT_MESSAGES])).toBe(false);
     expect(controlAccepts(ASSIGNMENT_REQUEST_FRAME, [ASSIGNMENT_REQUEST_FRAME])).toBe(true);
-    expect(Object.keys(RPC_METHODS)).toEqual(expect.arrayContaining(['steer.assign', 'steer.skip']));
+    expect(Object.keys(RPC_METHODS).filter((m) => m.startsWith('steer.'))).toEqual([]);
   });
 
   it('a replay job may carry the plan of the version', () => {

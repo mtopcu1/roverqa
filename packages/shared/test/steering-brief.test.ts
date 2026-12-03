@@ -54,17 +54,10 @@ describe('steering contract (W2)', () => {
 });
 
 describe('steering RPCs', () => {
-  it('lists memory.vocabulary, steer.assign, steer.skip and claim.renew', async () => {
+  it('lists memory.vocabulary, and no RPC that hands out targets (an agent asks with assignment.request)', async () => {
     const { RPC_METHODS: m, DiscoveryMode } = await import('../src/index.js');
-    expect(Object.keys(m)).toEqual(expect.arrayContaining(['memory.vocabulary', 'steer.assign', 'steer.skip', 'claim.renew']));
-    expect(Object.keys(m)).not.toEqual(expect.arrayContaining(['steer.shortlist']));
-    expect(m['steer.assign'].params.parse({ job_id: 'job_abc123', screen_id: null })).toEqual({
-      job_id: 'job_abc123',
-      screen_id: null,
-      executed: null,
-    });
-    expect(() => m['steer.skip'].params.parse({ job_id: 'job_abc123', pick_id: 'pck_abc123', screen_id: null, reason: '' })).toThrow();
-    expect(m['claim.renew'].params.parse({ claim_id: 'clm_abc123' })).toEqual({ claim_id: 'clm_abc123' });
+    expect(Object.keys(m)).toContain('memory.vocabulary');
+    expect(Object.keys(m).filter((k) => k.startsWith('steer.') || k === 'claim.renew')).toEqual([]);
     // Spec §21.9: about 20 % of targets are random draws by default.
     expect(DiscoveryMode.parse({ kind: 'discovery', end: { kind: 'manual' } }).randomness).toBe(0.2);
   });

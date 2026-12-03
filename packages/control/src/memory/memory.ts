@@ -30,7 +30,7 @@ export class Memory {
   ) {
     // Before anything reads memory: a project from before the switch to records starts from zero, once (reset.ts).
     startFromZero(db, clock);
-    this.steering = new Steering(db, clock, map, settings);
+    this.steering = new Steering(db, clock, map);
   }
 
   private now() {

@@ -246,12 +246,6 @@ export class EngineMapProvider implements MapProvider {
 
   // steering feed
 
-  assign(p: RpcParams<'steer.assign'>) {
-    return this.fb.assign(p);
-  }
-  skip(p: RpcParams<'steer.skip'>) {
-    return this.fb.skip(p);
-  }
   vocabulary(jobId: string) {
     return this.fb.vocabulary(jobId);
   }
@@ -290,9 +284,6 @@ export class EngineMapProvider implements MapProvider {
   }
   acquireClaim(p: RpcParams<'claim.acquire'>): RpcResult<'claim.acquire'> {
     return this.fb.acquireClaim(p);
-  }
-  renewClaim(p: RpcParams<'claim.renew'>) {
-    return this.fb.renewClaim(p);
   }
   releaseClaim(p: RpcParams<'claim.release'>) {
     return this.fb.releaseClaim(p);

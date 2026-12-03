@@ -35,10 +35,4 @@ export class ScreenIds {
     const lookup = () => one<{ new_id: string }>(this.db, 'SELECT new_id FROM screen_id_map WHERE old_id = ?', id)?.new_id ?? null;
     return lookup() ?? (this.sync() > 0 ? lookup() : null);
   }
-
-  /** A steering target id (`<screen id>#<element key>`) with its screen resolved. */
-  resolveTarget(targetId: string, screenId: string): string {
-    const now = this.resolve(screenId);
-    return now && now !== screenId && targetId.startsWith(`${screenId}#`) ? `${now}${targetId.slice(screenId.length)}` : targetId;
-  }
 }

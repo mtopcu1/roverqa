@@ -32,10 +32,7 @@ export function rpcHandlers(d: Pick<HubDeps, 'db' | 'map' | 'findings' | 'blobs'
     'memory.route': (_agent, p) => map.route(p),
     'memory.vocabulary': (_agent, p) => map.vocabulary(p.job_id),
     'claim.acquire': (_agent, p) => map.acquireClaim(p),
-    'claim.renew': (_agent, p) => map.renewClaim(p),
     'claim.release': (_agent, p) => map.releaseClaim(p),
-    'steer.assign': (_agent, p) => map.assign(p),
-    'steer.skip': (_agent, p) => map.skip(p),
     'finding.dedupe_hint': (_agent, p) => findings.dedupeHint(p.finding_id),
     'blob.missing': (_agent, p) => ({ missing: blobs.missing(p.sha256) }),
   };

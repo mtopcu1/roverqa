@@ -28,17 +28,7 @@ import { InfraError } from './model/infra.js';
 import { JobOutcome } from './model/job-outcome.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
-import {
-  Assignment,
-  AssignmentResult,
-  ClaimRenewParams,
-  ClaimRenewResult,
-  ElementOutcome,
-  RouteEdgeBroken,
-  SteerAssignment,
-  SteerAssignParams,
-  SteerSkipParams,
-} from './model/steering.js';
+import { Assignment, AssignmentResult, ElementOutcome, RouteEdgeBroken } from './model/steering.js';
 import { AccountLimitSample, UsageRecord } from './model/usage.js';
 import { ReproProgress } from './pipeline.js';
 import { ReproAnalysisRequest, ReproAnalysisResult } from './repro-analysis.js';
@@ -128,12 +118,6 @@ export const RPC_METHODS = {
   },
   /** The map's area and overlay names, for the describe prompt (spec §22). */
   'memory.vocabulary': { params: MemoryVocabularyParams, result: MemoryVocabularyResult },
-  /** The job's assigned target (spec §21.2): its open assignment, else the next one; leases the target (§21.7). */
-  'steer.assign': { params: SteerAssignParams, result: SteerAssignment },
-  /** Skip the assignment with a concrete reason (logged) and get the next one. */
-  'steer.skip': { params: SteerSkipParams, result: SteerAssignment },
-  /** Renew the lease on the assigned target while working on it (spec §21.7). */
-  'claim.renew': { params: ClaimRenewParams, result: ClaimRenewResult },
   'claim.acquire': {
     params: z.object({ job_id: id('job'), area: z.string().min(1) }),
     result: MCP_TOOLS.claim.output,
@@ -546,10 +530,10 @@ export const RECORD_AGENT_FRAMES = [
 export type RecordAgentFrame = (typeof RECORD_AGENT_FRAMES)[number];
 
 /**
- * The frames that hand out assignments, beside the records. The agent asks with `assignment.request` and control
- * answers with `assignment.offer` under the same `request_id`; they replace `steer.assign` and `steer.skip` (a skip
- * is an `assignment.result` frame). The agent sends the request only to a control whose `welcome.accepted_frames`
- * lists it (controlAccepts), and keeps to `steer.assign` otherwise.
+ * The frames that hand out assignments, beside the records: the only way a job gets a target. The agent asks with
+ * `assignment.request` and control answers with `assignment.offer` under the same `request_id`; a skip is an
+ * `assignment.result` frame. The agent sends the request only to a control whose `welcome.accepted_frames` lists it
+ * (controlAccepts); with any other control it has no assignment and explores by itself.
  */
 export const ASSIGNMENT_REQUEST_FRAME = 'assignment.request' satisfies AgentMessageType;
 

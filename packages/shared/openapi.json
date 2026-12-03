@@ -5864,9 +5864,6 @@
                       "memory.find_screen",
                       "memory.route",
                       "memory.vocabulary",
-                      "steer.assign",
-                      "steer.skip",
-                      "claim.renew",
                       "claim.acquire",
                       "claim.release",
                       "finding.dedupe_hint",
@@ -24930,97 +24927,6 @@
         ],
         "additionalProperties": false
       },
-      "ShortlistTarget": {
-        "type": "object",
-        "properties": {
-          "target_id": {
-            "type": "string",
-            "minLength": 1
-          },
-          "screen_id": {
-            "type": "string",
-            "pattern": "^scr_[0-9A-Za-z]{4,40}$"
-          },
-          "screen_name": {
-            "type": "string"
-          },
-          "area": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "element",
-              "scroll",
-              "hover",
-              "screen"
-            ]
-          },
-          "element": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ElementRef"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "region_band": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "score": {
-            "type": "number"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "random": {
-            "type": "boolean"
-          },
-          "then": {
-            "default": null,
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "again",
-                  "undo",
-                  "reload",
-                  "cancel",
-                  "back"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "target_id",
-          "screen_id",
-          "screen_name",
-          "area",
-          "kind",
-          "element",
-          "region_band",
-          "score",
-          "reason",
-          "random",
-          "then"
-        ],
-        "additionalProperties": false
-      },
       "SimilarElement": {
         "type": "object",
         "properties": {
@@ -25228,73 +25134,6 @@
       "StateId": {
         "type": "string",
         "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
-      },
-      "SteerAssignment": {
-        "type": "object",
-        "properties": {
-          "pick_id": {
-            "type": "string",
-            "pattern": "^pck_[0-9A-Za-z]{4,40}$"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "assigned",
-              "random",
-              "free"
-            ]
-          },
-          "target": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ShortlistTarget"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "free_reason": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "claim_id": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^clm_[0-9A-Za-z]{4,40}$"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "route_needed": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "pick_id",
-          "kind",
-          "target",
-          "free_reason",
-          "claim_id",
-          "expires_at",
-          "route_needed"
-        ],
-        "additionalProperties": false
       },
       "Step": {
         "type": "object",

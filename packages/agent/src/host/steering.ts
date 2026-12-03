@@ -1,37 +1,14 @@
-// The assignment loop on the agent side (spec §21.2): control assigns the agent one target per step (`steer.assign`);
-// the brain executes it, with its own judgement on how (values to type, the follow-up the reason names), or skips it
-// with a reason (`steer.skip`, logged; the next target is assigned). Routing, screenshots and the arrival checklist
-// stay with the session host.
+// The assignments of a job on the agent side (docs/reference/engine-contract.md, `Assignments`): the agent asks
+// control for its next assignment (`assignment.request`, answered by `assignment.offer`), control gives one target,
+// and the agent answers executed (the inputs it made for it) or skipped (`assignment.result`). That is the only way
+// an agent gets a target: control asks the checker of the job, whichever checker that is.
 //
-// Beside it, assignments by element id (docs/reference/engine-contract.md, `Assignments`): control gives one target,
-// the agent answers executed (the inputs it made for it) or skipped (a reason code).
-//
-// In both, nothing is refused and no words are matched: an act is for the assignment only when the brain says so
-// with the act (`for_assignment`), and a skip is sent on as the brain said it.
-import type {
-  Assignment,
-  AssignmentId,
-  AssignmentResult,
-  AssignmentView,
-  ElementId,
-  InputId,
-  Known,
-  RpcResult,
-  ShortlistTarget,
-} from '@roverqa/shared';
+// Nothing is refused and no words are matched: an act is for the assignment only when the brain says so with the act
+// (`for_assignment`), and a skip is sent on as the brain said it. Screenshots and the arrival checklist stay with the
+// session host.
+import type { Assignment, AssignmentId, AssignmentResult, AssignmentView, ElementId, InputId, Known } from '@roverqa/shared';
 import { field } from '../vision/infra.js';
 import type { ControlLink } from './link.js';
-
-/** Renew the claim on the assigned target every this many steps. */
-export const CLAIM_RENEW_EVERY_STEPS = 3;
-
-/** Where the agent is: the screen id and its display name (`Area › Screen`), when known. */
-export interface Here {
-  screenId: string | null;
-  screenName: string | null;
-}
-
-type Steered = RpcResult<'steer.assign'>;
 
 /** Where the assignments of a job come from and where their answers go. */
 export interface AssignmentPort {
@@ -40,10 +17,12 @@ export interface AssignmentPort {
   result(r: AssignmentResult): void;
 }
 
-/** What an act made, as the assignments need it: did the brain say it was for the assignment, and its inputs. */
-export interface Made {
-  declared: boolean;
-  inputIds: readonly InputId[];
+/** The assignments of a job over its link to control. A link that hands out none leaves the job without one. */
+export function assignmentsOver(link: Pick<ControlLink, 'nextAssignment' | 'sendDurable'>, jobId: string): AssignmentPort {
+  return {
+    next: async () => (await link.nextAssignment?.(jobId)) ?? null,
+    result: (result) => link.sendDurable('assignment.result', { job_id: jobId, result }),
+  };
 }
 
 /** Did the brain say, with the act, that it carries out the assignment? Only its own flag counts, never its words. */
@@ -107,6 +86,11 @@ export class Assignments {
     this.open = null;
   }
 
+  /** The label of the assigned element, as the checker named it; null while nothing is assigned. */
+  get label(): string | null {
+    return this.open?.target.label ?? null;
+  }
+
   /** The assignment as the brain sees it; `new` once, then `pending`. */
   view(): AssignmentView | null {
     const t = this.open?.target;
@@ -125,120 +109,7 @@ export class Assignments {
   }
 }
 
-export class AssignmentLoop {
-  private current: Steered | null = null;
-  /** Assigned since the brain last saw it. */
-  private fresh = false;
-  private stepsSinceRenew = 0;
-
-  constructor(
-    private readonly jobId: string,
-    private readonly link: Pick<ControlLink, 'rpc'>,
-    /** Logs a control call that failed; the agent carries on without an assignment. */
-    private readonly failed: (method: string, e: unknown) => void,
-    /** Assignments by element id: when given, they replace the loop's own (no `steer.*` call). */
-    port?: AssignmentPort,
-  ) {
-    this.byId = port ? new Assignments(port, (e) => failed('assignment', e)) : null;
-  }
-
-  private readonly byId: Assignments | null;
-
-  /** The ids an act copies when the brain said it is for the assignment (assignments by element id only). */
-  ids(declared: boolean): ReturnType<Assignments['ids']> {
-    return this.byId?.ids(declared) ?? null;
-  }
-
-  /** The assigned target, null while there is none (free exploration, or control unreachable). */
-  get target(): ShortlistTarget | null {
-    return this.current?.target ?? null;
-  }
-
-  /** The label of the assigned element. */
-  get assignedElement(): string | null {
-    return this.target?.element?.label ?? null;
-  }
-
-  /** Ask control for the open assignment, closing `executed` first. Unreachable: keep exploring without one. */
-  async assign(screenId: string | null, executed: string | null = null): Promise<void> {
-    if (this.byId) return this.byId.take();
-    const r = await this.link.rpc('steer.assign', { job_id: this.jobId, screen_id: screenId, executed }).catch((e: unknown) => {
-      this.failed('steer.assign', e);
-      return null;
-    });
-    this.take(r);
-  }
-
-  /** Skip the assignment with the brain's reason; control logs it and assigns the next. */
-  async skip(reason: string, screenId: string | null): Promise<void> {
-    if (this.byId) return this.byId.skip(reason);
-    if (!this.current) return this.assign(screenId);
-    const r = await this.link
-      .rpc('steer.skip', { job_id: this.jobId, pick_id: this.current.pick_id, screen_id: screenId, reason })
-      .catch((e: unknown) => {
-        this.failed('steer.skip', e);
-        return null;
-      });
-    this.take(r);
-  }
-
-  private take(r: Steered | null): void {
-    if (r && r.pick_id !== this.current?.pick_id) {
-      this.fresh = true;
-      this.stepsSinceRenew = 0;
-    }
-    this.current = r;
-  }
-
-  /**
-   * An act ran. The brain said it was for the assignment and it landed: control closes the assignment and assigns the
-   * next. Anything else leaves the assignment open.
-   */
-  async afterAct(here: Here, landed: boolean, made: Made): Promise<void> {
-    if (this.byId) return this.byId.acted(made.declared, made.inputIds);
-    // No target yet (session start, nothing to assign, control was unreachable): ask again after every act.
-    if (!this.current || !this.target) return this.assign(here.screenId);
-    if (!landed || !made.declared) return;
-    await this.assign(here.screenId, this.current.pick_id);
-  }
-
-  /** The assignment as the brain sees it; `new` once, then `pending`. */
-  view(): AssignmentView | null {
-    if (this.byId) return this.byId.view();
-    const a = this.current;
-    if (!a) return null;
-    const status = this.fresh ? 'new' : 'pending';
-    this.fresh = false;
-    const t = a.target;
-    return {
-      kind: a.kind,
-      status,
-      screen_id: t?.screen_id ?? null,
-      screen_name: t?.screen_name ?? null,
-      element: t?.element ?? null,
-      reason: t?.reason ?? a.free_reason ?? 'nothing to assign',
-    };
-  }
-
-  /** An act finished: renew the claim on the assigned target every CLAIM_RENEW_EVERY_STEPS steps. */
-  renewClaim(): void {
-    const id = this.current?.claim_id;
-    if (!id) return;
-    if (++this.stepsSinceRenew < CLAIM_RENEW_EVERY_STEPS) return;
-    this.stepsSinceRenew = 0;
-    void this.link.rpc('claim.renew', { claim_id: id }).catch((e: unknown) => {
-      this.failed('claim.renew', e);
-    });
-  }
-}
-
-/** The target in words: `"Save" (button)`, or what kind of target it is. */
-export function what(t: Pick<ShortlistTarget, 'element' | 'kind'>): string {
-  if (t.element) return `"${t.element.label}" (${t.element.type.replace('_', ' ')})`;
-  return t.kind === 'scroll' ? 'the unscrolled part' : `the ${t.kind}`;
-}
-
-/** What the brain sees when control gave no assignment. */
+/** What the brain sees while the job has no assignment (nothing left, the checker cannot say, control unreachable). */
 export function freeView(): AssignmentView {
   return {
     kind: 'free',
@@ -246,6 +117,6 @@ export function freeView(): AssignmentView {
     screen_id: null,
     screen_name: null,
     element: null,
-    reason: 'Control is unreachable: no assignment right now; keep exploring.',
+    reason: 'No assignment right now; keep exploring.',
   };
 }

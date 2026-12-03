@@ -353,13 +353,14 @@ describe('control failures', () => {
     expect(Step.parse((offline.link.of('step') as { step: unknown }[]).at(-1)!.step).screen_at_capture.method).toBe('offline');
   });
 
-  it('an assignment control cannot record leaves the agent without a target: acts are not refused', async () => {
-    const { host } = failing({
-      'screen.identify': memoryMatcher().identify,
-      'steer.assign': fail('internal', 'claims table locked'),
-    } as ConstructorParameters<typeof FakeLink>[0]);
+  it('an assignment request control cannot answer leaves the agent without a target: acts are not refused', async () => {
+    const { host, link, lines } = failing({ 'screen.identify': memoryMatcher().identify } as ConstructorParameters<typeof FakeLink>[0]);
+    link.nextAssignment = async () => {
+      throw new RpcFailure('internal', 'assignments table locked');
+    };
     await host.call('look', {});
     expect((await host.call('act', { instruction: 'click Settings' })).rejected).toBeNull();
     expect((await host.call('act', { instruction: 'click Members' })).rejected).toBeNull();
+    expect(lines).toEqual(expect.arrayContaining([expect.stringMatching(/assignment\.request.*assignments table locked/)]));
   });
 });

@@ -126,37 +126,6 @@ describe('screen-id mapping', () => {
     expect(t.ctl.memory.steering.brokenEdges(project())).toEqual(new Set([after.id]));
   });
 
-  it('assignments: a target ranked on a retired screen (a feed read before the merge) is assigned and claimed on the current screen', async () => {
-    const s = await retireEditDialog();
-    const target = {
-      target_id: `${s.edit}#button|save`,
-      screen_id: s.edit,
-      screen_name: 'Tasks › Edit task dialog',
-      area: 'tasks',
-      kind: 'element' as const,
-      element: { type: 'button' as const, label: 'Save', region: null },
-      region_band: null,
-      score: 1,
-      reason: 'untested',
-      random: false,
-      // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
-      then: null,
-    };
-    await s.merge();
-
-    const a = t.ctl.memory.steering.assign({ job_id: 'job_run3a', screen_id: null, executed: null }, () => ({
-      target,
-      brake_area: null,
-      free_reason: null,
-    }));
-    expect(a).toMatchObject({ kind: 'assigned' });
-    expect(a.target?.screen_id).toBe(s.newTask);
-    const picked = t.ctl.db.prepare('SELECT screen_id, target_id FROM picks WHERE id = ?').get(a.pick_id);
-    expect(picked).toEqual({ screen_id: s.newTask, target_id: `${s.newTask}#button|save` });
-    const claim = t.ctl.db.prepare('SELECT screen_id FROM claims WHERE id = ?').get(a.claim_id) as { screen_id: string };
-    expect(claim.screen_id).toBe(s.newTask);
-  });
-
   it('raw records stay readable: observations, element outcomes, step frames, replayable edges', async () => {
     const before = ['observations', 'element_outcomes', 'steps'].map(count);
     const s = await retireEditDialog();

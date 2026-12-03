@@ -493,11 +493,6 @@ describe('agent WebSocket: RPC methods', () => {
       return who.rpc(m as never, p as never) as Promise<Record<string, unknown> & { targets?: { target_id: string }[] }>;
     };
     if (listed('memory.vocabulary')) expect((await anyRpc('memory.vocabulary', { job_id: ja.job.id })).areas).toContain('tasks');
-    const assigned = await anyRpc('steer.assign', { job_id: ja.job.id, screen_id: null, executed: null });
-    expect(assigned.target).toBeTruthy();
-    const next = await anyRpc('steer.skip', { job_id: ja.job.id, pick_id: assigned.pick_id, screen_id: null, reason: 'not on screen' });
-    expect(next.pick_id).not.toBe(assigned.pick_id);
-    expect((await anyRpc('claim.renew', { claim_id: next.claim_id })).renewed).toBe(true);
 
     expect([...called].sort()).toEqual(Object.keys(RPC_METHODS).sort());
     await a.close();

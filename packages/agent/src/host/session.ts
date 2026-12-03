@@ -44,7 +44,7 @@ import { MissionCheck } from './mission-check.js';
 import { emptyDescription, type LastObservation, type ObserveResult, Observer } from './observer.js';
 import { actStatus, neverActed, stepResult } from './refused.js';
 import { SessionInputs } from './session-inputs.js';
-import { AssignmentLoop, type AssignmentPort, freeView, type Here, saysForAssignment } from './steering.js';
+import { Assignments, assignmentsOver, freeView, saysForAssignment } from './steering.js';
 import { type ActRecord, type Shot, type StepDraft, StepRecorder } from './steps.js';
 import { SuspectFlow, SuspectReporter } from './suspects.js';
 
@@ -91,8 +91,6 @@ export interface SessionContext {
   visionModel: string;
   /** The app instance the session runs on, as control names it. Absent: the session writes no stream of records. */
   appInstance?: string;
-  /** Assignments by element id (steering.ts). Absent: targets come from `steer.assign`, as before. */
-  assignments?: AssignmentPort;
   credentials: { name: string; value: string; mask_in_screenshots?: boolean | undefined }[];
   vocabulary: string[];
   mode: 'mission' | 'discovery' | 'repro';
@@ -199,7 +197,7 @@ export class SessionHost {
         ).possible_duplicate,
       ...(this.inputs.reports ? { reports: this.inputs.reports } : {}),
     });
-    this.steering = new AssignmentLoop(ctx.jobId, link, (method, e) => this.controlFailed(method, e), ctx.assignments);
+    this.steering = new Assignments(assignmentsOver(link, ctx.jobId), (e) => this.controlFailed('assignment.request', e));
     this.hands = credentialHands(hands, ctx.credentials);
     this.shared = new SharedHands({
       port: this.hands,
@@ -233,8 +231,8 @@ export class SessionHost {
   /** Describes and identifies screenshots, and knows the current screen. */
   private readonly observer: Observer;
 
-  /** The assigned target and its claim (spec §21.2). */
-  private readonly steering: AssignmentLoop;
+  /** The job's assignment: asked of control, answered executed or skipped (steering.ts). */
+  private readonly steering: Assignments;
 
   /**
    * The browser behind the credential seam (spec §10): instructions go in with `{{cred:name}}` references, outcomes
@@ -610,13 +608,7 @@ export class SessionHost {
       tool === 'act' ? { instruction, ok: r.outcome.status !== 'failed' && !r.outcome.infra && outcomeClass !== 'inert' } : undefined,
     );
     this.recordAct(draft.id, instruction, r, before, verification, prevObs);
-    this.steering.renewClaim();
-    if (tool === 'act')
-      await this.steering.afterAct(
-        { ...this.here(), screenId: prevObs?.location.screen_id ?? null },
-        r.outcome.status !== 'failed' && !r.outcome.infra,
-        { declared, inputIds: r.inputIds },
-      );
+    if (tool === 'act') await this.steering.acted(declared, r.inputIds);
     // Only a change first seen in the grace period is a suspect. An immediate time is an upper bound (the change came
     // at some point inside the act, e.g. while text was typed), so it is recorded but never raised on its own.
     if (r.response?.reaction === 'within_grace' && (r.response.response_ms ?? 0) > r.slowMs) {
@@ -841,7 +833,7 @@ export class SessionHost {
       }));
     this.ledger.noteInstruction(key, instruction, typed);
     const prompts = substeps.filter((s) => s.kind === 'action' || s.kind === 'locate').map((s) => s.locate_prompt);
-    const assigned = this.steering.assignedElement;
+    const assigned = this.steering.label;
     const el: ScreenElement | null =
       (assigned && forAssignment && prev.description.elements.find((e) => e.label.toLowerCase() === assigned.toLowerCase())) ||
       matchElement(prev.description, instruction, ...prompts);
@@ -1008,28 +1000,17 @@ export class SessionHost {
     return { outcome: 'arrived', steps_total: route.path.length, failed_at_step: null, screen: arrivedAt ?? (await this.currentView()) };
   }
 
-  /** Where the agent is, for the steering loop. */
-  private here(): Here {
-    return { screenId: this.observer.screenId, screenName: this.observer.last?.location.name ?? null };
-  }
-
-  // --------------------------------------------- steering loop ------------------------------------------------
+  // --------------------------------------------- assignments --------------------------------------------------
 
   /**
-   * The brain's skip_target(reason) (spec §21.2): the skip goes to control as the brain said it; control logs it and
-   * assigns the next target. Rover routes there, runs the hover pre-check and returns the arrival checklist.
+   * The brain's skip_target(reason): the skip goes to control as the brain said it, as the result of the assignment,
+   * and the next assignment is asked for. The answer has it with the checklist of the screen the agent is on.
    */
   async skipTarget(reason: string): Promise<McpToolOutput<'skip_target'>> {
-    await this.steering.skip(reason, this.observer.screenId);
-    const t = this.steering.target;
-    let route: McpToolOutput<'skip_target'>['route'] = null;
-    if (t && t.screen_id !== this.observer.screenId) {
-      const r = await this.routeTo(t.screen_id);
-      route = { outcome: r.outcome, steps_total: r.steps_total, failed_at_step: r.failed_at_step };
-    } else if (t) route = { outcome: 'already_there', steps_total: 0, failed_at_step: null };
+    await this.steering.skip(reason);
     const screen = await this.currentView();
     const checklist = await this.checklist();
-    return { assignment: this.steering.view() ?? freeView(), route, screen, checklist };
+    return { assignment: this.steering.view() ?? freeView(), route: null, screen, checklist };
   }
 
   /** Arrival checklist for the current screen (spec §21.6), after the hover pre-check of unsure candidates. */

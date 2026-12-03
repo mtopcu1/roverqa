@@ -184,17 +184,18 @@ const sections: Record<string, Section> = {
     run_metrics_compute: await time(() => b.ctl.runMetrics.compute(RUN, false)),
     run_report: await time(() => b.ctl.runs.report(RUN)),
   }),
-  /** What an agent waits for between steps: its assignment (first call, then warm), and the brief a new session gets. */
+  /** What an agent waits for between steps: the targets its checker says are left (first call, then warm), and the brief a new session gets. */
   steering: async (b) => {
-    const job = 'job_run3a';
-    const s = b.ctl.memory.steering;
+    const job = b.ctl.store.job('job_run3a');
+    const targets = () =>
+      b.ctl.checkerHost.checkers.forJob(job.id).targets.targets({ project_id: job.project_id, job_id: job.id as never, limit: 20 });
     const t0 = performance.now();
-    s.assign({ job_id: job, screen_id: null, executed: null });
+    await targets();
     const first = +(performance.now() - t0).toFixed(2);
     return {
-      assign_first_ms: first,
-      assign: await time(() => s.assign({ job_id: job, screen_id: null, executed: null })),
-      brief: await time(() => s.brief(job)),
+      targets_first_ms: first,
+      targets: await time(targets),
+      brief: await time(() => b.ctl.memory.steering.brief(job.id)),
     };
   },
   /** 8 observations with full-HD screenshots ingested one after another: time per ingest and the longest event-loop stall. */

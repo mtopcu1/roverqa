@@ -36,8 +36,8 @@ flowchart LR
 | `MapLookups` | `screensById`, `screensWithKey`, `screenThumbnails`, `sessionCoverage`, `observationScene`, `phashOf` | `MapLookupsSql` | dedupe, storing a suspect, issue text, repro PDF, repro analysis, run report |
 | `MapEditing` | `corrections`, `createCorrection`, `undoCorrection`, `uncertainPairs`, `resolvePair`, `reopenPair`, `rebuild` | `MapEngine`, `MapViews` | HTTP map routes |
 | `MapRoutes` | `route`, `startScreen`, `recordEdgeBroken`, `resolveScreenId` | `Memory`, `Steering`, `ScreenIds` | `memory.route`, repro paths, `route.edge_broken` |
-| `MapSteeringFeed` | `shortlist`, `pick`, `vocabulary`, `brief`, `recordOutcome` | `Steering` | `steer.*`, `memory.vocabulary`, `element.outcome`, session briefing |
-| `MapRecall` | `recall`, `findScreen`, `activeClaims`, `acquireClaim`, `renewClaim`, `releaseClaim`, `releaseJobClaims` | `Memory`, `Steering` | `memory.*`, `claim.*`, session briefing (`Runs`), job end |
+| `MapSteeringFeed` | `vocabulary`, `brief`, `recordOutcome` | `Steering` | `memory.vocabulary`, `element.outcome`, session briefing |
+| `MapRecall` | `recall`, `findScreen`, `activeClaims`, `acquireClaim`, `releaseClaim`, `releaseJobClaims` | `Memory`, `Steering` | `memory.*`, `claim.*`, session briefing (`Runs`), job end |
 | `MapCoverage` | `runMetrics` | `Steering` | run report |
 | `MapMaintenance` | `startupMaintenance`, `mergeDuplicates`, `close` | `MapEngine` | `control start`, `rebuild-map`, shutdown |
 

@@ -1,5 +1,5 @@
 // What the session host needs from control. The real one wraps ControlClient + BlobUploader; tests use a fake.
-import type { ReproProgress, RpcMethod, RpcParams, RpcResult } from '@roverqa/shared';
+import type { Assignment, ReproProgress, RpcMethod, RpcParams, RpcResult } from '@roverqa/shared';
 import type { DurableType, PayloadOf } from '../transport/outbox.js';
 
 export interface ControlLink {
@@ -7,6 +7,11 @@ export interface ControlLink {
   /** Throws OfflineError (or any error) when control can't answer; callers degrade. */
   rpc<M extends RpcMethod>(method: M, params: RpcParams<M>): Promise<RpcResult<M>>;
   putBlob(sha256: string, bytes: Buffer, mime?: string): void;
+  /**
+   * The job's next assignment from control (`assignment.request`, answered by `assignment.offer`); null when control
+   * has none right now. Throws like `rpc` when control can't answer. A link without it hands out no assignments.
+   */
+  nextAssignment?(jobId: string): Promise<Assignment | null>;
   /** A line for control's log (not durable: dropped while offline). Optional so test links can leave it out. */
   sendLog?(level: 'info' | 'warn' | 'error', message: string, jobId: string | null): void;
   /** Live repro progress (not durable: dropped while offline, replaced by the next). Optional like `sendLog`. */
@@ -29,6 +34,9 @@ export function fencedLink(link: ControlLink, log: (msg: string) => void): { lin
     putBlob: (sha256, bytes, mime) => {
       if (open) link.putBlob(sha256, bytes, mime);
     },
+    ...(link.nextAssignment
+      ? { nextAssignment: (jobId: string) => (open ? (link.nextAssignment?.(jobId) ?? Promise.resolve(null)) : Promise.resolve(null)) }
+      : {}),
     ...(link.sendLog ? { sendLog: link.sendLog.bind(link) } : {}),
     ...(link.sendProgress
       ? {
