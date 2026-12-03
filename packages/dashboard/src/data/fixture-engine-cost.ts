@@ -1,7 +1,7 @@
 // Fixture Engine cost (getEngineCost): the Overview card's numbers from the fixture bundle, the way control works them
-// out: findings first confirmed in the window, API spend and brain tokens from the usage records, leads per layer from
-// the fixture inbox. Perception CPU time is a fixed sample, as an engine with the `usage` capability would report it.
-import type { EngineCost, Finding, LeadItem, OracleLayer, UsageRecord } from '@roverqa/shared';
+// out: findings first confirmed in the window, API spend and brain tokens from the usage records, leads per oracle from
+// the fixture leads. Perception CPU time is a fixed sample, as an engine with the `usage` capability would report it.
+import type { EngineCost, Finding, SentLead, UsageRecord } from '@roverqa/shared';
 
 const DAY_MS = 24 * 3600_000;
 /** CPU milliseconds of perception per fixture day. */
@@ -12,7 +12,7 @@ export interface EngineCostData {
   usage_records: readonly UsageRecord[];
 }
 
-export function fixtureEngineCost(data: EngineCostData, leads: readonly LeadItem[], now: number, days: number): EngineCost {
+export function fixtureEngineCost(data: EngineCostData, leads: readonly SentLead[], now: number, days: number): EngineCost {
   const from = new Date(now - days * DAY_MS).toISOString();
   const to = new Date(now).toISOString();
   const inWindow = (at: string) => at >= from && at <= to;
@@ -26,7 +26,7 @@ export function fixtureEngineCost(data: EngineCostData, leads: readonly LeadItem
   const cost = paid.reduce((s, r) => s + (r.cost_usd ?? 0), 0);
   const tokens = records.filter((r) => r.source === 'brain').reduce((s, r) => s + r.input_tokens + r.output_tokens, 0);
   const cpu = PERCEPTION_MS_PER_DAY * days;
-  const layer = (l: OracleLayer) => leads.filter((it) => it.lead.oracle.layer === l && inWindow(it.lead.raised_at)).length;
+  const oracle = (o: SentLead['lead']['oracle']) => leads.filter((l) => l.lead.oracle === o && inWindow(l.received_at)).length;
   return {
     from,
     to,
@@ -35,6 +35,6 @@ export function fixtureEngineCost(data: EngineCostData, leads: readonly LeadItem
     brain: { tokens, per_confirmed_tokens: per(tokens) },
     perception: { cpu_ms: cpu, per_confirmed_ms: per(cpu) },
     perception_reason: null,
-    leads_by_layer: { ruleset: layer('ruleset'), app_vs_itself: layer('app_vs_itself'), intuition: layer('intuition') },
+    leads_by_oracle: { rule: oracle('rule'), history: oracle('history'), claim: oracle('claim') },
   };
 }

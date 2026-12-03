@@ -1,6 +1,6 @@
 // What each act did, in the session player and the Live feed (sample dataset, whose fixture engine offers the session
 // effects): step rows with the effect, a confidence chip and lead badges; the selected step's before and after frames
-// with the regions outlined and the "What changed" card; a lead badge opens that lead in the Leads inbox. Screenshots
+// with the regions outlined and the "What changed" card; a lead badge opens Leads with that lead marked. Screenshots
 // go to $MAP_SHOTS when set; they are not committed.
 import { expect, type Page, test } from '@playwright/test';
 
@@ -42,18 +42,15 @@ test('stepping through the player moves the effect with the step', async ({ page
   await expect(page.getByTestId('what-changed')).toContainText('Left the screen');
 });
 
-test("a step's lead badge opens that lead in the Leads inbox", async ({ page }) => {
+test("a step's lead badge opens Leads with that lead marked", async ({ page }) => {
   await page.goto(PLAYER);
   const badge = page.locator('.step-row.selected').getByTestId('step-lead');
   await expect(badge).toHaveText(/Lead/);
   await badge.click();
   await expect(page).toHaveURL(/\/leads\?lead=led_run1a1x021$/);
-  await expect(page.getByTestId('lead-detail')).toBeVisible();
-  const selected = page.locator('[data-testid=lead-row][aria-current=true]');
+  const selected = page.locator('[data-testid=sent-lead][aria-current=true]');
   await expect(selected).toHaveCount(1);
-  const title = (await page.getByTestId('lead-detail').getByRole('heading').first().textContent()) ?? '';
-  expect(title).not.toBe('');
-  await expect(selected).toContainText(title);
+  await expect(selected).toContainText('Nothing changed after a click on the board title');
 });
 
 test('the Live feed rows carry the effect of each act', async ({ page }) => {

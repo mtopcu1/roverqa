@@ -41,7 +41,6 @@ import { type FixtureGitHubMode, fixtureGitHub } from './fixture-github.js';
 import { fixtureLeads } from './fixture-leads.js';
 import { addQueueDemo, applyFixturePriority, fixturePipeline, fixtureReporter } from './fixture-pipeline.js';
 import { fixtureRuleset } from './fixture-ruleset.js';
-import { fixtureSentLeads } from './fixture-sent-leads.js';
 import { type FixtureHandlers, serve } from './fixture-serve.js';
 
 export interface FixtureOptions {
@@ -581,7 +580,6 @@ export function createFixtureApi(source: FixtureBundle, opts: FixtureOptions = {
     getSettings: () => settings,
     ...fixtureGitHub(() => data.project, opts.github),
     ...fixtureLeads(() => data, now),
-    ...fixtureSentLeads(now),
     ...fixtureRuleset(
       () => data.project.id,
       () => data.runs,

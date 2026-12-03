@@ -1,10 +1,10 @@
 // The Overview's Engine cost card: what finding bugs cost this week, per confirmed bug. Vision runs through the
 // configured API (paid per call), perception runs locally on CPU, the brain runs on the user's Claude plan. Under it,
-// the leads the engine raised this week, per layer.
+// the leads received this week, per oracle (a rule, the app's own history, a claim of the agent).
 import { Link } from 'react-router';
-import { costLines, layerBars } from '../data/engine-cost-view.js';
+import { costLines, oracleBars } from '../data/engine-cost-view.js';
 import { useProjectId, useQ } from '../data/hooks.js';
-import { LAYER_LABEL } from '../data/leads-view.js';
+import { ORACLE_LABEL } from '../data/leads-view.js';
 import { Card, ErrorNote, Loading } from './ui.js';
 
 export function EngineCostCard() {
@@ -35,9 +35,9 @@ export function EngineCostCard() {
             <div className="meta">
               Leads this week · <Link to="/leads">open Leads</Link>
             </div>
-            {layerBars(c).map((b) => (
-              <div className="cost-layer" key={b.layer}>
-                <span>{LAYER_LABEL[b.layer]}</span>
+            {oracleBars(c).map((b) => (
+              <div className="cost-layer" key={b.oracle}>
+                <span>{ORACLE_LABEL[b.oracle]}</span>
                 <div className="bar">
                   <span style={{ width: `${b.pct}%` }} />
                 </div>

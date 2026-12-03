@@ -40,7 +40,7 @@ export const routes: RouteObject[] = [
       { path: 'findings', element: <FindingsPage /> },
       { path: 'findings/:findingId', element: <FindingsPage /> },
       { path: 'leads', element: <LeadsPage /> },
-      // Unusual behaviour is Leads now: old links land on its app-vs-itself layer.
+      // Unusual behaviour is Leads now: old links land on its warnings.
       { path: 'warnings', element: <WarningsRedirect /> },
       { path: 'runs', element: <Runs /> },
       { path: 'runs/:runId', element: <Runs /> },

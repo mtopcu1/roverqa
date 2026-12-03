@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// The Overview's Engine cost card: its view helpers (each part's total and share per confirmed bug, the layer bars),
+// The Overview's Engine cost card: its view helpers (each part's total and share per confirmed bug, the oracle bars),
 // the fixture getEngineCost, and the card on the Overview with the wording of where each part runs.
 import type { EngineCost } from '@roverqa/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -8,7 +8,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { routes } from '../src/App.js';
-import { costLines, layerBars } from '../src/data/engine-cost-view.js';
+import { costLines, oracleBars } from '../src/data/engine-cost-view.js';
 import { createFixtureApi } from '../src/data/fixtures.js';
 import { ApiProvider } from '../src/data/hooks.js';
 import { loadBundle } from './load.js';
@@ -24,7 +24,7 @@ const cost = (over: Partial<EngineCost> = {}): EngineCost => ({
   brain: { tokens: 480_000, per_confirmed_tokens: 120_000 },
   perception: { cpu_ms: 600_000, per_confirmed_ms: 150_000 },
   perception_reason: null,
-  leads_by_layer: { ruleset: 6, app_vs_itself: 3, intuition: 0 },
+  leads_by_oracle: { rule: 6, history: 3, claim: 0 },
   ...over,
 });
 
@@ -60,23 +60,23 @@ describe('engine cost view', () => {
     });
   });
 
-  it('layer bars are relative to the busiest layer; all zero stays zero', () => {
-    expect(layerBars(cost())).toEqual([
-      { layer: 'ruleset', n: 6, pct: 100 },
-      { layer: 'app_vs_itself', n: 3, pct: 50 },
-      { layer: 'intuition', n: 0, pct: 0 },
+  it('oracle bars are relative to the busiest oracle; all zero stays zero', () => {
+    expect(oracleBars(cost())).toEqual([
+      { oracle: 'rule', n: 6, pct: 100 },
+      { oracle: 'history', n: 3, pct: 50 },
+      { oracle: 'claim', n: 0, pct: 0 },
     ]);
-    expect(layerBars(cost({ leads_by_layer: { ruleset: 0, app_vs_itself: 0, intuition: 0 } })).map((b) => b.pct)).toEqual([0, 0, 0]);
+    expect(oracleBars(cost({ leads_by_oracle: { rule: 0, history: 0, claim: 0 } })).map((b) => b.pct)).toEqual([0, 0, 0]);
   });
 });
 
 describe('fixture getEngineCost', () => {
-  it('counts the fixture week: confirmed bugs, paid vision calls, brain tokens and leads per layer', async () => {
+  it('counts the fixture week: confirmed bugs, paid vision calls, brain tokens and leads per oracle', async () => {
     const api = createFixtureApi(loadBundle(), { speed: 0, queueDemo: false });
     const c = await api.call('getEngineCost', { params: { project_id: P }, query: { days: 7 } });
     expect(c.confirmed_bugs).toBeGreaterThan(0);
     expect(c.perception?.cpu_ms).toBe(7 * 14 * 60_000);
-    expect(c.leads_by_layer.ruleset + c.leads_by_layer.app_vs_itself + c.leads_by_layer.intuition).toBeGreaterThan(0);
+    expect(c.leads_by_oracle).toEqual({ rule: 5, history: 1, claim: 1 });
     const one = await api.call('getEngineCost', { params: { project_id: P }, query: { days: 1 } });
     expect(one.perception?.cpu_ms).toBe(14 * 60_000);
     expect(one.brain.tokens).toBeLessThanOrEqual(c.brain.tokens);
@@ -96,7 +96,7 @@ describe('Overview engine cost card', () => {
     host.remove();
   });
 
-  it('shows each part with where it runs, and the leads per layer with a link to Leads', async () => {
+  it('shows each part with where it runs, and the leads per oracle with a link to Leads', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const router = createMemoryRouter(routes, { initialEntries: ['/'] });
     await act(async () => {
@@ -117,9 +117,9 @@ describe('Overview engine cost card', () => {
     expect(text).toContain('Brain on your Claude plan');
     expect(text).toMatch(/per confirmed bug/);
     expect([...(card?.querySelectorAll('.cost-layer') ?? [])].map((r) => r.firstChild?.textContent)).toEqual([
-      'Ruleset',
-      'App vs itself',
-      'Intuition',
+      'Rule',
+      'History',
+      'Claim',
     ]);
     expect(card?.querySelector('a[href="/leads"]')?.textContent).toBe('open Leads');
   });

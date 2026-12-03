@@ -84,7 +84,7 @@ const q = (sel: string) => host.querySelector(sel);
 const all = (sel: string) => [...host.querySelectorAll(sel)];
 
 describe('Step viewer › act effects', () => {
-  it('rows show what each act did with its confidence; a row with a lead links it into the Leads inbox', async () => {
+  it('rows show what each act did with its confidence; a row with a lead links it into Leads', async () => {
     await render(fixtureApi(true), LEAD_STEP);
     expect(all('[data-testid=step-effect]').length).toBeGreaterThan(5);
     const row = q('.step-row.selected');

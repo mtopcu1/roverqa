@@ -8,7 +8,7 @@ import type { QueryClient } from '@tanstack/react-query';
 /** Operation ids of the routes that change something (every method but GET). */
 export type WriteOp = Extract<ApiRoute, { method: 'post' | 'put' | 'patch' | 'delete' }>['operationId'];
 
-// A finding's status moves its lead in the Leads inbox, the sidebar counts open findings and new leads, and the
+// A finding's status moves its lead on the Leads page, the sidebar counts open findings and open leads, and the
 // Overview's Engine cost counts confirmed bugs.
 const FINDINGS = [
   'listFindings',
@@ -79,10 +79,8 @@ export const AFFECTS: Record<WriteOp, readonly OperationId[]> = {
   backfillReproAnalysis: FINDINGS,
   setFindingPriority: FINDINGS,
   syncIssues: FINDINGS,
-  // Filing a warning makes it a suspect: a new finding in the list and the queue.
-  warningAction: ['listWarnings', ...FINDINGS],
-  // Sending a lead to verification makes a finding; dismissing one changes the counts.
-  leadAction: ['listWarnings', ...FINDINGS],
+  // A check of a lead can make a finding; dismissing one changes the counts.
+  leadAction: FINDINGS,
 
   createHost: HOSTS,
   updateHost: HOSTS,
