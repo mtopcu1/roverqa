@@ -25,6 +25,8 @@ import {
   ENGINE_CONTRACT_HEADER,
   ENGINE_CONTRACT_VERSION,
   ENGINE_MAX_FACTS_PER_BATCH,
+  ENGINE_MAX_RECORDS_PER_BATCH,
+  ENGINE_ROUTES_V2,
   type EngineCapability,
   EngineError,
   type EngineFindScreenRequest,
@@ -45,6 +47,8 @@ import {
   EngineUsage,
   errorMessage,
   IngestFactsResponse,
+  type IngestRecord,
+  IngestRecordsResponse,
   Lead,
   LeadPage,
   type Logger,
@@ -60,6 +64,7 @@ import {
   type RuleTestRequest,
   RuleTestResult,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
+  speaksRecords,
   type VerifyAttempt,
   VerifyPlan,
   VerifyReport,
@@ -167,6 +172,8 @@ interface Call<T> {
   path: string;
   body?: unknown;
   response: z.ZodType<T>;
+  /** What the path is under; the older routes when missing, nothing for a path the contract writes in full. */
+  prefix?: string;
   /** Skip the breaker and retries: the health probe sees the engine as it is. */
   probe?: boolean;
   /** This call's timeout instead of the client's. */
@@ -249,6 +256,21 @@ export class EngineClient {
     if (facts.length > ENGINE_MAX_FACTS_PER_BATCH)
       throw new RangeError(`at most ${ENGINE_MAX_FACTS_PER_BATCH} facts per batch, got ${facts.length}`);
     return this.call({ method: 'POST', path: '/facts', body: { facts }, response: IngestFactsResponse });
+  }
+
+  /**
+   * Sends records as they are, at most ENGINE_MAX_RECORDS_PER_BATCH, in the order given. Nothing is checked or
+   * changed on the way: what the engine makes of a record is the engine's to say. Safe to retry: the engine skips a
+   * record it has under the same stream and number.
+   */
+  async ingestRecords(records: readonly IngestRecord[]): Promise<IngestRecordsResponse> {
+    if (!records.length) return { accepted: 0, duplicates: 0, start_screens: [] };
+    if (records.length > ENGINE_MAX_RECORDS_PER_BATCH)
+      throw new RangeError(`at most ${ENGINE_MAX_RECORDS_PER_BATCH} records per batch, got ${records.length}`);
+    const agreed = await this.hello();
+    if (!speaksRecords(agreed.contract_version))
+      throw new EngineCallError('version_unsupported', `the engine agreed on contract v${agreed.contract_version}, which has no records`);
+    return this.call({ method: 'POST', path: recordsPath(), prefix: '', body: { records }, response: IngestRecordsResponse });
   }
 
   /** One page of a project's leads after `cursor` (null = from the start). */
@@ -523,7 +545,7 @@ export class EngineClient {
     const timer = setTimeout(() => ctl.abort(), timeoutMs);
     let res: Response;
     try {
-      res = await this.o.fetch(joinUrl(baseUrl, c.path), {
+      res = await this.o.fetch(joinUrl(baseUrl, c.path, c.prefix), {
         method: c.method,
         headers,
         ...(c.body !== undefined ? { body: JSON.stringify(c.body) } : {}),
@@ -594,11 +616,18 @@ function sameSession(a: EngineSession, b: EngineSession): boolean {
 
 const enc = encodeURIComponent;
 
+/** The path of the records route, as the contract writes it. */
+function recordsPath(): string {
+  const route = ENGINE_ROUTES_V2.find((r) => r.operationId === 'engineIngestRecords');
+  if (!route) throw new Error('the contract has no records route');
+  return route.path;
+}
+
 /** The base URL may carry a path (`https://host/base`); routes go under it. */
-function joinUrl(base: string, path: string): string {
+function joinUrl(base: string, path: string, prefix: string = ENGINE_API_PREFIX): string {
   let end = base.length;
   while (end > 0 && base[end - 1] === '/') end--;
-  return `${base.slice(0, end)}${ENGINE_API_PREFIX}${path}`;
+  return `${base.slice(0, end)}${prefix}${path}`;
 }
 
 /** Answers above this are cut off: an engine answer is a page of leads at most. */
