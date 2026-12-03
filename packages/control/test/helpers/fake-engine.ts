@@ -33,21 +33,10 @@ export interface FakeRequest {
 
 export class FakeEngine {
   token = 'engine-token-1';
-  versions = [1];
+  versions = [2];
   engineVersion = 'fake-1.0.0';
   status: EngineHealthState = 'ok';
-  capabilities = [
-    'action_facts',
-    'leads',
-    'verify_plans',
-    'verify_reports',
-    'map',
-    'steering',
-    'warning_dismiss',
-    'plan_deadline',
-    'ruleset',
-    'something_newer',
-  ];
+  capabilities = ['leads', 'map', 'steering', 'ruleset', 'something_newer'];
   /** GET /health `components`; undefined = the engine reports none (an older engine). */
   components: { name: string; status: EngineHealthState; detail: string; metric?: string | null }[] | undefined;
   /** usage: perception CPU time and frames per project (GET /usage), over any window. */

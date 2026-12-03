@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import {
   buildEngineOpenApi,
   ENGINE_API_PREFIX,
-  ENGINE_MAP_ROUTES,
+  ENGINE_MAP_ROUTES_V2,
   ENGINE_ROUTES,
   ENGINE_RULESET_ROUTES,
   EngineRuleset,
@@ -28,7 +28,7 @@ const rule = (over: Obj = {}) => ({ ...settings().user_rules[0], ...over });
 
 describe('ruleset routes', () => {
   it('live under the engine prefix with ids of their own, and are in engine-openapi.json', () => {
-    const others = new Set<string>([...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES].map((r) => r.operationId));
+    const others = new Set<string>([...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES_V2].map((r) => r.operationId));
     const doc = buildEngineOpenApi() as { paths: Record<string, unknown>; components: { schemas: Record<string, unknown> } };
     for (const r of ENGINE_RULESET_ROUTES) {
       expect(others.has(r.operationId), r.operationId).toBe(false);

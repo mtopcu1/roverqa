@@ -270,18 +270,12 @@ describe('agent scoping', () => {
     for (const [type, key] of [
       ['element.outcome', 'outcome'],
       ['route.edge_broken', 'edge'],
-      ['action.fact', 'fact'],
     ] as const) {
       expect(check(type, { [key]: own })).not.toThrow();
       expect(check(type, { [key]: { ...own, project_id: 'prj_other0001' } })).toThrow(refused); // another project
       expect(check(type, { [key]: { ...own, job_id: v.job.id } })).toThrow(refused); // the victim's job
       expect(check(type, { [key]: { ...own, session_id: 'ses_nosuch0001' } })).toThrow(refused); // no such session
     }
-    // A replay fact has no session: its job decides.
-    expect(check('action.fact', { fact: { ...own, session_id: null } })).not.toThrow();
-    expect(check('action.fact', { fact: { ...own, session_id: null, job_id: v.job.id } })).toThrow(refused);
-    expect(check('verify.attempt', { attempt: { job_id: r.job.id } })).not.toThrow();
-    expect(check('verify.attempt', { attempt: { job_id: v.job.id } })).toThrow(refused);
     expect(check('observation', { observation: { project_id: 'prj_taskboard', session_id: 'ses_rogue00001' } })).not.toThrow();
     expect(check('observation', { observation: { project_id: 'prj_other0001', session_id: 'ses_rogue00001' } })).toThrow(refused);
 

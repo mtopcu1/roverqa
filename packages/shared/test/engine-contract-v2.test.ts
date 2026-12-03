@@ -1,6 +1,6 @@
-// The version step: contract 2 of the engine service stands beside contract 1. Class of behaviour: a peer never loses
-// the other side by being older or newer; both pick the highest version they share, and the routes and frames of the
-// new version exist beside the old ones.
+// Contract version 2 of the engine service: records in, leads and verdicts out. Class of behaviour: both sides pick
+// the highest version they share, and the routes and frames of the version are the ones the documents and the agent
+// protocol list. That version 1 is gone is in old-records-gone.test.ts.
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import * as records from '../src/engine/records.js';
@@ -19,15 +19,11 @@ import {
   ENGINE_API_PREFIX,
   ENGINE_API_PREFIX_V2,
   ENGINE_CONTRACT_VERSION,
-  ENGINE_MAP_ROUTES,
   ENGINE_MAP_ROUTES_V2,
-  ENGINE_RECORDS_CONTRACT_VERSION,
   ENGINE_ROUTES,
   ENGINE_ROUTES_V2,
   ENGINE_RULESET_ROUTES,
   ENGINE_VIEW_ROUTES,
-  EngineHello,
-  EngineHelloResponse,
   type EngineRouteDef,
   fieldProblems,
   IngestRecordsRequest,
@@ -46,7 +42,6 @@ import {
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
   SUPPORTED_PROTOCOL_VERSIONS,
   speaksRecords,
-  steppedVersions,
   Targets,
   TargetsRequest,
   unknown,
@@ -58,56 +53,20 @@ import * as jobOutcome from '../src/model/job-outcome.js';
 import { buildEngineOpenApi } from '../src/openapi.js';
 
 const ok = (schema: z.ZodType, v: unknown) => schema.safeParse(v).success;
-const OLD = [1];
-const BOTH = [1, 2];
 
-describe('a peer that speaks only the old version still negotiates, and a peer that speaks both gets the new one', () => {
-  it('this build speaks both versions, and the new one is its own', () => {
-    expect([...SUPPORTED_ENGINE_CONTRACT_VERSIONS]).toEqual(BOTH);
+describe('both sides land on the version they share', () => {
+  it('a peer that speaks this version gets it, whatever else it lists', () => {
     expect(ENGINE_CONTRACT_VERSION).toBe(2);
-    expect(ENGINE_RECORDS_CONTRACT_VERSION).toBe(2);
-  });
-
-  it('with a peer that speaks only the old version, both sides land on the old one', () => {
-    expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, OLD)).toBe(1);
-    expect(negotiateEngineContract(OLD, SUPPORTED_ENGINE_CONTRACT_VERSIONS)).toBe(1);
-  });
-
-  it('with a peer that speaks both, both sides land on the new one', () => {
-    expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, BOTH)).toBe(2);
+    expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [1, 2])).toBe(2);
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [2, 3])).toBe(2);
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [2])).toBe(2);
-  });
-
-  it('while both are supported, the new version is never listed without the old one, on either side of hello', () => {
-    expect(steppedVersions([1])).toBe(true);
-    expect(steppedVersions([1, 2])).toBe(true);
-    expect(steppedVersions([2])).toBe(false);
-    expect(steppedVersions([2, 3])).toBe(false);
-    expect(steppedVersions([1, 2, 3])).toBe(true);
-    expect(steppedVersions([3, 4])).toBe(true);
-    const answer = { engine_version: '1.0.0', capabilities: [] };
-    expect(ok(EngineHelloResponse, { ...answer, contract_version: 2, supported_versions: [1, 2] })).toBe(true);
-    expect(ok(EngineHelloResponse, { ...answer, contract_version: 1, supported_versions: [1] })).toBe(true);
-    expect(ok(EngineHelloResponse, { ...answer, contract_version: 2, supported_versions: [2] })).toBe(false);
-    expect(ok(EngineHello, { control_version: '1.0.0', contract_version: 2, supported_versions: [1, 2] })).toBe(true);
-    expect(ok(EngineHello, { control_version: '1.0.0', contract_version: 2, supported_versions: [2] })).toBe(false);
   });
 
   it('a peer that shares no version gets none', () => {
     expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [3])).toBeNull();
   });
 
-  it('the hello of an old control and the answer of an old engine still parse', () => {
-    const hello = { contract_version: 1, supported_versions: OLD, control_version: '0.2.0' };
-    const answer = { contract_version: 1, supported_versions: OLD, engine_version: '0.2.0', capabilities: ['leads'] };
-    expect(ok(EngineHello, hello)).toBe(true);
-    expect(ok(EngineHelloResponse, answer)).toBe(true);
-    expect(ok(EngineHelloResponse, { ...answer, contract_version: 2, supported_versions: BOTH })).toBe(true);
-    expect(ok(EngineHelloResponse, { ...answer, contract_version: 2 })).toBe(false);
-  });
-
-  it('records are spoken from the new version on, and never on a connection that has no version', () => {
+  it('records are spoken from this version on, and never on a connection that has no version', () => {
     expect(speaksRecords(2)).toBe(true);
     expect(speaksRecords(3)).toBe(true);
     expect(speaksRecords(1)).toBe(false);
@@ -116,14 +75,14 @@ describe('a peer that speaks only the old version still negotiates, and a peer t
 });
 
 const v2Routes: readonly EngineRouteDef[] = [...ENGINE_ROUTES_V2, ...ENGINE_MAP_ROUTES_V2];
-const v1Routes: readonly EngineRouteDef[] = [...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES, ...ENGINE_VIEW_ROUTES, ...ENGINE_RULESET_ROUTES];
+const serviceRoutes: readonly EngineRouteDef[] = [...ENGINE_ROUTES, ...ENGINE_VIEW_ROUTES, ...ENGINE_RULESET_ROUTES];
 const route = (operationId: string) => {
   const found = v2Routes.find((r) => r.operationId === operationId);
   if (!found) throw new Error(`no route ${operationId}`);
   return found;
 };
 
-describe('the routes of the new version stand beside the old ones', () => {
+describe('the routes of the version', () => {
   it('they are: ingest records, leads, verify a lead, the verdict of a plan, targets, the map', () => {
     expect(v2Routes.map((r) => `${r.method} ${r.path}`)).toEqual([
       'post /engine/v2/records',
@@ -135,8 +94,8 @@ describe('the routes of the new version stand beside the old ones', () => {
     ]);
   });
 
-  it('they have their own prefix and ids, and no old route is gone', () => {
-    const old = new Set(v1Routes.map((r) => r.operationId));
+  it('they have their own prefix and ids, apart from the service, view and rule routes', () => {
+    const old = new Set(serviceRoutes.map((r) => r.operationId));
     for (const r of v2Routes) {
       expect(r.path.startsWith(`${ENGINE_API_PREFIX_V2}/`), r.path).toBe(true);
       expect(old.has(r.operationId), r.operationId).toBe(false);
@@ -144,14 +103,13 @@ describe('the routes of the new version stand beside the old ones', () => {
       expect(Object.keys(r.params?.shape ?? {}).sort(), r.operationId).toEqual(inPath.sort());
     }
     expect(new Set(v2Routes.map((r) => r.operationId)).size).toBe(v2Routes.length);
-    for (const id of ['engineHello', 'engineHealth', 'engineIngestFacts', 'engineListLeads', 'engineCreatePlan', 'engineUsage'])
-      expect(old.has(id), id).toBe(true);
-    for (const r of v1Routes) expect(r.path.startsWith(`${ENGINE_API_PREFIX}/`), r.path).toBe(true);
+    for (const id of ['engineHello', 'engineHealth', 'engineUsage']) expect(old.has(id), id).toBe(true);
+    for (const r of serviceRoutes) expect(r.path.startsWith(`${ENGINE_API_PREFIX}/`), r.path).toBe(true);
   });
 
-  it('both versions are in the engine OpenAPI document', () => {
+  it('every route is in the engine OpenAPI document', () => {
     const doc = JSON.stringify(buildEngineOpenApi());
-    for (const r of [...v1Routes, ...v2Routes]) expect(doc.includes(`"operationId":"${r.operationId}"`), r.operationId).toBe(true);
+    for (const r of [...serviceRoutes, ...v2Routes]) expect(doc.includes(`"operationId":"${r.operationId}"`), r.operationId).toBe(true);
   });
 });
 
@@ -301,7 +259,7 @@ describe('leads, verifying a lead, targets and the map', () => {
   });
 });
 
-describe('the agent protocol gains the records, beside the old frames', () => {
+describe('the agent protocol carries the records', () => {
   const envelope = { v: PROTOCOL_VERSION, id: 'msg_0001', ts: '2026-12-01T10:00:00.000Z', seq: 1 };
   const frames = {
     'stream.record': { job_id: 'job_0001', record: { type: 'input', input: input(0) } },
@@ -333,7 +291,7 @@ describe('the agent protocol gains the records, beside the old frames', () => {
   it('an agent sends a record frame only to a control that says it takes it', () => {
     for (const type of RECORD_AGENT_FRAMES) {
       expect(controlAccepts(type, undefined)).toBe(false);
-      expect(controlAccepts(type, ['action.fact'])).toBe(false);
+      expect(controlAccepts(type, ['step'])).toBe(false);
       expect(controlAccepts(type, [type])).toBe(true);
     }
     expect(controlAccepts('step', undefined)).toBe(true);
@@ -362,8 +320,7 @@ describe('the agent protocol gains the records, beside the old frames', () => {
     expect(Object.keys(RPC_METHODS)).toEqual(expect.arrayContaining(['steer.assign', 'steer.skip']));
   });
 
-  it('a replay job may carry the plan of the new version, beside the old one', () => {
-    expect(Object.keys(JobAssignment.shape)).toEqual(expect.arrayContaining(['verify', 'plan']));
+  it('a replay job may carry the plan of the version', () => {
     expect(JobAssignment.shape.plan.safeParse(undefined).success).toBe(true);
     expect(JobAssignment.shape.plan.safeParse(null).success).toBe(false);
   });

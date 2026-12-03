@@ -1,42 +1,11 @@
-// C4: a lead, what an engine raises as a suspect. It rides on the existing `finding.suspect` path.
+// The stored lead of the old shape: what an engine raised as a suspect, kept readable.
 import { describe, expect, it } from 'vitest';
-import {
-  AgentMessage,
-  compareLeadsForVerification,
-  GateResult,
-  Lead,
-  leadGoesToVerification,
-  leadKind,
-  MATCH_LEVELS,
-  PROTOCOL_VERSION,
-  parseStrict,
-  SuspectGate,
-  SuspectReport,
-  unknownKeys,
-} from '../src/index.js';
+import { GateResult, Lead, MATCH_LEVELS, parseStrict, SuspectGate, unknownKeys } from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 
-const ts = '2026-11-24T10:00:00.000Z';
 const lead = () => engineFixture('lead') as Record<string, unknown>;
 /** The sample lead on another oracle; its kind then follows the layer. */
 const oracle = (o: Record<string, unknown>) => ({ ...lead(), kind: undefined, oracle: o });
-
-const suspect = {
-  finding_id: 'fnd_lead0001',
-  project_id: 'prj_taskboard',
-  job_id: 'job_run1a',
-  session_id: 'ses_run1a1',
-  step_id: 'stp_run1a1x006',
-  screen_id: null,
-  title: 'Deleting a task leaves the counter unchanged',
-  severity: 'S3',
-  expected: 'The open-task counter drops by one',
-  actual: 'The counter stays at 12',
-  reported_steps: '1. Open Tasks 2. Delete WEB-6',
-  symptom_check: 'Is the open-task counter the same in both images?',
-  evidence: [{ kind: 'step', step_id: 'stp_run1a1x006', caption: 'the delete' }],
-  reported_at: ts,
-};
 
 describe('lead (C4)', () => {
   it('the sample lead parses strictly and round-trips', () => {
@@ -81,6 +50,27 @@ describe('lead (C4)', () => {
     expect(Lead.safeParse(oracle({ layer: 'app_vs_itself', match_level: 'Same Route', history })).success).toBe(false);
   });
 
+  it('typed text holds credential references only, and every reference is listed', () => {
+    const typed = (text: string, credential_refs: string[]) => ({
+      ...lead(),
+      action: { ...(lead().action as object), kind: 'type', input: { text, key: null, scroll: null }, credential_refs },
+    });
+    expect(Lead.safeParse(typed('{{cred:admin_password}}', ['admin_password'])).success).toBe(true);
+    expect(Lead.safeParse(typed('{{cred:admin_password}}', [])).success).toBe(false);
+    expect(Lead.safeParse(typed('{{cred:admin_password}} {{cred:other}}', ['admin_password'])).success).toBe(false);
+    expect(Lead.safeParse(typed('plain text', [])).success).toBe(true);
+  });
+
+  it('the element acted on has an id the engine owns and a match score from 0 to 1', () => {
+    const element = { element_id: 'el-1', match_score: 0.5, match_level: 'same_element_same_state' };
+    const acted = (over: object) => ({ ...lead(), action: { ...(lead().action as object), element: { ...element, ...over } } });
+    expect(Lead.safeParse(acted({})).success).toBe(true);
+    expect(Lead.safeParse(acted({ match_score: 2 })).success).toBe(false);
+    expect(Lead.safeParse(acted({ match_score: -0.1 })).success).toBe(false);
+    expect(Lead.safeParse(acted({ element_id: 'has a space' })).success).toBe(false);
+    expect(Lead.safeParse(acted({ element_id: '' })).success).toBe(false);
+  });
+
   it('carries the structured before-state; an older lead with screen and conditions only still parses', () => {
     const parsed = Lead.parse(lead());
     expect(parsed.before.view?.filter).toBe('analytics');
@@ -91,7 +81,6 @@ describe('lead (C4)', () => {
     };
     const { kind: _k, status: _s, severity: _v, ...oldest } = older;
     expect(Lead.parse(oldest).before.causes).toEqual([]);
-    expect(leadKind(Lead.parse(oldest))).toBe('warning');
   });
 
   it('kind follows the layer: app_vs_itself is a warning, ruleset and intuition are suspects', () => {
@@ -102,58 +91,10 @@ describe('lead (C4)', () => {
     expect(Lead.safeParse({ ...lead(), kind: 'hunch' }).success).toBe(false);
   });
 
-  it('only a warning is promoted; suspects go to verification on their own, warnings once promoted', () => {
+  it('only a warning is promoted', () => {
     const ruleset = { layer: 'ruleset', rule_id: 'r-count', limit: { value: 1, unit: null } };
     expect(Lead.safeParse({ ...oracle(ruleset), kind: undefined, status: 'promoted' }).success).toBe(false);
-    const warning = Lead.parse(lead());
-    expect(leadGoesToVerification(warning)).toBe(false);
-    expect(leadGoesToVerification({ ...warning, status: 'promoted' })).toBe(true);
-    expect(leadGoesToVerification(Lead.parse(oracle(ruleset)))).toBe(true);
-    expect(leadGoesToVerification({ ...Lead.parse(oracle(ruleset)), status: 'dismissed' })).toBe(false);
     expect(Lead.parse({ ...lead(), status: 'snoozed' }).status).toBe('snoozed');
-  });
-
-  it('queue order: promoted, ruleset, intuition; then severity, confidence, age', () => {
-    const base = Lead.parse(lead());
-    const ruleset = { layer: 'ruleset' as const, rule_id: 'r-count', limit: { value: 1, unit: null } };
-    const intuition = { layer: 'intuition' as const, question: 'Is it?' };
-    const leads = [
-      { ...base, id: 'intuition-s1', kind: undefined, status: undefined, oracle: intuition, severity: 'S1' as const },
-      { ...base, id: 'ruleset-unjudged', kind: undefined, status: undefined, oracle: ruleset, severity: null },
-      {
-        ...base,
-        id: 'ruleset-s2-low',
-        kind: undefined,
-        status: undefined,
-        oracle: ruleset,
-        severity: 'S2' as const,
-        confidence: { score: 0.4, reason_code: 'x' },
-      },
-      { ...base, id: 'ruleset-s2-high', kind: undefined, status: undefined, oracle: ruleset, severity: 'S2' as const },
-      { ...base, id: 'promoted', status: 'promoted' as const, severity: 'S4' as const },
-    ];
-    expect(leads.sort(compareLeadsForVerification).map((l) => l.id)).toEqual([
-      'promoted',
-      'ruleset-s2-high',
-      'ruleset-s2-low',
-      'ruleset-unjudged',
-      'intuition-s1',
-    ]);
-  });
-
-  it('rides on finding.suspect: SuspectReport carries it, older reports without it still parse', () => {
-    expect(SuspectReport.parse(suspect).lead).toBeUndefined();
-    const withLead = SuspectReport.parse({ ...suspect, lead: lead() });
-    expect(withLead.lead?.oracle.layer).toBe('app_vs_itself');
-    const frame = {
-      v: PROTOCOL_VERSION,
-      id: 'f1',
-      ts,
-      seq: 3,
-      type: 'finding.suspect',
-      payload: { suspect: { ...suspect, lead: lead() } },
-    };
-    expect(AgentMessage.parse(frame).type).toBe('finding.suspect');
   });
 
   it('the gate can rest on action facts instead of a live act', () => {

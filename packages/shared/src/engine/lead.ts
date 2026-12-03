@@ -1,15 +1,11 @@
-// C4: a lead (docs/reference/engine-contract.md#lead). What an engine raises, with the facts behind it: the action,
-// the state before it, what was expected and on what basis, what was observed and measured, the evidence frames and
-// timings, how confident it is and which oracle layer said so; and whether it is a suspect (verified automatically)
-// or a warning (verified only once a user promotes it).
-//
-// A lead does not open a new path: control turns it into a SuspectReport with `lead` set and stores it through the
-// existing `finding.suspect` path (Findings.storeSuspect), so gate, triage, dedupe and filing stay where they are.
+// The lead of contract version 1, kept as a stored shape: the leads inbox and the warnings of a project from before the
+// rebuild are shown read-only in it (model/leads.ts, model/warnings.ts). No engine sends it and control makes none:
+// what an engine raises now is the lead of results.ts, stored and served as sent.
 import { z } from 'zod';
 import { ImageRef, id, named, Timestamp } from '../common.js';
-import { SEVERITIES, Severity } from '../model/findings.js';
-import { FactAction, FactTimings, MatchLevel } from './action-fact.js';
-import { Code, EngineId, isKnown, openEnum } from './open.js';
+import { Severity } from '../model/findings.js';
+import { FactAction, FactTimings, MatchLevel } from './act-parts.js';
+import { Code, EngineId, openEnum } from './open.js';
 
 /** Which oracle said the effect was wrong. */
 export const ORACLE_LAYERS = ['ruleset', 'app_vs_itself', 'intuition'] as const;
@@ -100,9 +96,8 @@ export type MeasuredColors = z.infer<typeof MeasuredColors>;
  * `suspect`: goes to verification on its own (ruleset and intuition leads). `warning`: the app did something else
  * than it usually does (app_vs_itself); shown, verified only once a user promotes it. Missing = from the layer.
  */
-export const LEAD_KINDS = ['suspect', 'warning'] as const;
-export const LeadKind = named('LeadKind', z.enum(LEAD_KINDS));
-export type LeadKind = z.infer<typeof LeadKind>;
+const LeadKind = named('LeadKind', z.enum(['suspect', 'warning']));
+type LeadKind = z.infer<typeof LeadKind>;
 
 /** Where a lead is: `open`, `promoted` (a user sent a warning to verification) or `dismissed`. Open: may grow. */
 export const LEAD_STATUSES = ['open', 'promoted', 'dismissed'] as const;
@@ -118,7 +113,7 @@ export const Lead = named(
       project_id: id('project'),
       /** The action fact that showed the effect. */
       fact_id: id('actionFact'),
-      /** Missing = from the oracle layer (leadKind). */
+      /** Missing = from the oracle layer. */
       kind: LeadKind.optional(),
       /** Missing = open. */
       status: LeadStatus.optional(),
@@ -156,7 +151,7 @@ export const Lead = named(
     .superRefine((l, ctx) => {
       if (l.kind && l.kind !== layerKind(l.oracle.layer))
         ctx.addIssue({ code: 'custom', path: ['kind'], message: `a ${l.oracle.layer} lead is a ${layerKind(l.oracle.layer)}` });
-      if (l.status === 'promoted' && leadKind(l) !== 'warning')
+      if (l.status === 'promoted' && (l.kind ?? layerKind(l.oracle.layer)) !== 'warning')
         ctx.addIssue({ code: 'custom', path: ['status'], message: 'only a warning is promoted; a suspect is verified anyway' });
     }),
   'What an engine raises as a suspect or a warning, with the facts that led to it.',
@@ -164,38 +159,3 @@ export const Lead = named(
 export type Lead = z.infer<typeof Lead>;
 
 const layerKind = (layer: OracleLayer): LeadKind => (layer === 'app_vs_itself' ? 'warning' : 'suspect');
-
-/** Suspect or warning: as sent, else from the oracle layer. */
-export function leadKind(l: Pick<Lead, 'kind' | 'oracle'>): LeadKind {
-  return l.kind ?? layerKind(l.oracle.layer);
-}
-
-/** Suspects go to verification on their own; warnings only once promoted; a dismissed lead never. */
-export function leadGoesToVerification(l: Pick<Lead, 'kind' | 'oracle' | 'status'>): boolean {
-  if (l.status === 'dismissed') return false;
-  return leadKind(l) === 'suspect' || l.status === 'promoted';
-}
-
-/** Queue group of a lead that goes to verification: 0 promoted, 1 ruleset, 2 intuition. */
-function queueGroup(l: Pick<Lead, 'status' | 'oracle'>): number {
-  if (l.status === 'promoted') return 0;
-  return l.oracle.layer === 'ruleset' ? 1 : 2;
-}
-
-const severityRank = (s: Severity | null | undefined) => (isKnown(SEVERITIES, s) ? SEVERITIES.indexOf(s) : SEVERITIES.length);
-
-/**
- * Verification queue order (sort comparator): promoted leads, then ruleset hits, then intuition suspects; within a
- * group by severity (most severe first, unjudged last), then by confidence (highest first), then oldest first.
- */
-export function compareLeadsForVerification(
-  a: Pick<Lead, 'status' | 'oracle' | 'severity' | 'confidence' | 'raised_at'>,
-  b: Pick<Lead, 'status' | 'oracle' | 'severity' | 'confidence' | 'raised_at'>,
-): number {
-  return (
-    queueGroup(a) - queueGroup(b) ||
-    severityRank(a.severity) - severityRank(b.severity) ||
-    b.confidence.score - a.confidence.score ||
-    Date.parse(a.raised_at) - Date.parse(b.raised_at)
-  );
-}

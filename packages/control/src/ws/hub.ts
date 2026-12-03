@@ -628,11 +628,6 @@ export class AgentHub implements AgentLink {
       case 'route.edge_broken':
         map.recordEdgeBroken(msg.payload.edge);
         return;
-      case 'action.fact':
-      case 'verify.attempt':
-        // Frames an agent of before the records still sends: acked, and nothing is kept of them. What a checker
-        // learns of a run, it learns from the records below.
-        return;
       // The records: stored as sent and handed to their modules (ws/records.ts).
       case 'stream.record':
         // Stored and counted as received in one step: a record without an id must not land twice when it is resent.

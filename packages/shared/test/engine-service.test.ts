@@ -32,6 +32,7 @@ describe('engine contract version (C8)', () => {
     expect(negotiateEngineContract([1, 2, 3], [2, 3, 4])).toBe(3);
     expect(negotiateEngineContract([3, 1, 2], [2, 1])).toBe(2);
     expect(negotiateEngineContract([1], [2])).toBeNull();
+    expect(negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, [1])).toBeNull();
     expect(negotiateEngineContract([], [1])).toBeNull();
   });
 
@@ -45,24 +46,9 @@ describe('engine contract version (C8)', () => {
 
   it('an engine with capabilities this build does not know still passes the hello; control reads the known ones', () => {
     const answer = engineFixture('engine-hello-response') as Obj;
-    const parsed = EngineHelloResponse.parse({ ...answer, capabilities: ['leads', 'state_snapshots', 'verify_plans'] });
-    expect(parsed.capabilities).toEqual(['leads', 'verify_plans']);
-    expect(ENGINE_CAPABILITIES).toEqual([
-      'action_facts',
-      'leads',
-      'verify_plans',
-      'verify_reports',
-      'map',
-      'steering',
-      'warning_dismiss',
-      'plan_deadline',
-      'effects',
-      'elements',
-      'revisits',
-      'usage',
-      'ruleset',
-      'round_status',
-    ]);
+    const parsed = EngineHelloResponse.parse({ ...answer, capabilities: ['leads', 'state_snapshots', 'action_facts', 'usage'] });
+    expect(parsed.capabilities).toEqual(['leads', 'usage']);
+    expect(ENGINE_CAPABILITIES).toEqual(['leads', 'map', 'steering', 'effects', 'elements', 'revisits', 'usage', 'ruleset']);
   });
 
   it('health has its own states, lenient about unknown keys', () => {
@@ -81,14 +67,14 @@ describe('engine contract version (C8)', () => {
 });
 
 describe('engine routes (C8)', () => {
-  it('every route lives under the engine prefix with a unique operation id and declared path params', () => {
+  it('every route lives under the engine prefix with a unique operation id and no path params', () => {
     const ids = ENGINE_ROUTES.map((r) => r.operationId);
     expect(new Set(ids).size).toBe(ids.length);
     for (const r of ENGINE_ROUTES) {
       expect(r.path.startsWith(`${ENGINE_API_PREFIX}/`), r.path).toBe(true);
       const inPath = [...r.path.matchAll(/\{(\w+)\}/g)].map((m) => m[1]);
-      const declared = 'params' in r && r.params ? Object.keys(r.params.shape) : [];
-      expect(declared.sort(), r.operationId).toEqual(inPath.sort());
+      expect(inPath, r.operationId).toEqual([]);
+      expect('params' in r, r.operationId).toBe(false);
     }
   });
 
@@ -100,7 +86,8 @@ describe('engine routes (C8)', () => {
   it('the engine document holds only what its routes reach, and every $ref resolves', () => {
     const doc = buildEngineOpenApi() as { components: { schemas: Record<string, unknown> } };
     const names = Object.keys(doc.components.schemas);
-    expect(names).toContain('VerifyPlan');
+    expect(names).toContain('VerifyPlanV2');
+    expect(names).not.toContain('VerifyPlan');
     expect(names).toContain('EngineError');
     expect(names).not.toContain('Settings');
     for (const r of new Set(JSON.stringify(doc).match(/"#\/components\/schemas\/[^"]+"/g) ?? [])) {

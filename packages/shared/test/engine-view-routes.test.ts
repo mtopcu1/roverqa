@@ -8,7 +8,7 @@ import {
   ElementPattern,
   ENGINE_API_PREFIX,
   ENGINE_CAPABILITIES,
-  ENGINE_MAP_ROUTES,
+  ENGINE_MAP_ROUTES_V2,
   ENGINE_ROUTES,
   ENGINE_VIEW_ROUTES,
   Revisit,
@@ -37,7 +37,7 @@ const effect = {
 
 describe('engine view routes', () => {
   it('live under the engine prefix, apart from the other routes, with unique ids, declared params and a project', () => {
-    const other = new Set<string>([...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES].map((r) => r.operationId));
+    const other = new Set<string>([...ENGINE_ROUTES, ...ENGINE_MAP_ROUTES_V2].map((r) => r.operationId));
     const ids = ENGINE_VIEW_ROUTES.map((r) => r.operationId);
     expect(new Set(ids).size).toBe(ids.length);
     for (const r of ENGINE_VIEW_ROUTES) {

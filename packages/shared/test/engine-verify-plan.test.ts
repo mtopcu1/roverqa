@@ -1,14 +1,11 @@
 // C5: the verification plan, how to replay a lead on a fresh app and what to measure.
 import { describe, expect, it } from 'vitest';
 import {
-  CreatePlanRequest,
   isKnownCondition,
-  JobAssignment,
   parseStrict,
   unknownKeys,
   VERIFY_CONDITION_KINDS,
   VERIFY_STRATEGIES,
-  VerifyAssignment,
   type VerifyCondition,
   VerifyPlan,
 } from '../src/index.js';
@@ -40,14 +37,6 @@ describe('verification plan (C5)', () => {
     const limits = { ...(p.limits as Obj) };
     delete limits.max_steps;
     expect(ok({ ...older, target, trigger, limits })).toBe(true);
-  });
-
-  it('a plan request may leave the deadline to the engine; the plan always carries one', () => {
-    const p = plan();
-    const { deadline_at: _d, ...limits } = p.limits as Obj;
-    expect(CreatePlanRequest.shape.limits.safeParse(limits).success).toBe(true);
-    expect(CreatePlanRequest.shape.limits.safeParse(p.limits).success).toBe(true);
-    expect(ok({ ...p, limits })).toBe(false);
   });
 
   it('strategy order is data: any order parses, only the unshortened full_path is last', () => {
@@ -130,13 +119,5 @@ describe('verification plan (C5)', () => {
     expect(parsed.before_state?.view?.filter).toBe('analytics');
     expect(parsed.trigger.element?.match_level).toBe('same_element_same_state');
     expect(parsed.target.fresh_start).toBe('reset');
-  });
-
-  it('reaches the agent with a replay job; assignments without it still parse', () => {
-    const verify = VerifyAssignment.parse({ plan: plan(), strategy: 1 });
-    expect(verify.plan.strategies[verify.strategy]?.kind).toBe('shortest_visible_path');
-    expect(VerifyAssignment.safeParse({ plan: plan(), strategy: 9 }).success).toBe(false);
-    expect(JobAssignment.shape.verify.safeParse(undefined).success).toBe(true);
-    expect(JobAssignment.shape.verify.safeParse({ plan: plan(), strategy: 0 }).success).toBe(true);
   });
 });

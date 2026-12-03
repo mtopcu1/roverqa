@@ -1,12 +1,11 @@
 // Property tests for parsing untrusted engine payloads, like protocol.fuzz.test.ts does for frames: whatever arrives
-// (an `action.fact` or `verify.attempt` frame's payload from an agent, an engine answer over HTTP),
+// (a stored lead, plan or report, an engine answer over HTTP),
 // `Schema.parse(JSON.parse(raw))` returns a value or throws a SyntaxError or a ZodError. Never a TypeError from a
 // refinement reading a field that isn't there, a RangeError, or a hang.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { ZodError, type z } from 'zod';
 import {
-  ActionFact,
   EngineError,
   EngineHealth,
   EngineHello,
@@ -23,7 +22,6 @@ import { fuzz } from './helpers/fuzz.js';
 type Json = unknown;
 
 const SAMPLES: Record<string, [z.ZodType, () => Json]> = {
-  ActionFact: [ActionFact, () => engineFixture('action-fact')],
   Lead: [Lead, () => engineFixture('lead')],
   VerifyPlan: [VerifyPlan, () => engineFixture('verify-plan')],
   VerifyReport: [VerifyReport, () => engineFixture('verify-report')],

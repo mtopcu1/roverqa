@@ -169,7 +169,7 @@ const words = (s: string) =>
  * change, the element acted on. The engine raises the same lead again from every fact that shows it; one group is one
  * bug, so the leads after the first are sightings of its finding (control), and one row of the Leads inbox.
  */
-export function leadGroupKey(lead: Lead): string {
+function leadGroupKey(lead: Lead): string {
   const b = lead.before;
   const screen = b.screen_id ?? b.state_id ?? `name:${words(b.screen_name ?? '')}`;
   const o = lead.oracle;
@@ -193,7 +193,7 @@ function shortHash(text: string): string {
 const severityRank = (s: Severity | null) => (s ? SEVERITIES.indexOf(s) : SEVERITIES.length);
 
 /** Observations grouped by subject and status, each group's items newest first; its severity is the worst one's. */
-export function groupLeads(items: readonly LeadItem[]): LeadGroup[] {
+function groupLeads(items: readonly LeadItem[]): LeadGroup[] {
   const newer = (a: LeadItem, b: LeadItem) => b.lead.raised_at.localeCompare(a.lead.raised_at) || a.lead_id.localeCompare(b.lead_id);
   const byKey = new Map<string, { newest: LeadItem; oldest: LeadItem; items: LeadItem[] }>();
   for (const it of items) {
@@ -228,7 +228,7 @@ export function groupLeads(items: readonly LeadItem[]): LeadGroup[] {
 }
 
 /** Newest observation first; or most severe first (unjudged last), then newest. */
-export function sortLeadGroups(groups: readonly LeadGroup[], sort: LeadSort): LeadGroup[] {
+function sortLeadGroups(groups: readonly LeadGroup[], sort: LeadSort): LeadGroup[] {
   const newest = (a: LeadGroup, b: LeadGroup) => b.last_raised_at.localeCompare(a.last_raised_at) || a.key.localeCompare(b.key);
   return [...groups].sort(sort === 'severity' ? (a, b) => severityRank(a.severity) - severityRank(b.severity) || newest(a, b) : newest);
 }

@@ -18,12 +18,8 @@
 import { z } from 'zod';
 import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
-import { ActionFact } from './engine/action-fact.js';
-import { Lead } from './engine/lead.js';
 import { StreamRecord } from './engine/records.js';
 import { VerifyPlanV2 } from './engine/results.js';
-import { VerifyAssignment } from './engine/verify-plan.js';
-import { VerifyAttempt } from './engine/verify-report.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { AppHealth } from './model/app-health.js';
@@ -203,8 +199,6 @@ export const SuspectReport = named(
     reported_at: Timestamp,
     /** What the agent verified before reporting (spec §22). Missing or failed → control stores rejected_at_gate. */
     gate: SuspectGate.nullable().optional(),
-    /** Set when an engine raised it (docs/reference/engine-contract.md#lead): the facts behind the suspect. */
-    lead: Lead.nullable().optional(),
   }),
 );
 export type SuspectReport = z.infer<typeof SuspectReport>;
@@ -281,26 +275,16 @@ export const AgentMessage = named(
     /** Observations are sent before the step that references them. */
     durableMessage('observation', z.object({ observation: ScreenObservation })),
     durableMessage('step', z.object({ step: Step })),
-    /**
-     * One act measured by the shared hands (docs/reference/engine-contract.md#action-fact). Sent next to `step`, only
-     * to a control that lists it in `welcome.accepted_frames`.
-     */
-    durableMessage('action.fact', z.object({ fact: ActionFact })),
     durableMessage('finding.suspect', z.object({ suspect: SuspectReport })),
     durableMessage('element.outcome', z.object({ outcome: ElementOutcome })),
     durableMessage('route.edge_broken', z.object({ edge: RouteEdgeBroken })),
     durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
-    /**
-     * One attempt of an engine replay job (JobAssignment.verify), judged on the agent against the plan's conditions.
-     * Sent only to a control that lists it in `welcome.accepted_frames`.
-     */
-    durableMessage('verify.attempt', z.object({ attempt: VerifyAttempt })),
     /** Answer to a repro-analysis job (JobAssignment.repro_analysis): the brain's candidates, best first. */
     durableMessage('repro.analysis', ReproAnalysisResult),
     /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
     message('repro.progress', ReproProgress),
     /**
-     * The records (docs/reference/engine-contract.md#records), beside the frames above. Each is sent only to a
+     * The records (docs/reference/engine-contract.md#routes). Each is sent only to a
      * control that lists it in `welcome.accepted_frames`.
      * - `stream.record`: one record of a stream: an input, an act, a report, an attempt end, a gap, a rejected record.
      * - `assignment.result`: what came of an assignment: the inputs that executed it, or a skip with a reason code.
@@ -446,13 +430,8 @@ export const JobAssignment = named(
      */
     repro_analysis: ReproAnalysisRequest.nullable().optional(),
     /**
-     * Engine replay jobs only (docs/reference/engine-contract.md#verification-plan): the plan and the strategy this
-     * job runs. Missing on other jobs; an agent that predates it rejects nothing and replays `repro` as before.
-     */
-    verify: VerifyAssignment.nullable().optional(),
-    /**
-     * Replay jobs of engine contract 2 only: the plan to run. The agent answers with the records of the attempt
-     * (`stream.record`, the last one an attempt end). Missing on other jobs; it stands beside `verify`.
+     * Replay jobs of a lead only: the plan to run. The agent answers with the records of the attempt
+     * (`stream.record`, the last one an attempt end). Missing on other jobs.
      */
     plan: VerifyPlanV2.optional(),
   }),
@@ -534,13 +513,11 @@ export const DURABLE_AGENT_MESSAGES = [
   'session.ended',
   'observation',
   'step',
-  'action.fact',
   'finding.suspect',
   'element.outcome',
   'route.edge_broken',
   'repro.result',
   'repro.analysis',
-  'verify.attempt',
   'usage',
   'account_limits',
 ] as const satisfies readonly AgentMessageType[];
@@ -582,11 +559,7 @@ export const ASSIGNMENT_REQUEST_FRAME = 'assignment.request' satisfies AgentMess
  * buffered for a control that doesn't. A control acks and drops a durable frame type it doesn't know (one a newer
  * agent sends) instead of closing. Adding a durable agent frame means adding it here.
  */
-export const OPTIONAL_AGENT_FRAMES = [
-  'action.fact',
-  'verify.attempt',
-  ...RECORD_AGENT_FRAMES,
-] as const satisfies readonly AgentMessageType[];
+export const OPTIONAL_AGENT_FRAMES = [...RECORD_AGENT_FRAMES] as const satisfies readonly AgentMessageType[];
 export type OptionalAgentFrame = (typeof OPTIONAL_AGENT_FRAMES)[number];
 
 /** Whether the agent may send frame `type` (a durable one, or the assignment request) to a control whose welcome listed `accepted` (missing = none). */

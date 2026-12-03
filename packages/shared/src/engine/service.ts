@@ -8,26 +8,18 @@ import { Code, isKnown } from './open.js';
 
 /**
  * The engine contract version this build speaks. Bumped only for a change an older peer can't ignore.
- * - 1: action facts in, leads and verification plans out (ENGINE_ROUTES and the map, view and ruleset routes).
  * - 2: records in (inputs, acts, reports, attempt ends, gaps), leads with a defect key, verdicts, targets and the map
- *   snapshot out (ENGINE_ROUTES_V2, ENGINE_MAP_ROUTES_V2). The routes of version 1 stay beside them until every
- *   peer speaks 2.
+ *   snapshot out (ENGINE_ROUTES_V2, ENGINE_MAP_ROUTES_V2), beside the service routes (hello, health, usage), the views
+ *   and the rule settings.
+ * Version 1 (action facts in, leads and verification plans out) is retired: its routes and records are gone.
  */
 export const ENGINE_CONTRACT_VERSION = 2;
+/** The versions this build speaks. A peer that shares none is refused (refuseEngineVersions). */
+export const SUPPORTED_ENGINE_CONTRACT_VERSIONS = [2] as const;
 /**
- * Both versions are spoken: a peer that knows only 1 still negotiates 1, a peer that knows both gets 2.
- *
- * What agreeing on 2 means while both are supported: the record routes may be called. It does not take the routes of
- * version 1 away. A peer that lists 1 serves every version 1 route in full whatever was agreed, so a caller that
- * lists both and has not moved a call to the record routes yet keeps using the version 1 route for it.
- *
- * So a list that holds a supported version holds every supported version below it (steppedVersions): 2 without 1 is
- * refused in hello, on both sides, until version 1 is retired and leaves this list.
+ * Hello, health, usage, the views and the rule settings live under this prefix. The number in it is part of the path,
+ * not the contract version: these routes did not move when version 2 came.
  */
-export const SUPPORTED_ENGINE_CONTRACT_VERSIONS = [1, 2] as const;
-/** The first contract version with the record routes. */
-export const ENGINE_RECORDS_CONTRACT_VERSION = 2;
-/** The routes of contract version 1, and hello and health for every version, live under this prefix. */
 export const ENGINE_API_PREFIX = '/engine/v1';
 /** The routes that came with contract version 2 live under this prefix. */
 export const ENGINE_API_PREFIX_V2 = '/engine/v2';
@@ -40,56 +32,44 @@ export function negotiateEngineContract(ours: readonly number[], theirs: readonl
   return common.length ? Math.max(...common) : null;
 }
 
-/** Whether a connection that negotiated `version` uses the record routes. Never without a version. */
+/** Whether a connection that negotiated `version` uses the record routes: every agreed version does. Never without a version. */
 export function speaksRecords(version: number | null): boolean {
-  return version !== null && version >= ENGINE_RECORDS_CONTRACT_VERSION;
+  return version !== null && version >= ENGINE_CONTRACT_VERSION;
+}
+
+/**
+ * The answer to a peer that lists `theirs` and shares no version with this build: the error body that names the
+ * versions it may speak. Null when a version is shared (nothing to refuse).
+ */
+export function refuseEngineVersions(theirs: readonly number[]): EngineError | null {
+  if (negotiateEngineContract(SUPPORTED_ENGINE_CONTRACT_VERSIONS, theirs) !== null) return null;
+  const list = (versions: readonly number[]) => versions.join(', ') || 'none';
+  return {
+    error: {
+      code: 'version_unsupported',
+      message: `contract version ${list(theirs)} is not supported; supported: ${list(SUPPORTED_ENGINE_CONTRACT_VERSIONS)}`,
+      supported_versions: [...SUPPORTED_ENGINE_CONTRACT_VERSIONS],
+    },
+  };
 }
 
 const Version = z.number().int().positive();
-
-/** Whether a list of versions leaves out no supported version below one it holds (versions this build has never heard of are ignored). */
-export function steppedVersions(versions: readonly number[]): boolean {
-  const held = SUPPORTED_ENGINE_CONTRACT_VERSIONS.filter((v) => versions.includes(v));
-  return SUPPORTED_ENGINE_CONTRACT_VERSIONS.every((v) => versions.includes(v) || held.every((h) => h < v));
-}
-const stepped = { path: ['supported_versions'], message: 'a supported version is listed without the supported versions below it' };
 
 /**
  * What the engine can do. Control uses a feature only when the engine lists it; an engine may list capabilities this
  * build has never heard of (a newer engine), and those are dropped when the answer is read, never a reason to fail
  * the hello.
- * - `action_facts`: takes action facts (POST /facts).
- * - `leads`: raises leads (GET /leads) and takes promoted warnings (POST /leads/{lead_id}/promote).
- * - `verify_plans`, `verify_reports`: plans verifications and judges them into reports (/plans).
- * - `map`: serves the map (ENGINE_MAP_ROUTES). Without it control keeps its own map.
- * - `steering`: serves the steering feed (POST /map/steering). Only read along with `map`.
- * - `warning_dismiss`: takes dismissed warnings (POST /leads/{lead_id}/dismiss).
- * - `plan_deadline`: sets a plan's `limits.deadline_at` itself when CreatePlanRequest leaves it out.
+ * - `leads`: raises leads (GET /leads of version 2).
+ * - `map`: serves the map (ENGINE_MAP_ROUTES_V2).
+ * - `steering`: serves targets (POST /targets). Only read along with `map`.
  * - `effects`: serves what a session's acts did (GET /sessions/{session_id}/effects).
  * - `elements`: serves the elements of a screen and one element (ENGINE_VIEW_ROUTES). Only read along with `map`.
  * - `revisits`: serves a screen's revisits (ENGINE_VIEW_ROUTES). Only read along with `map`.
  * - `usage`: reports what it spent per project (GET /usage): the CPU time of its perception.
  * - `ruleset`: lists its shipped rules (GET /ruleset), takes a project's ruleset settings (PUT /ruleset/settings) and
  *   tries a user rule on a run (POST /ruleset/test).
- * - `round_status`: judges a round in the background: answers `judging` to POST /plans/{plan_id}/rounds when control
- *   sends `accept_judging`, and serves GET /plans/{plan_id}/rounds/{strategy}.
  */
-export const ENGINE_CAPABILITIES = [
-  'action_facts',
-  'leads',
-  'verify_plans',
-  'verify_reports',
-  'map',
-  'steering',
-  'warning_dismiss',
-  'plan_deadline',
-  'effects',
-  'elements',
-  'revisits',
-  'usage',
-  'ruleset',
-  'round_status',
-] as const;
+export const ENGINE_CAPABILITIES = ['leads', 'map', 'steering', 'effects', 'elements', 'revisits', 'usage', 'ruleset'] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
 export type EngineCapability = z.infer<typeof EngineCapability>;
 
@@ -102,15 +82,13 @@ const Capabilities = z
 /** Control → engine, first call (and after the engine restarts): the versions control speaks. */
 export const EngineHello = named(
   'EngineHello',
-  z
-    .object({
-      /** Control's own version, `ENGINE_CONTRACT_VERSION`. */
-      contract_version: Version,
-      supported_versions: z.array(Version).min(1),
-      /** Rover QA release of the control calling. */
-      control_version: z.string().min(1),
-    })
-    .refine((r) => steppedVersions(r.supported_versions), stepped),
+  z.object({
+    /** Control's own version, `ENGINE_CONTRACT_VERSION`. */
+    contract_version: Version,
+    supported_versions: z.array(Version).min(1),
+    /** Rover QA release of the control calling. */
+    control_version: z.string().min(1),
+  }),
 );
 export type EngineHello = z.infer<typeof EngineHello>;
 
@@ -124,7 +102,6 @@ export const EngineHelloResponse = named(
       engine_version: z.string().min(1),
       capabilities: Capabilities,
     })
-    .refine((r) => steppedVersions(r.supported_versions), stepped)
     .refine((r) => r.supported_versions.includes(r.contract_version), {
       message: 'contract_version is one of supported_versions',
       path: ['contract_version'],

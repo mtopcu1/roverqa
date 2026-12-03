@@ -228,7 +228,7 @@ describe('the record frames of an agent are routed to their modules', () => {
     const c = await running(null);
     if (c.welcome.type !== 'welcome') throw new Error('not welcomed');
     expect(c.welcome.payload.accepted_frames).toEqual(
-      expect.arrayContaining(['stream.record', 'assignment.result', 'app.health', 'job.outcome', 'assignment.request', 'action.fact']),
+      expect.arrayContaining(['stream.record', 'assignment.result', 'app.health', 'job.outcome', 'assignment.request']),
     );
   });
 

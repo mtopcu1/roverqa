@@ -38,10 +38,6 @@ export class FakeRecordEngine {
   calls: string[] = [];
   targetRequests: TargetsRequest[] = [];
 
-  constructor() {
-    this.v1.versions = [1, 2];
-  }
-
   get baseUrl(): string {
     return this.v1.baseUrl;
   }

@@ -1,14 +1,10 @@
 // Typed infrastructure errors (docs/reference/infra-errors.md): the error shape, the blocked job, the step and attempt
-// outcomes, the run's queue hold, the budget preflight and the engine's asynchronous round status.
+// outcomes, the run's queue hold, and the budget preflight.
 import { describe, expect, it } from 'vitest';
 import {
   AgentMessage,
   API_ROUTES,
   type BudgetCheck,
-  DEFAULT_ENGINE_ROUND_TIMEOUT_MS,
-  ENGINE_MAX_POLL_AFTER_MS,
-  ENGINE_ROUTES,
-  EngineSettings,
   holdsQueue,
   INFRA_ERROR_KINDS,
   INFRA_MESSAGE_MAX,
@@ -17,12 +13,9 @@ import {
   isTerminalJobStatus,
   Job,
   JobStatus,
-  PlanNextStep,
   PROTOCOL_VERSION,
   preflightOk,
   ReproAttempt,
-  RoundEndedRequest,
-  RoundStatus,
   Run,
   RunPreflight,
   RunQueueHold,
@@ -193,34 +186,5 @@ describe('budget preflight', () => {
     };
     expect(VisionEndpoint.parse(ep).min_balance_usd).toBe(1);
     expect(VisionEndpoint.safeParse({ ...ep, min_balance_usd: -1 }).success).toBe(false);
-  });
-});
-
-describe('engine round status (round_status)', () => {
-  it('judging is a round status, never a PlanNextStep', () => {
-    const judging = { next: 'judging', poll_after_ms: 2_000 };
-    expect(RoundStatus.parse(judging)).toEqual(judging);
-    expect(PlanNextStep.safeParse(judging).success).toBe(false);
-    expect(RoundStatus.safeParse({ ...judging, poll_after_ms: ENGINE_MAX_POLL_AFTER_MS + 1 }).success).toBe(false);
-    expect(RoundStatus.parse({ next: 'run_strategy', strategy: 1 })).toEqual({ next: 'run_strategy', strategy: 1 });
-  });
-
-  it('control opts in per request', () => {
-    const req = { strategy: 0, job_id: 'job_0001', job_end: 'completed', ended_at: AT };
-    expect(RoundEndedRequest.parse(req).accept_judging).toBeUndefined();
-    expect(RoundEndedRequest.parse({ ...req, accept_judging: true }).accept_judging).toBe(true);
-  });
-
-  it('serves the round status route', () => {
-    const route = ENGINE_ROUTES.find((r) => r.operationId === 'engineRoundStatus');
-    expect(route).toMatchObject({ method: 'get', path: '/engine/v1/plans/{plan_id}/rounds/{strategy}' });
-  });
-
-  it('the round timeout is optional, 2 minutes by default, and bounded', () => {
-    const base = { enabled: false, url: null, token_ref: null };
-    expect(EngineSettings.parse(base).round_timeout_ms).toBeUndefined();
-    expect(DEFAULT_ENGINE_ROUND_TIMEOUT_MS).toBe(120_000);
-    expect(EngineSettings.safeParse({ ...base, round_timeout_ms: 1_000 }).success).toBe(false);
-    expect(EngineSettings.parse({ ...base, round_timeout_ms: 300_000 }).round_timeout_ms).toBe(300_000);
   });
 });

@@ -1,11 +1,12 @@
-// C5: the verification plan (docs/reference/engine-contract.md#verification-plan). How to replay a lead on a fresh app
-// and what to measure: the target app and how it starts fresh, the setup, the before-state and the trigger, the
-// strategies to try, and the conditions that say "it happened again". The engine writes the plan; the agent replays it
-// with the same hands that discovered the lead, one strategy per replay job (`VerifyAssignment`).
+// The verification plan of contract version 1 (docs/reference/engine-contract.md#verification-plan), kept as a stored
+// shape: findings from before the rebuild show the plan stored for them, and no new one is written. How a lead was
+// replayed on a fresh app and what was measured: the target app and how it started fresh, the setup, the before-state
+// and the trigger, the strategies tried, and the conditions that said "it happened again". The plan of the current
+// contract is VerifyPlanV2 (engine/results.ts).
 import { z } from 'zod';
 import { id, named, Rect, Timestamp, Viewport } from '../common.js';
 import { ReproStep, SymptomKind } from '../model/findings.js';
-import { ElementIdentity, OutcomeClass } from './action-fact.js';
+import { ElementIdentity, OutcomeClass } from './act-parts.js';
 import { BeforeState, OracleLayer, RuleId } from './lead.js';
 import { Code, EngineId, isKnown, openEnum } from './open.js';
 
@@ -193,12 +194,3 @@ export const VerifyPlan = named(
   'How to replay a lead on a fresh app, and what says it happened again.',
 );
 export type VerifyPlan = z.infer<typeof VerifyPlan>;
-
-/** A replay job's share of a plan: run `plan.strategies[strategy]` for its attempts and report each one. */
-export const VerifyAssignment = named(
-  'VerifyAssignment',
-  z
-    .object({ plan: VerifyPlan, strategy: z.number().int().nonnegative() })
-    .refine((a) => a.strategy < a.plan.strategies.length, { message: 'strategy is an index into plan.strategies', path: ['strategy'] }),
-);
-export type VerifyAssignment = z.infer<typeof VerifyAssignment>;
