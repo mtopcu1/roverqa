@@ -17,7 +17,6 @@ import {
   type Verdict as SentVerdict,
   type SuspectReport,
   userActionAllowed,
-  type VerifyAttempt,
 } from '@roverqa/shared';
 
 import type { CheckerHost } from '../checker/host.js';
@@ -52,8 +51,6 @@ export interface FindingsFlow {
   isLayerJob?(jobId: string): boolean;
   /** The brain's answer to a repro cause analysis job (`repro.analysis`). */
   onReproAnalysis?(result: ReproAnalysisResult): void | Promise<void>;
-  /** An agent's attempt of an engine replay job (`verify.attempt`). */
-  onVerifyAttempt?(attempt: VerifyAttempt): void | Promise<void>;
   /** The user took a wrongly clustered finding out of its cluster: verify it on its own, never cluster the pair again. */
   unmerge?(finding: Finding, note: string | null): Finding | Promise<Finding>;
   /** The user rejected a finding or marked it a known limit while it was being verified: stop that verification. */

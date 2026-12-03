@@ -391,6 +391,7 @@ export interface TableRows {
     infra_error_json: string | null;
     home_area: string | null;
     outcome_json: string | null;
+    note_kind: string | null;
   };
   lead_checks: {
     id: string;

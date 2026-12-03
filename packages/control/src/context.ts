@@ -29,14 +29,13 @@ import { type Db, migrate, openDb } from './db/migrate.js';
 import { CodeDiscovery } from './discovery.js';
 import { E5Embedder, type Embedder } from './embedder/index.js';
 import { EngineClient } from './engine/client.js';
-import { EngineFacts } from './engine/facts.js';
+import { RecordForwarder } from './engine/facts.js';
 import * as engineInboxModule from './engine/inbox.js';
-import { EngineLeads } from './engine/leads.js';
+import * as engineLeadsModule from './engine/leads.js';
+import { type SentLeads, sentLeads } from './engine/leads.js';
 import { EngineMapProvider } from './engine/map.js';
-import * as engineMapSteeringModule from './engine/map-steering.js';
 import { ProjectRulesets } from './engine/ruleset.js';
 import * as engineVerificationModule from './engine/verification.js';
-import { engineVerification } from './engine/verification.js';
 import * as engineViewsModule from './engine/views.js';
 import { EngineViews } from './engine/views.js';
 import { EventBus } from './events.js';
@@ -120,9 +119,8 @@ export interface ControlOptions {
   /** Where the map decodes screenshots (`MapEngineDeps.visualPool`); default: its own worker pool. Tests share one. */
   visualPool?: VisualPool;
   /**
-   * The verification engine control verifies leads through (findings/verification.ts). Default: the engine's plans
-   * while an engine is enabled (engine/verification.ts), the layered one (ReproLayers) otherwise. Registration only:
-   * there is no loader and no setting for it.
+   * The verification engine control verifies the findings of the built-in checker through (findings/verification.ts).
+   * Default: the layered one (ReproLayers). Registration only: there is no loader and no setting for it.
    */
   verificationEngine?: VerificationEngineFactory;
   /**
@@ -201,26 +199,31 @@ export class Control {
   readonly checkerHost: CheckerHost;
   /** Periodic tasks modules registered: `start()` begins them. Null once started (a later one begins at once). */
   private startTasks: { task: string; ms: number; fn: () => unknown }[] | null = [];
-  /** Action facts on their way to the engine (stored only while it is enabled). */
-  readonly engineFacts: EngineFacts;
-  /** Leads pulled from the engine: suspects into the findings flow, warnings kept (engine/leads.ts). */
-  readonly engineLeads: EngineLeads;
+  /** The records of engine runs on their way to the engine (engine/facts.ts). */
+  readonly recordForwarder: RecordForwarder;
   #rulesets?: ProjectRulesets;
   /** Each project's ruleset settings, kept here and sent to the engine (engine/ruleset.ts). */
   get rulesets(): ProjectRulesets {
     this.#rulesets ??= new ProjectRulesets(this.db, this.engine, this.clock, this.log);
     return this.#rulesets;
   }
-  /** The map provider that serves the engine's map while the engine is enabled (`mapProvider` unless a test injects one). */
+  /** The map provider: the engine's snapshot for the runs it checks, control's own map for every other (`mapProvider` unless a test injects one). */
   readonly engineMap: EngineMapProvider;
   private views: EngineViews | null = null;
+
+  /** The leads of the checkers behind the seam, as sent (engine/leads.ts). */
+  get sentLeads(): SentLeads {
+    const sent = sentLeads(this.checkerHost);
+    if (!sent) throw new Error('control wiring incomplete: the leads as sent');
+    return sent;
+  }
   readonly log: NonNullable<ControlOptions['log']>;
 
   /** The dashboard's engine views: act effects, screen elements and revisits (engine/views.ts). */
   get engineViews(): EngineViews {
     this.views ??= new EngineViews({
       engine: this.engine,
-      store: this.engineMap.store,
+      projectOfScreen: (id) => this.engineMap.snapshotProjectOf(id),
       screenExists: (id) => void this.mapProvider.screen(id),
     });
     return this.views;
@@ -313,7 +316,7 @@ export class Control {
       readBlob: (sha) => (this.blobs.has(sha) ? readFileSync(this.blobs.path(sha)) : null),
       project: (id) => this.store.project(id),
       publicUrl: () => this.config.public_url,
-      report: (f) => this.findingsFlow.engine.report(f),
+      report: (f) => this.findingsFlow.report(f),
     });
     this.findingsFlow = new FindingsPipeline({
       db: this.db,
@@ -326,7 +329,7 @@ export class Control {
       policy: () => this.settings.get().findings,
       filer: this.issueFiler(),
       jobs: new RunsJobQueue({ db: this.db, store: this.store, bus: this.bus, clock: this.clock, tick: () => this.runs.tick() }),
-      engine: opts.verificationEngine ?? engineVerification(this.engine),
+      engine: opts.verificationEngine,
       log: this.log,
     });
     this.findings.flow = this.findingsFlow;
@@ -344,8 +347,7 @@ export class Control {
     this.runMetrics = new RunMetricsStore(this.db, this.clock, this.store, this.mapProvider);
     this.runs.onRunEnded = (id) => this.snapshotRunMetrics(id);
     this.usage.onChange = (what) => this.onUsage(what);
-    this.engineFacts = new EngineFacts(this.db, this.engine, this.clock, this.log);
-    this.engineLeads = new EngineLeads(this.db, this.engine, this.findings, this.clock, this.log, this.store);
+    this.recordForwarder = new RecordForwarder({ store: this.store, engine: this.engine, clock: this.clock, log: this.log });
     this.hub = new AgentHub({
       db: this.db,
       clock: this.clock,
@@ -361,7 +363,7 @@ export class Control {
       helloTimeoutMs: opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS,
       log: this.log,
       reproProgress: (p) => this.pipeline.onProgress(p),
-      facts: this.engineFacts,
+      recordStored: () => this.recordForwarder.kick(),
       outboxSecrets: {
         persist: (type, payload) => (type === 'job.assign' ? stripAssignmentSecrets(payload as JobAssignment) : payload),
         resend: (type, payload) => (type === 'job.assign' ? hydrateAssignmentSecrets(payload as JobAssignment, this.secrets) : payload),
@@ -445,8 +447,8 @@ export class Control {
   private registerCheckerModules(): void {
     registerCheckerModules(this.checkerHost, [
       this.engine,
-      this.engineFacts,
-      this.engineLeads,
+      this.recordForwarder,
+      engineLeadsModule,
       this.engineMap,
       this.mapProvider,
       this.defaultMapProvider,
@@ -456,7 +458,6 @@ export class Control {
       this.hub,
       engineVerificationModule,
       engineInboxModule,
-      engineMapSteeringModule,
       engineViewsModule,
       steeringModule,
       findingsVerificationModule,
@@ -586,15 +587,8 @@ export class Control {
     this.every('agents.heartbeats', heartbeatMs, () => this.hub.checkHeartbeats());
     this.every('hosts.heartbeats', heartbeatMs, () => this.hostHub.checkHeartbeats());
     this.every('hosts.tick', 5_000, () => this.hosts.tick());
-    // Action facts to the engine, in order (engine/facts.ts). Nothing to do while it is disabled.
-    if (this.config.engine.enabled) {
-      this.every('engine.facts', 2_000, () => this.engineFacts.flush());
-      this.every('engine.leads', 10_000, () => this.engineLeads.poll());
-      // Ruleset settings the engine doesn't have yet (engine/ruleset.ts).
-      this.every('engine.ruleset', 10_000, () => this.rulesets.sync());
-      // The engine's map and steering feed, kept current for control's synchronous map reads (engine/map-store.ts).
-      this.every('engine.map', 2_000, () => this.engineMap.sync());
-    }
+    // Ruleset settings the engine doesn't have yet (engine/ruleset.ts): nothing waits while no project has any.
+    this.every('engine.ruleset', 10_000, () => this.rulesets.sync());
     for (const t of this.startTasks ?? []) this.every(t.task, t.ms, t.fn);
     this.startTasks = null;
     this.startFindingsSweep();
@@ -640,9 +634,9 @@ export class Control {
     return { map, memory, provider: new DefaultMapProvider(map, memory, { db: this.db, model: () => this.embedder.model }) };
   }
 
-  /** The engine's map while an enabled engine offers `map`, control's own (`fallback`) otherwise: read on every call (engine/map.ts). */
+  /** The engine's snapshot for a run the engine checks, control's own map (`fallback`) for every other run (engine/map.ts). */
   private engineMapProvider(fallback: MapProvider): EngineMapProvider {
-    return new EngineMapProvider({ db: this.db, clock: this.clock, settings: this.settings, engine: this.engine, fallback, log: this.log });
+    return new EngineMapProvider({ db: this.db, fallback });
   }
 
   /** The screen map, reading screenshots from the blob store. */

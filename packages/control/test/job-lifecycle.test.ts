@@ -190,6 +190,61 @@ describe('rejections', () => {
   });
 });
 
+describe('the note on a job that has not ended', () => {
+  it('a note about waiting for another agent is removed when the job is assigned', () => {
+    const { ctl, agent, start } = setup();
+    agent('agt_a');
+    const run = start();
+    const [j] = ctl.store.jobsOfRun(run.id);
+    ctl.runs.onJobRejected('agt_a', j!.id, 'no browser');
+    expect(ctl.store.job(j!.id).outcome_summary).toMatch(/^rejected by 1 agent: no browser/);
+    agent('agt_b');
+    ctl.runs.tick();
+    expect(ctl.store.job(j!.id)).toMatchObject({ status: 'assigned', agent_id: 'agt_b', outcome_summary: null });
+  });
+
+  it('a job that starts again keeps its note while it runs, and a stop by hand ends with what the agent said only', () => {
+    const { ctl, agent, start } = setup();
+    agent('agt_a');
+    const run = start();
+    const [j] = ctl.store.jobsOfRun(run.id);
+    ctl.runs.onJobAccepted('agt_a', j!.id);
+    ctl.runs.onExecutorLost('agt_a', j!.id, 'host offline');
+    const note = 'lost its agent 1 time: host offline; waiting to start again';
+    expect(ctl.store.job(j!.id)).toMatchObject({ status: 'assigned', agent_id: 'agt_a', outcome_summary: note });
+    ctl.runs.onJobAccepted('agt_a', j!.id);
+    ctl.runs.onJobStatus('agt_a', j!.id, 'running', null);
+    expect(ctl.store.job(j!.id).outcome_summary).toBe(note);
+
+    ctl.runs.stopRun(run.id, 'enough');
+    expect(ctl.store.job(j!.id)).toMatchObject({ status: 'stopping', outcome_summary: note });
+    ctl.runs.onJobStatus('agt_a', j!.id, 'cancelled', 'stopped');
+    expect(ctl.store.job(j!.id)).toMatchObject({ status: 'cancelled', outcome_summary: 'stopped' });
+  });
+
+  it('a job refused and then lost keeps the later note when it is assigned', () => {
+    const { ctl, agent, start } = setup();
+    agent('agt_a');
+    const run = start();
+    const [j] = ctl.store.jobsOfRun(run.id);
+    ctl.runs.onJobRejected('agt_a', j!.id, 'no browser');
+    agent('agt_b');
+    ctl.runs.tick();
+    ctl.runs.onJobRejected('agt_b', j!.id, 'no browser');
+    expect(ctl.store.job(j!.id).outcome_summary).toMatch(/^rejected by 2 agents: no browser/);
+    agent('agt_c');
+    ctl.runs.tick();
+    expect(ctl.store.job(j!.id)).toMatchObject({ status: 'assigned', agent_id: 'agt_c', outcome_summary: null });
+    ctl.runs.onJobAccepted('agt_c', j!.id);
+    ctl.runs.onExecutorLost('agt_c', j!.id, 'host offline');
+    expect(ctl.store.job(j!.id)).toMatchObject({
+      status: 'assigned',
+      agent_id: 'agt_c',
+      outcome_summary: 'lost its agent 1 time: host offline; waiting to start again',
+    });
+  });
+});
+
 describe('repro job deadline', () => {
   it('a repro job that runs past its deadline is stopped, and its end says it timed out', () => {
     const { ctl, clock, sent, agent, start } = setup();

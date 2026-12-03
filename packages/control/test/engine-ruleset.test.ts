@@ -3,13 +3,12 @@
 // didn't take them, and a rule tried on the last run.
 import { RulesetSettings } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { leadFindingId } from '../src/engine/leads.js';
 import { RETRY_MS } from '../src/engine/ruleset.js';
 import { seedFixtures } from '../src/seed.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
-import { engineFixture, FakeEngine, rulesetLead, sampleFact } from './helpers/fake-engine.js';
+import { engineFixture, FakeEngine } from './helpers/fake-engine.js';
 
 const ENGINE_URL = 'http://engine.test:8700';
 const PROJECT = 'prj_taskboard';
@@ -128,8 +127,8 @@ describe('ruleset API', () => {
     engine.rulesets.clear();
     engine.engineVersion = 'fake-2.0.0';
     engine.restart();
-    // The next call to the engine (here the leads poll) finds the restart and agrees again with the new build.
-    await t.ctl.engineLeads.poll();
+    // The next call to the engine (here its rule list) finds the restart and agrees again with the new build.
+    await t.ctl.engine.shippedRules(PROJECT);
     expect(t.ctl.engine.agreed?.engine_version).toBe('fake-2.0.0');
     await t.ctl.rulesets.sync();
     expect(engine.rulesets.get(PROJECT)?.version).toBe(1);
@@ -144,21 +143,24 @@ describe('ruleset API', () => {
     expect(engine.requests).toEqual([]);
   });
 
-  it("per-rule stats count the rule's leads, confirmed and false alarms; noisy at half false alarms or more", async () => {
-    const { engine, t } = await setup();
-    t.ctl.engineFacts.take(sampleFact({ id: 'afc_lead000001' }));
-    for (const n of [1, 2, 3, 4]) engine.raise(rulesetLead(`led_rule000${n}`, 'afc_lead000001'));
-    engine.raise(
-      rulesetLead('led_user0001', 'afc_lead000001', {
-        oracle: { layer: 'ruleset', rule_id: 'u-no-undefined', limit: { value: 0, unit: null } },
-      }),
+  it("per-rule stats count the rule's leads stored before, confirmed and false alarms; noisy at half false alarms or more", async () => {
+    const { t } = await setup();
+    const findings = t.ctl.db.prepare('SELECT id FROM findings WHERE project_id = ? ORDER BY id LIMIT 3').all(PROJECT) as { id: string }[];
+    const at = '2026-11-30T09:00:00.000Z';
+    const lead = t.ctl.db.prepare(
+      `INSERT INTO engine_leads (lead_id, project_id, status, finding_id, lead_json, raised_at, pulled_at, updated_at)
+       VALUES (?, ?, 'at_verification', ?, ?, ?, ?, ?)`,
     );
-    await t.ctl.engineLeads.poll();
-    const setStatus = (lead: string, status: string) =>
-      t.ctl.db.prepare('UPDATE findings SET status = ? WHERE id = ?').run(status, leadFindingId({ id: lead, project_id: PROJECT }));
-    setStatus('led_rule0001', 'confirmed');
-    setStatus('led_rule0002', 'not_reproduced');
-    setStatus('led_rule0003', 'rejected');
+    const stored = (id: string, rule: string, status: string | null, n: number) => {
+      const finding = status ? findings[n]!.id : null;
+      lead.run(id, PROJECT, finding, JSON.stringify({ oracle: { layer: 'ruleset', rule_id: rule } }), at, at, at);
+      if (finding) t.ctl.db.prepare('UPDATE findings SET status = ? WHERE id = ?').run(status, finding);
+    };
+    stored('led_rule0001', 'r-count', 'confirmed', 0);
+    stored('led_rule0002', 'r-count', 'not_reproduced', 1);
+    stored('led_rule0003', 'r-count', 'rejected', 2);
+    stored('led_rule0004', 'r-count', null, 0);
+    stored('led_user0001', 'u-no-undefined', null, 0);
     await t.call('PUT', base, { base_version: 0, ...choices() });
     const r = (await t.call('GET', base)).body;
     const count = r.shipped.find((s: { id: string }) => s.id === 'r-count');

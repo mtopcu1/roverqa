@@ -8,7 +8,6 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
-  type ActionFact,
   AGENT_MESSAGE_TYPES,
   AGENT_WS_PATH,
   AgentMessage,
@@ -75,8 +74,8 @@ export interface HubDeps {
   /** An agent's live progress on a repro job (not durable; the pipeline view keeps the latest per job). */
   reproProgress?: (p: ReproProgress) => void;
   log?: Logger;
-  /** Where action facts go: stored for the engine while it is enabled (engine/facts.ts). Missing: dropped. */
-  facts?: { take(fact: ActionFact): void; recordStored?(): void };
+  /** A record was stored: what waits is offered to its checker now (engine/facts.ts). */
+  recordStored?: () => void;
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
@@ -117,7 +116,7 @@ export class AgentHub implements AgentLink {
       store: d.store,
       now: () => this.now(),
       log: (level, msg, extra) => this.log(level, msg, extra),
-      recordStored: () => d.facts?.recordStored?.(),
+      recordStored: () => d.recordStored?.(),
       atomically: (fn) => d.db.transaction(fn)(),
     });
     this.scope = new AgentScope(d.db, () => d.clock.now().getTime());
@@ -630,12 +629,9 @@ export class AgentHub implements AgentLink {
         map.recordEdgeBroken(msg.payload.edge);
         return;
       case 'action.fact':
-        // Stored for the engine before the ack (engine/facts.ts); dropped while no engine is enabled.
-        this.d.facts?.take(msg.payload.fact);
-        return;
       case 'verify.attempt':
-        // An engine replay's attempt: kept for the engine, stored on the finding (engine/verification.ts).
-        await findings.flow.onVerifyAttempt?.(msg.payload.attempt);
+        // Frames an agent of before the records still sends: acked, and nothing is kept of them. What a checker
+        // learns of a run, it learns from the records below.
         return;
       // The records: stored as sent and handed to their modules (ws/records.ts).
       case 'stream.record':

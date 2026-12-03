@@ -9,7 +9,7 @@
     "packages/control/src/hosts/hosts.ts": 864,
     "packages/control/src/map/engine.ts": 1386,
     "packages/control/src/runs/runs.ts": 854,
-    "packages/control/src/store/row-types.gen.ts": 803,
+    "packages/control/src/store/row-types.gen.ts": 804,
     "packages/dashboard/src/data/fixtures.ts": 1101,
     "packages/host/src/supervisor.ts": 957,
     "packages/shared/src/api.ts": 1270,

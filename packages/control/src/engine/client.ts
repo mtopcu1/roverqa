@@ -1,6 +1,6 @@
 // Control's HTTP client for an optional engine (docs/reference/engine-contract.md). Control is the only caller: agents
-// report to control, and control forwards facts, pulls leads and asks for verification plans here. The engine never
-// calls control back.
+// report to control, and control sends the records, reads what the engine offers and asks its read routes here. The
+// engine never calls control back.
 //
 // Every call:
 // - agrees on a contract version first (POST /hello), and asks again after the engine forgets it, after a call the
@@ -8,66 +8,43 @@
 //   (capabilities) is never older than that,
 // - sends the bearer token that `token_ref` resolves to on control, read on every call so a rotated secret applies at
 //   once (the value is never logged),
-// - is cut off after a timeout (10 s; a round's judging gets `round_timeout_ms`, and an engine with `round_status`
-//   judges in the background while control polls),
+// - is cut off after a timeout (10 s),
 // - is retried with backoff on a network error, a timeout, 429 and 5xx (honouring Retry-After),
 // - goes through a circuit breaker: after a run of failed calls the engine is left alone for a cool-down, then one
 //   call tries it again.
 // An answer that doesn't match the contract is an error, never trusted.
 import {
   ActEffectList,
-  type ActionFact,
-  type CreatePlanRequest,
-  DEFAULT_ENGINE_ROUND_TIMEOUT_MS,
   ElementDetail,
   ElementList,
   ENGINE_API_PREFIX,
   ENGINE_CONTRACT_HEADER,
   ENGINE_CONTRACT_VERSION,
-  ENGINE_MAX_FACTS_PER_BATCH,
   ENGINE_MAX_RECORDS_PER_BATCH,
   ENGINE_ROUTES_V2,
   type EngineCapability,
   EngineError,
-  type EngineFindScreenRequest,
-  EngineFindScreenResponse,
   EngineHealth,
   type EngineHealthComponent,
   type EngineHello,
   EngineHelloResponse,
-  type EngineIdentifyRequest,
-  EngineIdentifyResponse,
-  EngineMapState,
   type EngineProbe,
-  EngineRecorded,
   EngineRuleset,
   type EngineSettings,
-  EngineSteering,
-  type EngineSteeringRequest,
   EngineUsage,
   errorMessage,
-  IngestFactsResponse,
   type IngestRecord,
   IngestRecordsResponse,
-  Lead,
-  LeadPage,
   type Logger,
   negotiateEngineContract,
-  PlanNextStep,
   Revisit,
   RevisitList,
-  type RoundEndedRequest,
-  RoundStatus,
-  type RouteEdgeBroken,
   type RulesetSettings,
   RulesetSettingsAck,
   type RuleTestRequest,
   RuleTestResult,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
   speaksRecords,
-  type VerifyAttempt,
-  VerifyPlan,
-  VerifyReport,
 } from '@roverqa/shared';
 import { z } from 'zod';
 import type { Clock } from '../util/clock.js';
@@ -180,9 +157,6 @@ interface Call<T> {
   timeoutMs?: number;
 }
 
-/** Longest control waits for a round the engine judges in the background, its polls included. */
-export const ENGINE_ROUND_JUDGING_MAX_MS = 30 * 60_000;
-
 /** How often the hello is renewed while the engine keeps answering: a capability it adds shows up within this. */
 export const HELLO_REFRESH_MS = 5 * 60_000;
 
@@ -250,14 +224,6 @@ export class EngineClient {
     return this.helloing;
   }
 
-  /** Sends action facts, at most ENGINE_MAX_FACTS_PER_BATCH. Safe to retry: the engine skips ids it has. */
-  ingestFacts(facts: readonly ActionFact[]): Promise<IngestFactsResponse> {
-    if (!facts.length) return Promise.resolve({ accepted: 0, duplicates: 0 });
-    if (facts.length > ENGINE_MAX_FACTS_PER_BATCH)
-      throw new RangeError(`at most ${ENGINE_MAX_FACTS_PER_BATCH} facts per batch, got ${facts.length}`);
-    return this.call({ method: 'POST', path: '/facts', body: { facts }, response: IngestFactsResponse });
-  }
-
   /**
    * Sends records as they are, at most ENGINE_MAX_RECORDS_PER_BATCH, in the order given. Nothing is checked or
    * changed on the way: what the engine makes of a record is the engine's to say. Safe to retry: the engine skips a
@@ -273,96 +239,10 @@ export class EngineClient {
     return this.call({ method: 'POST', path: recordsPath(), prefix: '', body: { records }, response: IngestRecordsResponse });
   }
 
-  /** One page of a project's leads after `cursor` (null = from the start). */
-  leads(projectId: string, cursor: string | null, limit = 100): Promise<LeadPage> {
-    const q = new URLSearchParams({ project_id: projectId, limit: String(limit) });
-    if (cursor) q.set('cursor', cursor);
-    return this.call({ method: 'GET', path: `/leads?${q}`, response: LeadPage });
-  }
-
-  createPlan(req: CreatePlanRequest): Promise<VerifyPlan> {
-    return this.call({ method: 'POST', path: '/plans', body: req, response: VerifyPlan });
-  }
-
-  recordAttempt(planId: string, attempt: VerifyAttempt): Promise<void> {
-    return this.call({ method: 'POST', path: `/plans/${enc(planId)}/attempts`, body: attempt, response: Ok }).then(() => {});
-  }
-
-  /** How long one round call (or poll) may take: judging reads every attempt's frames. */
-  private roundTimeoutMs(): number {
-    return this.o.settings().round_timeout_ms ?? DEFAULT_ENGINE_ROUND_TIMEOUT_MS;
-  }
-
-  /**
-   * The round ended: what next. An engine with `round_status` may answer `judging` at once; control then polls the
-   * round's status (after the `poll_after_ms` it asks for) until it is judged, at most ENGINE_ROUND_JUDGING_MAX_MS.
-   */
-  async roundEnded(planId: string, req: RoundEndedRequest): Promise<PlanNextStep> {
-    const timeoutMs = this.roundTimeoutMs();
-    const path = `/plans/${enc(planId)}/rounds`;
-    // What the engine offers decides the request: agree on it first.
-    await this.hello();
-    if (!this.serves('round_status')) return this.call({ method: 'POST', path, body: req, response: PlanNextStep, timeoutMs });
-    const until = this.now() + ENGINE_ROUND_JUDGING_MAX_MS;
-    let status = await this.call({ method: 'POST', path, body: { ...req, accept_judging: true }, response: RoundStatus, timeoutMs });
-    while (status.next === 'judging') {
-      if (this.now() + status.poll_after_ms > until)
-        throw new EngineCallError(
-          'timeout',
-          `round ${req.strategy} of plan ${planId}: not judged within ${ENGINE_ROUND_JUDGING_MAX_MS} ms`,
-        );
-      await this.sleep(status.poll_after_ms);
-      status = await this.call({ method: 'GET', path: `${path}/${req.strategy}`, response: RoundStatus, timeoutMs });
-    }
-    return status;
-  }
-
-  report(planId: string): Promise<VerifyReport> {
-    return this.call({ method: 'GET', path: `/plans/${enc(planId)}/report`, response: VerifyReport });
-  }
-
-  // The map, while the engine serves it (docs/reference/engine-contract.md#map-routes).
-
-  /** A project's map: screens, transitions, flows and the start screen (GET /map/snapshot). */
-  mapSnapshot(projectId: string): Promise<EngineMapState> {
-    const q = new URLSearchParams({ project_id: projectId });
-    return this.call({ method: 'GET', path: `/map/snapshot?${q}`, response: EngineMapState });
-  }
-
-  /** Which screen an observation shows. Safe to retry: the engine answers a known observation id the same way. */
-  identify(req: EngineIdentifyRequest): Promise<EngineIdentifyResponse> {
-    return this.call({ method: 'POST', path: '/map/observations', body: req, response: EngineIdentifyResponse });
-  }
-
-  /** Known screens by name or description (POST /map/find-screen). */
-  findScreen(req: EngineFindScreenRequest): Promise<EngineFindScreenResponse> {
-    return this.call({ method: 'POST', path: '/map/find-screen', body: req, response: EngineFindScreenResponse });
-  }
-
-  /** What to try next in a project, ranked (POST /map/steering). */
-  steering(req: EngineSteeringRequest): Promise<EngineSteering> {
-    return this.call({ method: 'POST', path: '/map/steering', body: req, response: EngineSteering });
-  }
-
-  /** A route edge broke on replay. Safe to retry: idempotent by the break's id. */
-  edgeBroken(e: RouteEdgeBroken): Promise<void> {
-    return this.call({ method: 'POST', path: '/map/broken-edges', body: e, response: EngineRecorded }).then(() => {});
-  }
-
-  /** A user filed a warning: the engine marks the lead promoted and returns it. */
-  promoteLead(leadId: string, projectId: string): Promise<Lead> {
-    return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/promote`, body: { project_id: projectId }, response: Lead });
-  }
-
   /** What the engine spent on a project in a window (the `usage` capability): its perception's CPU time. */
   usage(projectId: string, from: string, to: string): Promise<EngineUsage> {
     const q = new URLSearchParams({ project_id: projectId, from, to });
     return this.call({ method: 'GET', path: `/usage?${q}`, response: EngineUsage });
-  }
-
-  /** A user dismissed a warning: the engine marks the lead dismissed, so it is never verified. Safe to repeat. */
-  dismissLead(leadId: string, projectId: string): Promise<Lead> {
-    return this.call({ method: 'POST', path: `/leads/${enc(leadId)}/dismiss`, body: { project_id: projectId }, response: Lead });
   }
 
   // Read views for the dashboard (docs/reference/engine-contract.md#view-routes).
@@ -597,8 +477,6 @@ export class EngineClient {
     return this.o.clock.now().getTime();
   }
 }
-
-const Ok = z.object({ ok: z.literal(true) });
 
 /** The engine didn't answer at all: it may be restarting, or be replaced by another build. */
 function unanswered(err: EngineCallError): boolean {

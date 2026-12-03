@@ -111,7 +111,7 @@ export async function start(checker: Checker, opts: { instances?: number } = {})
   const run = started.body as { id: string; checker: string };
   expect(run.checker).toBe(checker);
 
-  const sent = ctl.engineLeads.sent;
+  const sent = ctl.sentLeads;
   const checks = leadChecks(ctl.checkerHost);
   if (!sent || !checks) throw new Error('control wired no leads as sent');
   return { checker, srv, ctl, engine, logs, agents, run, api, sent, checks, leads: ctl.store.leads };
@@ -131,7 +131,7 @@ export async function pass(w: World): Promise<void> {
 
 /** Resolves when the engine has every record control holds for it. On a built-in run nothing is ever sent. */
 export async function forwarded(w: World): Promise<void> {
-  const records = w.ctl.engineFacts.records;
+  const records = w.ctl.recordForwarder;
   if (!records) throw new Error('control wired no record forwarder');
   // A round that began before the last record was stored may be the one a call joins: ask until nothing waits.
   for (let i = 0; i < 20; i++) if ((await records.flush()).waiting === 0) return;

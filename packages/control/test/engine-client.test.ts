@@ -1,17 +1,13 @@
 // Control's engine client: hello and version negotiation (again after the engine forgets it), the bearer token from
 // token_ref read per call, timeouts, retries with backoff on network errors / 429 / 5xx only, the circuit breaker,
 // and answers checked against the contract. A fake engine served through fetch; no sockets.
-import type { EngineSettings } from '@roverqa/shared';
+import { type EngineSettings, RulesetSettings } from '@roverqa/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
-import {
-  ENGINE_ROUND_JUDGING_MAX_MS,
-  EngineCallError,
-  EngineClient,
-  type EngineClientOptions,
-  HELLO_REFRESH_MS,
-} from '../src/engine/client.js';
+import { EngineCallError, EngineClient, type EngineClientOptions, HELLO_REFRESH_MS } from '../src/engine/client.js';
 import { ManualClock } from '../src/util/clock.js';
-import { FakeEngine, sampleFact } from './helpers/fake-engine.js';
+import { FakeEngine } from './helpers/fake-engine.js';
+
+const SETTINGS = RulesetSettings.parse({ project_id: 'prj_taskboard', version: 1, updated_at: '2026-12-01T10:00:00.000Z' });
 
 let engine: FakeEngine;
 let clock: ManualClock;
@@ -57,13 +53,13 @@ const err = async (p: Promise<unknown>) => {
 describe('engine client: hello and versions', () => {
   it('says hello once, then sends the agreed version and the bearer token on every call, under the base path', async () => {
     const c = client();
-    await c.ingestFacts([sampleFact()]);
-    await c.leads('prj_taskboard', null);
-    expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
-    const [hello, facts] = engine.requests;
+    await c.putRulesetSettings(SETTINGS);
+    await c.shippedRules('prj_taskboard');
+    expect(engine.paths()).toEqual(['POST /hello', 'PUT /ruleset/settings', 'GET /ruleset?project_id=prj_taskboard']);
+    const [hello, put] = engine.requests;
     expect(hello!.body).toEqual({ contract_version: 2, supported_versions: [1, 2], control_version: '9.9.9-test' });
     expect(hello!.headers['x-roverqa-engine-contract']).toBeUndefined();
-    expect(facts!.headers).toMatchObject({ authorization: 'Bearer engine-token-1', 'x-roverqa-engine-contract': '1' });
+    expect(put!.headers).toMatchObject({ authorization: 'Bearer engine-token-1', 'x-roverqa-engine-contract': '1' });
     // Capabilities a newer engine lists are dropped; known ones kept.
     expect(c.agreed).toEqual({
       contract_version: 1,
@@ -85,27 +81,27 @@ describe('engine client: hello and versions', () => {
 
   it('concurrent first calls share one hello', async () => {
     const c = client();
-    await Promise.all([c.leads('prj_a', null), c.leads('prj_b', null), c.leads('prj_c', null)]);
+    await Promise.all([c.shippedRules('prj_a'), c.shippedRules('prj_b'), c.shippedRules('prj_c')]);
     expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
   });
 
   it('agrees again, once, when the engine has forgotten the version (it restarted)', async () => {
     const c = client();
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     engine.restart();
-    await c.leads('prj_a', 'x');
+    await c.shippedRules('prj_a');
     expect(engine.paths()).toEqual([
       'POST /hello',
-      'GET /leads?project_id=prj_a&limit=100',
-      expect.stringMatching(/^GET \/leads/),
+      'GET /ruleset?project_id=prj_a',
+      expect.stringMatching(/^GET \/ruleset/),
       'POST /hello',
-      expect.stringMatching(/^GET \/leads/),
+      expect.stringMatching(/^GET \/ruleset/),
     ]);
   });
 
   it('no common version: no_common_version, and nothing else is sent', async () => {
     engine.versions = [3, 4];
-    const e = await err(client().ingestFacts([sampleFact()]));
+    const e = await err(client().putRulesetSettings(SETTINGS));
     expect(e.code).toBe('no_common_version');
     expect(e.transient).toBe(false);
     expect(engine.paths()).toEqual(['POST /hello']);
@@ -114,16 +110,16 @@ describe('engine client: hello and versions', () => {
   it('an engine that speaks both versions agrees on the new one, and the routes of the old one still serve', async () => {
     engine.versions = [1, 2];
     const c = client();
-    await c.ingestFacts([sampleFact()]);
-    await c.leads('prj_taskboard', null);
+    await c.putRulesetSettings(SETTINGS);
+    await c.shippedRules('prj_taskboard');
     expect(c.agreed?.contract_version).toBe(2);
-    expect(engine.paths()).toEqual(['POST /hello', 'POST /facts', 'GET /leads?project_id=prj_taskboard&limit=100']);
+    expect(engine.paths()).toEqual(['POST /hello', 'PUT /ruleset/settings', 'GET /ruleset?project_id=prj_taskboard']);
     expect(engine.requests[1]!.headers).toMatchObject({ 'x-roverqa-engine-contract': '2' });
   });
 
   it('an engine that lists the new version without the old one is not agreed with, and nothing else is sent', async () => {
     engine.versions = [2];
-    await err(client().ingestFacts([sampleFact()]));
+    await err(client().putRulesetSettings(SETTINGS));
     expect(engine.paths().filter((p) => p !== 'POST /hello')).toEqual([]);
   });
 });
@@ -131,24 +127,24 @@ describe('engine client: hello and versions', () => {
 describe('engine client: token and settings', () => {
   it('disabled or without a token: nothing is sent', async () => {
     tokens = {};
-    expect((await err(client().leads('prj_a', null))).code).toBe('no_token');
+    expect((await err(client().shippedRules('prj_a'))).code).toBe('no_token');
     settings = { enabled: false, url: null, token_ref: null };
-    expect((await err(client().leads('prj_a', null))).code).toBe('disabled');
+    expect((await err(client().shippedRules('prj_a'))).code).toBe('disabled');
     expect(engine.requests).toEqual([]);
   });
 
   it('reads the token on every call: a rotated secret applies without a restart', async () => {
     const c = client();
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     engine.token = 'engine-token-2';
     tokens['env:ROVERQA_ENGINE_TOKEN'] = 'engine-token-2';
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     expect(engine.requests.at(-1)!.headers.authorization).toBe('Bearer engine-token-2');
   });
 
   it('a wrong token is unauthorized, not retried, and never in the error text', async () => {
     tokens['env:ROVERQA_ENGINE_TOKEN'] = 'wrong-token-zzz';
-    const e = await err(client().leads('prj_a', null));
+    const e = await err(client().shippedRules('prj_a'));
     expect(e.code).toBe('unauthorized');
     expect(e.message).not.toContain('wrong-token-zzz');
     expect(engine.requests).toHaveLength(1);
@@ -159,40 +155,40 @@ describe('engine client: timeouts and retries', () => {
   it('retries a network error, a 503 and a 429 with doubling backoff, honouring Retry-After', async () => {
     const c = client();
     await c.hello();
-    engine.failOn = /^\/leads/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = ['network', { status: 503, code: 'unavailable' }];
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     expect(sleeps).toEqual([250, 500]);
     engine.failures = [{ status: 429, code: 'unavailable', retryAfter: 4 }];
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     expect(sleeps).toEqual([250, 500, 4000]);
   });
 
   it('gives up after its attempts with the last error', async () => {
     const c = client();
     await c.hello();
-    engine.failOn = /^\/facts/;
+    engine.failOn = /^\/ruleset\/settings/;
     engine.failures = [{ status: 500 }, { status: 502 }, { status: 500, code: 'internal' }, { status: 500 }];
-    const e = await err(c.ingestFacts([sampleFact()]));
+    const e = await err(c.putRulesetSettings(SETTINGS));
     expect(e).toMatchObject({ code: 'internal', status: 500 });
-    expect(engine.paths().filter((p) => p === 'POST /facts')).toHaveLength(3);
+    expect(engine.paths().filter((p) => p === 'PUT /ruleset/settings')).toHaveLength(3);
   });
 
   it('a 4xx (other than a forgotten version) is not retried', async () => {
     const c = client();
     await c.hello();
-    engine.failOn = /^\/plans/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = [{ status: 409, code: 'conflict' }];
-    expect((await err(c.report('plan-1'))).code).toBe('conflict');
+    expect((await err(c.shippedRules('prj_a'))).code).toBe('conflict');
     expect(sleeps).toEqual([]);
   });
 
   it('a request with no answer is cut off after the timeout', async () => {
     const c = client({ timeoutMs: 20, attempts: 1 });
     await c.hello();
-    engine.failOn = /^\/leads/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = ['hang'];
-    const e = await err(c.leads('prj_a', null));
+    const e = await err(c.shippedRules('prj_a'));
     expect(e.code).toBe('timeout');
     expect(e.transient).toBe(true);
   });
@@ -200,14 +196,9 @@ describe('engine client: timeouts and retries', () => {
   it('an answer that is not the contract is bad_response, not trusted', async () => {
     const c = client();
     await c.hello();
-    engine.failOn = /^\/leads/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = ['garbage'];
-    expect((await err(c.leads('prj_a', null))).code).toBe('bad_response');
-  });
-
-  it('refuses more than one batch of facts in a call', async () => {
-    const facts = Array.from({ length: 501 }, (_, i) => sampleFact({ id: `afc_bulk${String(i).padStart(5, '0')}` }));
-    expect(() => client().ingestFacts(facts)).toThrow(RangeError);
+    expect((await err(c.shippedRules('prj_a'))).code).toBe('bad_response');
   });
 });
 
@@ -215,24 +206,24 @@ describe('engine client: circuit breaker', () => {
   it('opens after repeated failed calls, sends nothing while open, tries once after the cool-down, closes on success', async () => {
     const c = client({ attempts: 1, breakerThreshold: 3, breakerCooldownMs: 30_000 });
     await c.hello();
-    engine.failOn = /^\/leads/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = ['network', 'network', 'network'];
-    for (let i = 0; i < 3; i++) await err(c.leads('prj_a', null));
+    for (let i = 0; i < 3; i++) await err(c.shippedRules('prj_a'));
     expect(c.breaker()).toBe('open');
     expect(logs).toContain('engine circuit open');
     const sent = engine.requests.length;
-    const open = await err(c.leads('prj_a', null));
+    const open = await err(c.shippedRules('prj_a'));
     expect(open.code).toBe('circuit_open');
     expect(engine.requests.length).toBe(sent);
 
     clock.advance(30_000);
     expect(c.breaker()).toBe('half_open');
     engine.failures = ['network'];
-    await err(c.leads('prj_a', null));
+    await err(c.shippedRules('prj_a'));
     expect(c.breaker()).toBe('open');
 
     clock.advance(30_000);
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     expect(c.breaker()).toBe('closed');
     expect(logs).toContain('engine answers again: circuit closed');
   });
@@ -240,13 +231,13 @@ describe('engine client: circuit breaker', () => {
   it('a 4xx answer does not count towards the breaker', async () => {
     const c = client({ attempts: 1, breakerThreshold: 2 });
     await c.hello();
-    engine.failOn = /^\/plans/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = [
       { status: 404, code: 'not_found' },
       { status: 404, code: 'not_found' },
       { status: 404, code: 'not_found' },
     ];
-    for (let i = 0; i < 3; i++) await err(c.report('plan-x'));
+    for (let i = 0; i < 3; i++) await err(c.shippedRules('prj_a'));
     expect(c.breaker()).toBe('closed');
   });
 });
@@ -269,9 +260,9 @@ describe('engine client: check (the health probe)', () => {
   it('goes past an open breaker, and an answer closes it', async () => {
     const c = client({ attempts: 1, breakerThreshold: 1 });
     await c.hello();
-    engine.failOn = /^\/leads/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = ['network'];
-    await err(c.leads('prj_a', null));
+    await err(c.shippedRules('prj_a'));
     expect(c.breaker()).toBe('open');
     expect((await c.check()).reachable).toBe(true);
     expect(c.breaker()).toBe('closed');
@@ -289,18 +280,18 @@ describe('engine client: renewing the hello', () => {
   it('asks again every HELLO_REFRESH_MS, so a capability the engine adds shows up without a restart', async () => {
     engine.capabilities = ['action_facts', 'leads'];
     const c = client();
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     expect(c.serves('map')).toBe(false);
 
     engine.capabilities = ['action_facts', 'leads', 'map'];
     clock.advance(HELLO_REFRESH_MS - 1);
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
     expect(c.serves('map')).toBe(false);
 
     clock.advance(1);
     expect(c.agreed).toBeNull();
-    await c.leads('prj_a', null);
+    await c.shippedRules('prj_a');
     expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(2);
     expect(c.serves('map')).toBe(true);
     expect(logs).toContain('engine contract changed');
@@ -318,17 +309,12 @@ describe('engine client: renewing the hello', () => {
   it('says hello again after a call the engine did not answer (a restart may bring another build)', async () => {
     const c = client({ attempts: 1 });
     await c.hello();
-    engine.failOn = /^\/leads/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = ['network'];
-    await err(c.leads('prj_a', null));
+    await err(c.shippedRules('prj_a'));
     engine.capabilities = ['action_facts', 'leads', 'warning_dismiss'];
-    await c.leads('prj_a', null);
-    expect(engine.paths()).toEqual([
-      'POST /hello',
-      'GET /leads?project_id=prj_a&limit=100',
-      'POST /hello',
-      'GET /leads?project_id=prj_a&limit=100',
-    ]);
+    await c.shippedRules('prj_a');
+    expect(engine.paths()).toEqual(['POST /hello', 'GET /ruleset?project_id=prj_a', 'POST /hello', 'GET /ruleset?project_id=prj_a']);
     expect(c.serves('warning_dismiss')).toBe(true);
     expect(c.serves('map')).toBe(false);
   });
@@ -336,10 +322,10 @@ describe('engine client: renewing the hello', () => {
   it('an error answer is not a reconnect: no hello before the next call', async () => {
     const c = client({ attempts: 1 });
     await c.hello();
-    engine.failOn = /^\/plans/;
+    engine.failOn = /^\/ruleset/;
     engine.failures = [{ status: 503, code: 'unavailable' }];
-    await err(c.report('plan-x'));
-    await c.leads('prj_a', null);
+    await err(c.shippedRules('prj_a'));
+    await c.shippedRules('prj_a');
     expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
   });
 
@@ -361,56 +347,5 @@ describe('engine client: renewing the hello', () => {
     clock.advance(HELLO_REFRESH_MS);
     const r = await c.check();
     expect(r.capabilities).toEqual(['action_facts', 'leads', 'warning_dismiss']);
-  });
-});
-
-describe('engine client: judging a round', () => {
-  const round = { strategy: 0, job_id: 'job_round0001', job_end: 'completed' as const, ended_at: '2026-12-01T10:00:00.000Z' };
-  beforeEach(() => {
-    engine.plans.set('plan-1', { req: {} as never, plan: { id: 'plan-1' } as never, attempts: [], rounds: [] });
-    engine.nextFor = () => ({ next: 'run_strategy', strategy: 1 });
-  });
-
-  it('an engine with round_status judges in the background: control polls the status after the wait it asks for', async () => {
-    engine.capabilities = [...engine.capabilities, 'round_status'];
-    engine.judgingPolls = 3;
-    engine.pollAfterMs = 1_500;
-    const next = await client().roundEnded('plan-1', round);
-    expect(next).toEqual({ next: 'run_strategy', strategy: 1 });
-    expect(engine.plans.get('plan-1')!.rounds[0]).toMatchObject({ accept_judging: true });
-    expect(engine.paths().filter((p) => p.includes('/rounds'))).toEqual([
-      'POST /plans/plan-1/rounds',
-      'GET /plans/plan-1/rounds/0',
-      'GET /plans/plan-1/rounds/0',
-      'GET /plans/plan-1/rounds/0',
-    ]);
-    expect(sleeps).toEqual([1_500, 1_500, 1_500]);
-  });
-
-  it('an older engine is never sent accept_judging and answers the round itself', async () => {
-    engine.judgingPolls = 3;
-    expect(await client().roundEnded('plan-1', round)).toEqual({ next: 'run_strategy', strategy: 1 });
-    expect(engine.plans.get('plan-1')!.rounds[0]!.accept_judging).toBeUndefined();
-  });
-
-  it('a round slower than the other calls gets round_timeout_ms instead of the client timeout', async () => {
-    settings = { ...settings, round_timeout_ms: 10_000 };
-    const c = client({ timeoutMs: 20, attempts: 1 });
-    await c.hello();
-    engine.failOn = /\/rounds/;
-    engine.slowMs = 60;
-    expect(await c.roundEnded('plan-1', round)).toEqual({ next: 'run_strategy', strategy: 1 });
-    // Any other call still has the client timeout.
-    engine.failOn = /^\/leads/;
-    expect((await err(c.leads('prj_a', null))).code).toBe('timeout');
-  });
-
-  it('a round still judging after ENGINE_ROUND_JUDGING_MAX_MS is a timeout', async () => {
-    engine.capabilities = [...engine.capabilities, 'round_status'];
-    engine.judgingPolls = 1_000;
-    engine.pollAfterMs = 60_000;
-    const e = await err(client().roundEnded('plan-1', round));
-    expect(e.code).toBe('timeout');
-    expect(sleeps.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(ENGINE_ROUND_JUDGING_MAX_MS);
   });
 });

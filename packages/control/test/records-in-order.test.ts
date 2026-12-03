@@ -64,7 +64,7 @@ async function holdJob(s: Srv) {
 }
 
 function forwarder(s: Srv): RecordForwarder {
-  const f = s.control.engineFacts.records;
+  const f = s.control.recordForwarder;
   if (!f) throw new Error('control wired no record forwarder');
   return f;
 }
@@ -375,7 +375,8 @@ describe('the record forwarder', () => {
       enabled: true,
       refuse: null as ((batch: readonly IngestRecord[]) => EngineCallError | null) | null,
       ingestRecords(batch: readonly IngestRecord[]) {
-        const no = engine.refuse?.(batch) ?? null;
+        // A switched-off engine: the client sends nothing and says so.
+        const no = engine.enabled ? (engine.refuse?.(batch) ?? null) : new EngineCallError('disabled', 'the engine is disabled');
         if (no) return Promise.reject(no);
         taken.push([...batch]);
         return Promise.resolve({

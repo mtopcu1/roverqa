@@ -39,7 +39,7 @@ async function running(engine: FakeRecordEngine, withStep = true) {
   expect(res.status).toBe(201);
   const run = (await res.json()) as { id: string };
   const ctl = s.control;
-  const sent = ctl.engineLeads.sent;
+  const sent = ctl.sentLeads;
   const checks = leadChecks(ctl.checkerHost);
   if (!sent || !checks) throw new Error('control wired no leads as sent');
   const job = ctl.store.jobsOfRun(run.id)[0];

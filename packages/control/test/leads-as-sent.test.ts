@@ -45,7 +45,7 @@ async function running(engine: FakeRecordEngine) {
   expect(res.status).toBe(201);
   const run = (await res.json()) as { id: string; checker: string };
   expect(run.checker).toBe('engine');
-  const sent = s.control.engineLeads.sent;
+  const sent = s.control.sentLeads;
   const checks = leadChecks(s.control.checkerHost);
   if (!sent || !checks) throw new Error('control wired no leads as sent');
   return { s, ctl: s.control, run, logs, sent, checks, store: s.control.store.leads };
@@ -222,6 +222,23 @@ describe('leads enter the one inbox as sent', () => {
     await settle(c);
     expect(item(c, 'lead:known')).toMatchObject({ run_id: c.run.id, job_id: jobId, checker: 'engine' });
     expect(item(c, 'lead:elsewhere')).toMatchObject({ run_id: null, job_id: null });
+  });
+
+  it('the sidebar counts the keys, as sent, that still have an open lead', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const held = { type: 'held', reason: 'confidence under the limit of the expectation' };
+    serve(engine, { id: 'lead:a1', key: 'k:a', gate: held });
+    serve(engine, { id: 'lead:a2', key: 'k:a', gate: held });
+    serve(engine, { id: 'lead:b1', key: 'k:b', gate: held });
+    await settle(c);
+    const counts = async () => {
+      const res = await fetch(`${c.s.url}/api/v1/projects/${PROJECT}/nav-counts`, { headers: { authorization: `Bearer ${c.s.apiToken}` } });
+      return ((await res.json()) as { leads_new: number }).leads_new;
+    };
+    expect(await counts()).toBe(2);
+    c.store.setStatus(PROJECT, 'lead:b1', 'dismissed', 'not a problem', c.ctl.clock.now().toISOString());
+    expect(await counts()).toBe(1);
   });
 });
 
@@ -555,7 +572,7 @@ describe('the check of a lead', () => {
     expect(verifyCalls(engine)).toEqual([verifyOf(l.id)]);
     expect(c.store.checksOf(PROJECT, l.id)[0]).toMatchObject({ state: 'running', waiting: { reason: 'evidence_missing' } });
     // Delivered: now the checker is asked what to replay next.
-    await c.ctl.engineFacts.records?.flush();
+    await c.ctl.recordForwarder.flush();
     await c.checks.advance();
     expect(verifyCalls(engine)).toEqual([verifyOf(l.id), verifyOf(l.id)]);
   });
@@ -602,7 +619,7 @@ describe('the check of a lead', () => {
     await c.checks.advance();
     await c.checks.advance();
     expect(c.store.checksOf(PROJECT, l.id)[0]).toMatchObject({ state: 'running', waiting: { reason: 'evidence_missing' } });
-    await c.ctl.engineFacts.records?.flush();
+    await c.ctl.recordForwarder.flush();
     const judged = verdict('reproduced', ['violated', 'violated']);
     engine.verdicts.set(`plan:${l.id}`, { known: true, value: { ...judged, lead_id: l.id }, confidence: 1, source: 'judge' });
     await c.checks.advance();
