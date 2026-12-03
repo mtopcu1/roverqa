@@ -14,6 +14,7 @@
 import { SentLeads } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fixtures } from '../helpers/env.js';
+import { frame, streamOf } from '../helpers/records.js';
 import {
   attempted,
   beginSession,
@@ -242,6 +243,45 @@ describe.each(CHECKERS)(
       expect(thrown.map((r) => r.stream)).toEqual([s.stream]);
       for (const id of [s.leadId, s.heldId]) expect(inboxItem(w, id)).toMatchObject(CLOSED);
       expect(w.leads.checksOf(PROJECT, s.leadId).map((c) => c.state)).toEqual(['stopped']);
+      expect(protocolErrors(w)).toEqual([]);
+    });
+  },
+);
+
+describe.each(CHECKERS)(
+  'a job whose tries on two app instances both started on a screen the project does not know, with the %s checker',
+  (checker) => {
+    it('class: when the job ends, what it sent from each of the two instances is thrown away, not only from the first', async () => {
+      const s = await recorded(checker);
+      const { w } = s;
+      await pass(w);
+      if (!s.explorer.agentId) throw new Error('the explorer has no id');
+      w.ctl.runs.onExecutorLost(s.explorer.agentId, s.assign.job.id, 'its host went offline');
+      await takeJob(s.explorer);
+      const second = await connect(w, 'second');
+      const again = await takeJob(second);
+      expect(again).toMatchObject({ job: { id: s.assign.job.id }, app: { instance_id: 'app-2' } });
+      await beginSession(w, second, again);
+      // The second try starts on another screen than the first, so it is no sign that the app itself changed.
+      const other = streamOf();
+      const input = other.input(0, {
+        frames: { before: frame(40), after: frame(41) },
+        environment: { viewport: { w: 1280, h: 720 }, app_instance: 'app-2' },
+      });
+      await sendRecords(w, second, again.job.id, [input]);
+
+      const unrecognised = { known: true as const, value: 'unrecognised' as const, confidence: 0.8, source: 'ingest' };
+      for (const stream of [s.stream, other.stream]) w.ctl.store.records.setStartScreen(stream, unrecognised);
+      await endJob(w, second, again.job.id);
+      await pass(w);
+      const failures = w.ctl.db.prepare('SELECT stream, closed_at FROM app_health_failures ORDER BY n').all() as {
+        stream: string;
+        closed_at: string | null;
+      }[];
+      expect(failures).toEqual([s.stream, other.stream].map((stream) => ({ stream, closed_at: expect.any(String) })));
+      const thrown = w.ctl.db.prepare('SELECT stream FROM discarded_streams').all() as { stream: string }[];
+      expect(thrown.map((r) => r.stream).sort()).toEqual([s.stream, other.stream].sort());
+      for (const id of [s.leadId, s.heldId]) expect(inboxItem(w, id)).toMatchObject(CLOSED);
       expect(protocolErrors(w)).toEqual([]);
     });
   },

@@ -213,17 +213,24 @@ export class InstanceHealth {
     return this.d.db.transaction((): AppHealthDecision | null => {
       // A stop is nobody's start check: only a failure found before it (review) is acted on.
       if (status !== 'cancelled') this.judgeStreams(job);
-      let open = this.rows(job.id).find((r) => r.accepted === 0 && r.closed_at === null);
-      if (!open && status === 'blocked' && infra?.service === 'app') open = this.agentFailure(job, infra);
+      // Every failure nobody acted on yet is acted on now: a job that moved may have one for each instance it was on.
+      const opens = this.rows(job.id).filter((r) => r.accepted === 0 && r.closed_at === null);
+      if (!opens.length && status === 'blocked' && infra?.service === 'app') opens.push(this.agentFailure(job, infra));
+      // The job is taken off for the failure of the instance it is on, when that is one of them.
+      const open = opens.find((r) => r.app_instance === appHealthKey(job)) ?? opens[0];
       if (!open) return null;
       const at = this.now();
-      this.d.db.prepare('UPDATE app_health_failures SET closed_at = ? WHERE job_id = ? AND n = ?').run(at, job.id, open.n);
-      this.discard(job, open.app_instance, at);
+      for (const r of opens) {
+        this.d.db.prepare('UPDATE app_health_failures SET closed_at = ? WHERE job_id = ? AND n = ?').run(at, job.id, r.n);
+        this.discard(job, r.app_instance, at);
+      }
       // A run being stopped starts nothing again.
       if (job.run_id && this.d.store.run(job.run_id).status === 'stopping') return null;
       const words = CHECK_WORDS[checkOf(open.check_kind)];
       const failures = this.rows(job.id).filter((r) => r.accepted === 0).length;
-      const instance = job.app_instance ? `app instance ${job.app_instance.id}` : 'the app';
+      // The instance that failed, which is not the job's own when the answer is about a try before it moved.
+      const named = /^instance:.*:([^:]+)$/.exec(open.app_instance)?.[1];
+      const instance = named ? `app instance ${named}` : 'the app';
       if (failures - 1 < this.limit() && !this.runBlocked(job)) {
         this.d.log?.('warn', 'an app instance failed a check: its job starts again on a fresh instance', {
           job_id: job.id,
