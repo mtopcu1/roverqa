@@ -12,6 +12,7 @@ import {
   AGENT_MESSAGE_TYPES,
   AGENT_WS_PATH,
   AgentMessage,
+  ASSIGNMENT_REQUEST_FRAME,
   CloseCode,
   ControlMessage,
   DURABLE_AGENT_MESSAGES,
@@ -20,6 +21,7 @@ import {
   type LogLevel,
   MISSED_HEARTBEATS_OFFLINE,
   PROTOCOL_VERSION,
+  RECORD_AGENT_FRAMES,
   type ReproProgress,
   RPC_METHODS,
   type RpcError,
@@ -32,6 +34,7 @@ import { type WebSocket, WebSocketServer } from 'ws';
 import type { ZodError, z } from 'zod';
 import type { Auth } from '../auth.js';
 import type { BlobStore } from '../blobs.js';
+import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import type { EventBus } from '../events.js';
 import type { Findings } from '../findings/findings.js';
@@ -43,6 +46,7 @@ import type { Usage } from '../usage/usage.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
+import { agentFrames, RecordFrames } from './records.js';
 import { dispatchRpc, type RpcHandlers, rpcHandlers } from './rpc.js';
 import { AgentScope } from './scope.js';
 import { closeConn, errorText, markClosed, type TransportConn, upgradeAt } from './transport.js';
@@ -72,7 +76,7 @@ export interface HubDeps {
   reproProgress?: (p: ReproProgress) => void;
   log?: Logger;
   /** Where action facts go: stored for the engine while it is enabled (engine/facts.ts). Missing: dropped. */
-  facts?: { take(fact: ActionFact): void };
+  facts?: { take(fact: ActionFact): void; recordStored?(): void };
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
@@ -85,7 +89,9 @@ interface Conn extends TransportConn {
   lostJobBeats?: number;
 }
 
-const DURABLE = new Set<string>(DURABLE_AGENT_MESSAGES);
+/** The durable frames this control takes: the ones of protocol 1 and the record frames (ws/records.ts). */
+const TAKEN_DURABLE = [...DURABLE_AGENT_MESSAGES, ...RECORD_AGENT_FRAMES] as const;
+const DURABLE = new Set<string>(TAKEN_DURABLE);
 const KNOWN = new Set<string>(AGENT_MESSAGE_TYPES);
 /**
  * An agent that reports idle (no job) this many heartbeats in a row while control has a started job on it lost that
@@ -103,12 +109,31 @@ export class AgentHub implements AgentLink {
   private shuttingDown = false;
   private scope: AgentScope;
   private readonly rpcHandlers: RpcHandlers;
+  private readonly records: RecordFrames;
 
   constructor(private d: HubDeps) {
     d.runs.link = this;
+    this.records = new RecordFrames({
+      store: d.store,
+      now: () => this.now(),
+      log: (level, msg, extra) => this.log(level, msg, extra),
+      recordStored: () => d.facts?.recordStored?.(),
+    });
     this.scope = new AgentScope(d.db, () => d.clock.now().getTime());
     this.rpcHandlers = rpcHandlers(d);
     this.markAllOffline();
+  }
+
+  /**
+   * Control's wiring hook (checker/host.ts): the record frames go to the handlers the modules of this control add,
+   * and a job that belongs to no run gets the checker of the lead it replays.
+   */
+  register(host: Pick<CheckerHost, 'checkers'>): void {
+    this.records.frames = agentFrames(host);
+    this.records.checkerOfJob = (jobId) => {
+      const checker = host.checkers.forJob(jobId).checker;
+      return checker.known ? checker.value : null;
+    };
   }
 
   /**
@@ -269,7 +294,24 @@ export class AgentHub implements AgentLink {
         this.d.reproProgress?.(p);
         return;
       }
+      case 'assignment.request':
+        return this.onAssignmentRequest(c, c.agentId, msg.payload);
     }
+  }
+
+  /**
+   * Not durable, so nothing to ack. The answer is always an offer under the same request id: with the assignment the
+   * steering module opened, or without one (the agent explores by itself). A job that isn't this agent's gets none.
+   */
+  private async onAssignmentRequest(c: Conn, agentId: string, p: { request_id: string; job_id: string }): Promise<void> {
+    let assignment: Awaited<ReturnType<RecordFrames['assignmentRequest']>>;
+    try {
+      this.scope.job(agentId, p.job_id);
+      assignment = await this.records.assignmentRequest(agentId, p.job_id);
+    } catch (e) {
+      this.log('warn', 'no assignment for an agent request', { agent_id: agentId, job_id: p.job_id, error: errorText(e) });
+    }
+    this.send(c, 'assignment.offer', { request_id: p.request_id, job_id: p.job_id, ...(assignment ? { assignment } : {}) });
   }
 
   private onHello(c: Conn, msg: Extract<AgentMsg, { type: 'hello' }>): void {
@@ -340,7 +382,7 @@ export class AgentHub implements AgentLink {
       last_agent_seq: row.last_agent_seq,
       server_time: now,
       // The agent sends a frame added after protocol 1 (OPTIONAL_AGENT_FRAMES) only when it is listed here.
-      accepted_frames: [...DURABLE_AGENT_MESSAGES],
+      accepted_frames: [...TAKEN_DURABLE, ASSIGNMENT_REQUEST_FRAME],
     });
     // Resume: everything the agent hasn't processed yet, in order.
     this.markAcked(agentId, h.resume.last_control_seq);
@@ -589,6 +631,15 @@ export class AgentHub implements AgentLink {
         // An engine replay's attempt: kept for the engine, stored on the finding (engine/verification.ts).
         await findings.flow.onVerifyAttempt?.(msg.payload.attempt);
         return;
+      // The records: stored as sent and handed to their modules (ws/records.ts).
+      case 'stream.record':
+        return this.records.record(agentId, msg.payload.job_id, msg.payload.record);
+      case 'assignment.result':
+        return this.records.assignmentResult(agentId, msg.payload.job_id, msg.payload.result);
+      case 'app.health':
+        return this.records.appHealth(agentId, msg.payload.job_id, msg.payload.health);
+      case 'job.outcome':
+        return this.records.jobOutcome(agentId, msg.payload.job_id, msg.payload.outcome);
     }
   }
 

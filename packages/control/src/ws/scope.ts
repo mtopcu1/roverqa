@@ -163,6 +163,16 @@ export class AgentScope {
       case 'verify.attempt':
         this.job(agentId, msg.payload.attempt.job_id);
         return;
+      case 'stream.record':
+      case 'assignment.result':
+      case 'job.outcome':
+        this.job(agentId, msg.payload.job_id);
+        return;
+      case 'app.health':
+        this.job(agentId, msg.payload.job_id);
+        // A host's check comes from the host. An agent speaks for its own checks only.
+        if (msg.payload.health.reporter !== 'agent') throw refuse(`a health check reported by ${msg.payload.health.reporter}`);
+        return;
       case 'route.edge_broken': {
         const e = msg.payload.edge;
         this.jobWith(agentId, e.job_id, e.project_id);
