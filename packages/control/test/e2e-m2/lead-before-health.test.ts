@@ -6,6 +6,8 @@
 //   a verdict and the replay nobody has taken is cancelled;
 // - the lead already has a verdict that confirmed it: it is closed all the same, and the verdict stays on its check;
 // - the lead is read from the checker only after the health verdict landed: it is stored closed and never checked.
+// - the engine takes the records of a try only after its job moved to a fresh instance: they go out with the health of
+//   the instance they were made on, never with that of the instance the job has now.
 // The usual order (the health verdict first) is in unhealthy-instance.test.ts.
 import { SentLeads } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -158,6 +160,47 @@ describe('a lead the checker still sends after the health verdict of its app ins
     await pass(w);
     expect(inbox(w).map((l) => l.status)).toEqual(['closed', 'closed']);
     expect(w.leads.checksOf(PROJECT, s.leadId)).toEqual([]);
+    expect(protocolErrors(w)).toEqual([]);
+  });
+});
+
+describe('the records of a try that the engine takes only after the job moved to a fresh instance', () => {
+  it('class: they are sent with the health of the instance they were made on, and raise nothing', async () => {
+    const w = await start('engine', { instances: 2 });
+    const explorer = await connect(w, 'explorer');
+    const first = await takeJob(explorer);
+    expect(first.app?.instance_id).toBe('app-1');
+    // The engine does not answer while the first try records, finds its instance blank and ends blocked for it.
+    w.engine.down = true;
+    await beginSession(w, explorer, first);
+    const seen = discovered(first);
+    await sendRecords(w, explorer, first.job.id, seen.records);
+    // Control tried and gave up for now: the records are kept, and are offered again later. Every round that began
+    // while they came in is over, so no request made before the check of the instance is still on its way.
+    for (let i = 0; i < 3; i++) expect((await w.ctl.engineFacts.records?.flush())?.stopped).toEqual(expect.any(String));
+    await reportsBlankStart(w, explorer, first);
+    await endsBlockedByApp(w, explorer, first);
+    // The job is on the fresh instance, which nobody has checked, when the engine answers again.
+    const second = await takeJob(explorer);
+    expect(second.job.id).toBe(first.job.id);
+    expect(second.app?.instance_id).toBe('app-2');
+    expect(w.engine.records).toEqual([]);
+    w.engine.down = false;
+    await forwarded(w);
+
+    const sent = w.engine.records.filter((r) => r.job_id === first.job.id);
+    expect(sent.map((r) => r.record)).toEqual(seen.records);
+    for (const r of sent)
+      expect(r.app_health).toMatchObject({
+        app_instance: 'app-1',
+        check: 'start_screen',
+        reporter: 'agent',
+        result: { known: true, value: 'unhealthy' },
+      });
+    // So the engine raises nothing from them, and control holds no lead.
+    expect(engineRaises(w)).toEqual([]);
+    await pass(w);
+    expect(inbox(w)).toEqual([]);
     expect(protocolErrors(w)).toEqual([]);
   });
 });

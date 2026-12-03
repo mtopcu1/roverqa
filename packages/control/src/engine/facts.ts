@@ -13,10 +13,12 @@ import {
   ActionFact,
   type AppHealth,
   AppInstanceId,
+  appInstances,
   ENGINE_MAX_FACTS_PER_BATCH,
   ENGINE_MAX_RECORDS_PER_BATCH,
   errorMessage,
   type IngestRecord,
+  type Job,
   JobId,
   type Logger,
   unknown,
@@ -247,7 +249,7 @@ export interface ForwardResult {
 }
 
 export interface RecordForwarderDeps {
-  store: Pick<RawStore, 'records' | 'appHealth' | 'job'>;
+  store: Pick<RawStore, 'records' | 'appHealth' | 'job' | 'project'>;
   engine: Pick<EngineClient, 'enabled' | 'ingestRecords'>;
   clock: Clock;
   log?: Logger;
@@ -363,7 +365,8 @@ export class RecordForwarder {
     const records = this.d.store.records;
     // The app instance of a stream does not change: its first input names it. A job without one is its own instance.
     const job = this.d.store.job(stream.job_id);
-    const app = { key: appHealthKey(job), name: instanceOf(records, stream.stream) ?? job.app_instance?.id ?? stream.job_id };
+    const named = instanceOf(records, stream.stream);
+    const app = { key: this.healthKey(job, named), name: named ?? job.app_instance?.id ?? stream.job_id };
     for (;;) {
       const batch = records.pending(stream.stream, ENGINE_MAX_RECORDS_PER_BATCH);
       const last = batch.at(-1);
@@ -383,6 +386,18 @@ export class RecordForwarder {
         return why;
       }
     }
+  }
+
+  /**
+   * Where the checks of the instance a stream was made on are kept. A job that started again is on another instance
+   * by the time the records of its earlier try go out: they are sent with the checks of the instance they were made
+   * on, never with those of the instance the job has now. A stream that names none of the project's instances (no
+   * input yet, or an app the agent started itself) has the checks of its job.
+   */
+  private healthKey(job: Job, named: string | null): string {
+    const target = this.d.store.project(job.project_id).target;
+    const own = named !== null && target.app_mode !== 'inside_agent' && appInstances(target).some((i) => i.id === named);
+    return own ? appHealthKey({ id: job.id, project_id: job.project_id, app_instance: { id: named } }) : appHealthKey(job);
   }
 
   /** The batch as the engine gets it: each record as stored, with whose it is and the health of its app instance. */

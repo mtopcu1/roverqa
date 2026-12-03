@@ -389,7 +389,12 @@ describe('the record forwarder', () => {
     };
     const owner = (jobId: string, checker: 'engine' | 'builtin') => ({ project_id: PROJECT, run_id: null, job_id: jobId, checker });
     const f = new RecordForwarder({
-      store: { records: store.records, appHealth: store.appHealth, job: () => ({ app_instance: null }) as never },
+      store: {
+        records: store.records,
+        appHealth: store.appHealth,
+        job: () => ({ app_instance: null }) as never,
+        project: () => ({ target: { app_mode: 'inside_agent' } }) as never,
+      },
       engine,
       clock: t.ctl.clock,
     });
