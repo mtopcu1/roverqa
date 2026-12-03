@@ -15,9 +15,7 @@ import {
   type CreatePlanRequest,
   DEFAULT_VIEWPORT,
   errorMessage,
-  FINDING_VERIFICATION_STATES,
   type Finding,
-  type FindingVerification,
   isTerminalJobStatus,
   type Job,
   type JobStatus,
@@ -38,7 +36,6 @@ import {
 } from '@roverqa/shared';
 import type { CheckerOf } from '../checker/checkers.js';
 import type { CheckerHost } from '../checker/host.js';
-import type { Db } from '../db/migrate.js';
 import { clearPendingVerdict, pendingVerdict, setPendingVerdict, type Verdict } from '../findings/pending-verdict.js';
 import {
   layeredVerification,
@@ -440,41 +437,7 @@ export class EngineVerification implements VerificationEngine {
   }
 }
 
-/**
- * A finding's verification by the engine as the API shows it (getFindingVerification): the stored state, the plan's
- * strategies and the report. A decided verification whose report control didn't keep (or can't read any more) is read
- * from the engine with `fetchReport`; when that fails too the view says so in `error` and has no report.
- */
-export async function findingVerificationView(
-  db: Db,
-  findingId: string,
-  fetchReport?: (planId: string) => Promise<VerifyReport>,
-): Promise<FindingVerification> {
-  const r = one<Row>(db, 'SELECT * FROM engine_verifications WHERE finding_id = ?', findingId);
-  const base = { finding_id: findingId, plan_id: null, strategies: [], report: null, error: null };
-  if (!r) return { ...base, state: 'none', updated_at: null };
-  const state = FINDING_VERIFICATION_STATES.find((s) => s === r.state && s !== 'none') ?? 'failed';
-  const plan = r.plan_json ? VerifyPlan.safeParse(JSON.parse(r.plan_json)) : null;
-  const stored = r.report_json ? VerifyReport.safeParse(JSON.parse(r.report_json)) : null;
-  let report = stored?.success ? stored.data : null;
-  let error = r.error;
-  if (!report && state === 'done' && r.plan_id && fetchReport) {
-    try {
-      report = await fetchReport(r.plan_id);
-    } catch (e) {
-      error = `the engine's report could not be read: ${errorMessage(e)}`;
-    }
-  }
-  return {
-    ...base,
-    state,
-    plan_id: r.plan_id,
-    strategies: plan?.success ? plan.data.strategies : [],
-    report,
-    error,
-    updated_at: r.updated_at,
-  };
-}
+export { findingVerificationView } from './verify-views.js';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Leads as sent: the check of a lead
@@ -489,6 +452,9 @@ export async function findingVerificationView(
 
 export const LEAD_CHECKS_EVERY_MS = 5_000;
 
+/** How the reason of a check that stopped on a held gate starts. */
+const HELD = 'the lead is held';
+
 export class LeadChecks {
   private readonly chains = new Map<string, Promise<void>>();
 
@@ -500,7 +466,9 @@ export class LeadChecks {
    */
   onLead(lead: SentLead): void {
     if (lead.lead.gate.type !== 'passed' || lead.status !== 'open') return;
-    if (this.d.store.leads.checksOf(lead.project_id, lead.lead_id).length > 0) return;
+    // Checked before: only a check that stopped because the lead was held then is followed by a new one by itself.
+    const last = this.d.store.leads.checksOf(lead.project_id, lead.lead_id).at(-1);
+    if (last && !(last.state === 'stopped' && lead.status_reason?.startsWith(HELD))) return;
     this.open(lead);
   }
 
@@ -529,13 +497,7 @@ export class LeadChecks {
       for (const check of store.leads.checksOf(projectId, leadId)) {
         if (check.state !== 'requested' && check.state !== 'running') continue;
         store.leads.stopCheck(check.id, at);
-        for (const plan of store.leads.plansOf(check.id)) {
-          if (!plan.job_id || plan.job_end || this.jobStatus(plan.job_id) !== 'queued') continue;
-          const job: Job = { ...store.job(plan.job_id), status: 'cancelled', ended_at: at, outcome_summary: 'the lead was dismissed' };
-          store.putJob(job);
-          store.leads.endPlanJob(job.id, at);
-          cancelled.push(job);
-        }
+        cancelled.push(...this.cancelQueued(check, 'the lead was dismissed', at));
       }
       return store.leads.setStatus(projectId, leadId, 'dismissed', null, at);
     })();
@@ -633,6 +595,8 @@ export class LeadChecks {
     // The replay did not run to its end and the checker has no verdict from what it got: nothing more will come of
     // this check. It stops with the reason, the lead is open again, and a person can ask for another check.
     if (jobEnd !== 'completed') {
+      // What the job did record may still be on its way: the checker is asked again once it has all of it.
+      if (jobEnd && last.job_id && !this.delivered(last.job_id)) return this.wait(check.id, answer);
       const how = jobEnd ? `ended ${jobEnd}` : 'is gone';
       return this.stop(check, `the replay job ${how} and the checker has no verdict (${reasonText(answer)})`);
     }
@@ -650,9 +614,12 @@ export class LeadChecks {
   /** Asks the checker for the plan to replay next. A plan this check already has means: nothing new to replay. */
   private async planNext(check: StoredLeadCheck, of: CheckerOf, had: readonly StoredLeadPlan[]): Promise<void> {
     const { store } = this.d;
+    // The gate is read right before the checker is asked and again after its answer: the lead may be sent again
+    // while control waits.
+    const before = this.openCheck(check.id);
+    if (!before || this.stoppedAsHeld(before)) return;
     const planned = await of.leads.verify(check.project_id, check.lead_id);
     const now = this.openCheck(check.id);
-    // The lead may have been sent again while the checker answered: a gate that is held now stops the check here.
     if (!now || this.stoppedAsHeld(now)) return;
     if (!planned.known) {
       // With a replay behind it, the check waits for its verdict, and that reason is the one kept.
@@ -674,11 +641,16 @@ export class LeadChecks {
       return;
     }
     if (other) {
-      // The plan an earlier check of this lead replayed: the checker has nothing new to replay, so this check is
-      // answered by the verdict of that plan, as sent, and no second replay of the same plan is run.
+      // The plan of an earlier check of this lead: the checker has nothing new to replay, so this check is answered
+      // by the verdict of that plan, as sent, and the plan is not replayed again. With no verdict for it and its
+      // replay over, nothing more can come: the check stops with the reason.
       const answer = await of.leads.verdict(check.project_id, plan.plan_id);
       if (answer.known) return this.judge(check.id, answer.value);
-      return this.wait(check.id, answer);
+      const over = !other.job_id || other.job_end !== null || isTerminalJobStatus(this.jobStatus(other.job_id) ?? 'failed');
+      if (answer.reason === 'infra' || !over || (other.job_id && !this.delivered(other.job_id))) return this.wait(check.id, answer);
+      const still = this.openCheck(check.id);
+      if (still) this.stop(still, `the checker has no new plan and no verdict for the plan ${plan.plan_id} (${reasonText(answer)})`);
+      return;
     }
     const stored = store.leads.addPlan(check.id, plan, this.now());
     this.queue(check, stored);
@@ -688,19 +660,35 @@ export class LeadChecks {
   private stoppedAsHeld(check: StoredLeadCheck): boolean {
     const gate = this.d.store.leads.get(check.project_id, check.lead_id)?.lead.gate;
     if (gate?.type !== 'held') return false;
-    this.stop(check, `the lead is held (${gate.reason})`);
+    this.stop(check, `${HELD} (${gate.reason})`);
     return true;
   }
 
-  /** Stops a check without a verdict. The lead is open again, with why. */
+  /** Cancels the replay jobs of a check that no agent has taken yet. Inside a transaction; the caller publishes. */
+  private cancelQueued(check: StoredLeadCheck, why: string, at: string): Job[] {
+    const { store } = this.d;
+    const cancelled: Job[] = [];
+    for (const plan of store.leads.plansOf(check.id)) {
+      if (!plan.job_id || plan.job_end || this.jobStatus(plan.job_id) !== 'queued') continue;
+      const job: Job = { ...store.job(plan.job_id), status: 'cancelled', ended_at: at, outcome_summary: why };
+      store.putJob(job);
+      store.leads.endPlanJob(job.id, at);
+      cancelled.push(job);
+    }
+    return cancelled;
+  }
+
+  /** Stops a check without a verdict. The lead is open again, with why; a replay nobody has taken is cancelled. */
   private stop(check: StoredLeadCheck, why: string): void {
     const { store } = this.d;
     const at = this.now();
-    this.d.db.transaction(() => {
+    const cancelled = this.d.db.transaction(() => {
       store.leads.stopCheck(check.id, at);
       if (store.leads.get(check.project_id, check.lead_id)?.status === 'checking')
         store.leads.setStatus(check.project_id, check.lead_id, 'open', why, at);
+      return this.cancelQueued(check, why, at);
     })();
+    for (const job of cancelled) this.d.bus.publish(job.project_id, { type: 'job.updated', job });
     this.d.log('warn', 'a lead check stopped without a verdict', { check_id: check.id, lead_id: check.lead_id, reason: why });
   }
 

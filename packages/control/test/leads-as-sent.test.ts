@@ -534,4 +534,62 @@ describe('the check of a lead', () => {
     await c.checks.advance();
     expect(verifyCalls(engine)).toEqual([verifyOf(l.id), verifyOf(l.id)]);
   });
+
+  it('a lead that turns held with its replay still queued: the replay is cancelled, and a new check follows by itself once the lead passes again', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' });
+    await settle(c);
+    expect(replayJob(c, `plan:${l.id}`).status).toBe('queued');
+    engine.leads.set(PROJECT, [{ ...l, gate: { type: 'held', reason: 'expectation_unknown' } }]);
+    await settle(c);
+    expect(replayJob(c, `plan:${l.id}`)).toMatchObject({ status: 'cancelled', outcome_summary: 'the lead is held (expectation_unknown)' });
+    expect(item(c, l.id)).toMatchObject({ status: 'open', status_reason: 'the lead is held (expectation_unknown)' });
+    // Sent again, passed: checked again without anybody asking, with the plan the checker has now.
+    engine.leads.set(PROJECT, [l]);
+    engine.plans.set(l.id, plan({ plan_id: 'plan:again', lead_id: l.id }));
+    await settle(c);
+    expect(c.store.checksOf(PROJECT, l.id).map((check) => check.state)).toEqual(['stopped', 'running']);
+    expect(replayJob(c, 'plan:again').status).toBe('queued');
+    expect(item(c, l.id).status).toBe('checking');
+  });
+
+  it('a replay job that failed with records still on their way is not given up: the verdict that follows them is stored as sent', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' });
+    await settle(c);
+    const job = replayJob(c, `plan:${l.id}`);
+    c.ctl.store.records.append(
+      { project_id: PROJECT, run_id: null, job_id: job.id, checker: 'engine' },
+      streamOf().input(0),
+      c.ctl.clock.now().toISOString(),
+    );
+    endJob(c, job, 'failed');
+    await c.checks.advance();
+    await c.checks.advance();
+    expect(c.store.checksOf(PROJECT, l.id)[0]).toMatchObject({ state: 'running', waiting: { reason: 'evidence_missing' } });
+    await c.ctl.engineFacts.records?.flush();
+    const judged = verdict('reproduced', ['violated', 'violated']);
+    engine.verdicts.set(`plan:${l.id}`, { known: true, value: { ...judged, lead_id: l.id }, confidence: 1, source: 'judge' });
+    await c.checks.advance();
+    expect(item(c, l.id)).toMatchObject({ status: 'reproduced', checks: [{ state: 'judged' }] });
+  });
+
+  it('asked again after a lost replay, a checker with the same plan and no verdict for it does not leave the check hanging: it stops with the reason', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' });
+    await settle(c);
+    endJob(c, replayJob(c, `plan:${l.id}`), 'failed');
+    await settle(c);
+    c.checks.request(PROJECT, l.id);
+    await settle(c);
+    expect(c.store.checksOf(PROJECT, l.id).map((check) => check.state)).toEqual(['stopped', 'stopped']);
+    expect(item(c, l.id)).toMatchObject({
+      status: 'open',
+      status_reason: `the checker has no new plan and no verdict for the plan plan:${l.id} (evidence_missing: no attempt is judged yet)`,
+    });
+    expect(replayJobs(c)).toEqual({ n: 1 });
+  });
 });
