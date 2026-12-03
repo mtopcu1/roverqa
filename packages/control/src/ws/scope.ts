@@ -14,6 +14,13 @@ interface OwnJob {
   finding_id: string | null;
 }
 
+/** The id in a stored `jobs.app_instance_json`; null when the job has no instance of its own. */
+function instanceId(json: string | null): string | null {
+  if (!json) return null;
+  const v: unknown = JSON.parse(json);
+  return typeof v === 'object' && v !== null && 'id' in v && typeof v.id === 'string' ? v.id : null;
+}
+
 const refuse = (what: string) => new ControlError('not_found', `${what} is not part of this agent's jobs`);
 
 /** Job states in which the agent holds the job (queued jobs have no agent; the others have ended). */
@@ -95,6 +102,16 @@ export class AgentScope {
     if (r) this.project(agentId, r.project_id);
   }
 
+  /**
+   * The app instance a job may report on: its own. A job without one of its own runs on an app only it reaches; its
+   * checks are kept for that job alone (ws/records.ts), so the name it gives cannot reach another job's app.
+   */
+  private appInstance(jobId: string, instance: string): void {
+    const own = one<{ app_instance_json: string | null }>(this.db, 'SELECT app_instance_json FROM jobs WHERE id = ?', jobId);
+    const ownId = instanceId(own?.app_instance_json ?? null);
+    if (ownId !== null && ownId !== instance) throw refuse(`app instance ${instance}`);
+  }
+
   /** Throws ControlError('not_found') when a durable message reaches outside the agent's jobs. */
   durable(agentId: string, msg: AgentMsg): void {
     switch (msg.type) {
@@ -163,6 +180,28 @@ export class AgentScope {
       case 'verify.attempt':
         this.job(agentId, msg.payload.attempt.job_id);
         return;
+      case 'stream.record':
+      case 'job.outcome':
+        this.job(agentId, msg.payload.job_id);
+        return;
+      case 'assignment.result': {
+        this.job(agentId, msg.payload.job_id);
+        // The result closes the assignment it names, so that assignment must be this job's. One control never opened
+        // is left to the store (it stores nothing and says so).
+        const id = msg.payload.result.assignment_id;
+        const a = one<{ job_id: string }>(this.db, 'SELECT job_id FROM assignments WHERE id = ?', id);
+        if (a && a.job_id !== msg.payload.job_id) throw refuse(`assignment ${id}`);
+        return;
+      }
+      case 'app.health': {
+        this.job(agentId, msg.payload.job_id);
+        const h = msg.payload.health;
+        // A host's check comes from the host. An agent speaks for its own checks only,
+        if (h.reporter !== 'agent') throw refuse(`a health check reported by ${h.reporter}`);
+        // and only about the app instance its job runs on.
+        this.appInstance(msg.payload.job_id, h.app_instance);
+        return;
+      }
       case 'route.edge_broken': {
         const e = msg.payload.edge;
         this.jobWith(agentId, e.job_id, e.project_id);
