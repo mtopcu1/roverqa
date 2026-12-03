@@ -449,6 +449,7 @@ export class Control {
       this.engineLeads,
       this.engineMap,
       this.mapProvider,
+      this.defaultMapProvider,
       this.findings,
       this.findingsFlow,
       this.pipeline,

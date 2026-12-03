@@ -29,6 +29,8 @@ import type {
   Step,
   UncertainPair,
 } from '@roverqa/shared';
+import { BuiltinChecker } from '../checker/builtin/adapter.js';
+import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import { sameArea, screenName } from '../memory/identity.js';
 import type { Memory, RouteOptions } from '../memory/memory.js';
@@ -173,6 +175,9 @@ export interface MapProvider
     MapCoverage,
     MapMaintenance {}
 
+/** The seams that have the built-in checker of a default map behind them. */
+const BEHIND_SEAM = new WeakSet<CheckerHost>();
+
 /** Today's map behind the interface. Delegates only: no behaviour of its own. */
 export class DefaultMapProvider implements MapProvider {
   private readonly views: MapViews;
@@ -189,6 +194,17 @@ export class DefaultMapProvider implements MapProvider {
 
   private get steering() {
     return this.memory.steering;
+  }
+
+  /**
+   * Control's own map, frontier, gate and verdict rule go behind the checker seam as the built-in checker
+   * (checker/builtin/adapter.ts). It reads this map, never the one an engine serves.
+   */
+  register(host: CheckerHost): void {
+    // Control lists this map as its own map and, when no other map replaced it, as the map in use: once per seam.
+    if (BEHIND_SEAM.has(host)) return;
+    BEHIND_SEAM.add(host);
+    host.checkers.register(new BuiltinChecker({ db: host.db, store: host.store, map: this, frontier: this.steering }));
   }
 
   // identity
@@ -249,6 +265,10 @@ export class DefaultMapProvider implements MapProvider {
   }
   phashOf(sha256: string) {
     return this.lookups.phashOf(sha256);
+  }
+  /** The screen an observation of this screenshot belongs to: what the built-in checker names a lead's screen by. */
+  screenOfImage(projectId: string, sha256: string) {
+    return this.lookups.screenOfImage(projectId, sha256);
   }
 
   // editing

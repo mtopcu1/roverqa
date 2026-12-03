@@ -9,7 +9,10 @@ export interface AttemptResult {
 }
 
 export interface ReplayVerdict {
-  /** reproduced: ≥ need reproduced (confirms); partial: some but fewer; inconclusive: no attempt reached the trigger. */
+  /**
+   * reproduced: ≥ need reproduced and none without the symptom (confirms); not_reproduced: ≥ need without it and none
+   * with it; partial: some reproduced, not confirmed; inconclusive: too few attempts reached the trigger to say.
+   */
   status: Extract<ReproHypothesis['status'], 'reproduced' | 'partial' | 'not_reproduced' | 'inconclusive' | 'error'>;
   /** Finished attempts (errors excluded). */
   attempts: number;
@@ -31,14 +34,35 @@ export function commonReason(reasons: readonly (string | null | undefined)[]): s
   return best;
 }
 
+/** What the attempts of a check add up to. `could_not_check`: neither side has what it needs. */
+export type VerdictFold = 'reproduced' | 'not_reproduced' | 'flaky' | 'could_not_check';
+
+/**
+ * The one verdict rule, the same for both sides: `need` attempts that showed the symptom and none that reached the
+ * trigger without it is reproduced; `need` attempts without it and none with it is not reproduced, once the last
+ * strategy is done; at least one of each is flaky. Anything else cannot be told. An attempt that says nothing (it
+ * never reached the trigger, its check gave no answer) is in neither count.
+ */
+export function foldVerdict(violated: number, clear: number, need: number, lastStrategyDone = true): VerdictFold {
+  const n = Math.max(1, need);
+  if (violated >= 1 && clear >= 1) return 'flaky';
+  if (violated >= n) return 'reproduced';
+  if (clear >= n && lastStrategyDone) return 'not_reproduced';
+  return 'could_not_check';
+}
+
 /**
  * Verdict of one replay round. Errors (crash, stop) say nothing and don't count; `inconclusive` and the legacy
- * `path_failed` attempts never reached the trigger and don't count either. `need` reproduced attempts confirm.
+ * `path_failed` attempts never reached the trigger and don't count either. The counts are folded by `foldVerdict`:
+ * `need` reproduced attempts and none without the symptom confirm, `need` attempts without it and none with it is
+ * not reproduced, both kinds is partial. Fewer than `need` on one side alone decides nothing: partial while an attempt
+ * reproduced (the path stays a candidate), else inconclusive.
  */
 export function replayVerdict(results: readonly AttemptResult[], need: number): ReplayVerdict {
   const done = results.filter((r) => r.outcome !== null && r.outcome !== 'error');
   const reproduced = done.filter((r) => r.outcome === 'reproduced').length;
-  const reached = reproduced + done.filter((r) => r.outcome === 'not_reproduced').length;
+  const clear = done.filter((r) => r.outcome === 'not_reproduced').length;
+  const reached = reproduced + clear;
   const base = { attempts: done.length, reproduced, reached, verified: reached > 0 && reproduced === reached, reason: null };
   if (done.length === 0) return { ...base, status: 'error', verified: false };
   if (reached === 0)
@@ -48,9 +72,16 @@ export function replayVerdict(results: readonly AttemptResult[], need: number): 
       verified: false,
       reason: commonReason(done.map((r) => r.reason)) ?? 'the path never reached the trigger',
     };
-  if (reproduced >= Math.max(1, need)) return { ...base, status: 'reproduced' };
+  const fold = foldVerdict(reproduced, clear, need);
+  if (fold === 'reproduced') return { ...base, status: 'reproduced' };
+  if (fold === 'not_reproduced') return { ...base, status: 'not_reproduced', verified: false };
   if (reproduced > 0) return { ...base, status: 'partial', verified: false };
-  return { ...base, status: 'not_reproduced', verified: false };
+  return {
+    ...base,
+    status: 'inconclusive',
+    verified: false,
+    reason: `${clear} of the ${Math.max(1, need)} attempts needed reached the trigger without the symptom`,
+  };
 }
 
 /** "2/3 attempts reproduced" (+ how many never reached the trigger). */

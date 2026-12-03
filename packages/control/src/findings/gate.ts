@@ -1,7 +1,7 @@
 // The suspect gate (spec §22): a report becomes a `suspect` only when the act that led to it was verified and a
 // yes/no vision check on the relevant crop saw the symptom. Anything else is stored as `rejected_at_gate` with the
 // reason, so the dashboard can show why. R1's false positives were all missed clicks that Midscene called "ok".
-import type { GateResult, SuspectGate } from '@roverqa/shared';
+import type { GateResult, Known, SuspectGate, Unknown } from '@roverqa/shared';
 
 export function evaluateGate(g: SuspectGate | null | undefined): GateResult {
   // An engine lead's facts stay on the stored gate: they show what the suspect rests on in place of a live act.
@@ -25,4 +25,17 @@ export function evaluateGate(g: SuspectGate | null | undefined): GateResult {
       );
   }
   return { act: act ?? null, symptom: s, ...facts, passed: true, reason: null };
+}
+
+/** What the gate says of a claim whose symptom check is a measurement: passed, or held with the reason. */
+export type ClaimGate = { passed: true } | { passed: false; reason: string; unknown: Unknown | null };
+
+/**
+ * The same gate for a claim that came as a record: only a symptom check that answered yes passes. A check without
+ * an answer is held as unknown, with its reason; it is never read as a no.
+ */
+export function claimGate(symptom: Known<'yes' | 'no'>): ClaimGate {
+  if (!symptom.known) return { passed: false, reason: symptom.reason, unknown: symptom };
+  if (symptom.value !== 'yes') return { passed: false, reason: 'symptom_not_seen', unknown: null };
+  return { passed: true };
 }

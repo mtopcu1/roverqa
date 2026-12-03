@@ -74,4 +74,17 @@ export class MapLookupsSql {
         ?.phash ?? null
     );
   }
+
+  /** The screen of the project an observation of this screenshot belongs to (the first one made of it); null for none. */
+  screenOfImage(projectId: string, sha256: string): string | null {
+    return (
+      one<{ screen_id: string }>(
+        this.db,
+        `SELECT m.screen_id FROM observations o JOIN screen_members m ON m.observation_id = o.id
+          WHERE o.project_id = ? AND json_extract(o.image_json, '$.sha256') = ? ORDER BY o.rowid LIMIT 1`,
+        projectId,
+        sha256,
+      )?.screen_id ?? null
+    );
+  }
 }
