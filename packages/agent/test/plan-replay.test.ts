@@ -389,7 +389,6 @@ describe('a job that carries a plan of contract 2', () => {
       {
         assignment: a,
         link,
-        agentId: 'agt_mock0001',
         vision: new VisionOutageGuard(scripted(), () => {}),
         makeHands: async () => hands,
         resetApp: async () => {},

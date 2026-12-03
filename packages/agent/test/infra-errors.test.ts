@@ -8,13 +8,12 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { InfraError, ReproAttempt, VerifyAttempt } from '@roverqa/shared';
+import type { InfraError, ReproAttempt } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardOpenAIClient, newVisionStats } from '../src/hands/vision-guard.js';
 import type { ControlLink } from '../src/host/link.js';
 import { JobRunner } from '../src/job.js';
 import { refusedAttempt } from '../src/repro/runner.js';
-import { refusedVerifyAttempt } from '../src/verify/runner.js';
 import { type VisionCaller, VisionClient } from '../src/vision/client.js';
 import { InfraFailure, infraFromThrown, infraOf, kindOfHttp, providerMessage } from '../src/vision/infra.js';
 import { VISION_OUTAGE_LIMIT, VisionOutageGuard } from '../src/vision/outage.js';
@@ -233,13 +232,6 @@ describe('attempt outcomes', () => {
   it('a repro verdict stands, whatever refused later', () => {
     const done = { ...repro, outcome: 'reproduced' } as ReproAttempt;
     expect(refusedAttempt(done, refusal('server', 503))).toBe(done);
-  });
-
-  it('an inconclusive verify attempt on a refusal says infra_error; its own deadline stays', () => {
-    const v = { outcome: 'inconclusive', reason_code: 'trigger_unreached', reason: 'x' } as unknown as VerifyAttempt;
-    expect(refusedVerifyAttempt(v, refusal('auth', 401))).toMatchObject({ reason_code: 'infra_error', infra_error: { kind: 'auth' } });
-    const late = { ...v, reason_code: 'deadline' } as VerifyAttempt;
-    expect(refusedVerifyAttempt(late, refusal('auth', 401))).toBe(late);
   });
 });
 

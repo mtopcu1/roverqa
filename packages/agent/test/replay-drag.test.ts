@@ -2,7 +2,7 @@
 // Skipped where Playwright's Chromium isn't installed (CI installs one: chromium.test.ts fails there without it).
 import { chromium } from 'playwright';
 import { describe, expect, it } from 'vitest';
-import { performOnPage } from '../src/repro/replay.js';
+import { performOnPage } from '../src/hands/recorded.js';
 import { hasChromium } from './helpers/chromium.js';
 
 describe.skipIf(!hasChromium)('drag-and-drop replay', () => {

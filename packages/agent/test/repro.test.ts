@@ -4,10 +4,10 @@ import { type JobAssignment, ReproAttempt, type ReproStep } from '@roverqa/share
 import { describe, expect, it } from 'vitest';
 import type { z } from 'zod';
 import { buildSystemPrompt } from '../src/brain/prompt.js';
+import { parseScrollInstruction, type ReplayDriver } from '../src/hands/recorded.js';
 import { imageRefFor, perceptualHash, pngSize } from '../src/image/png.js';
 import { type RecordedStep, runSuspectGate, symptomCrop, walkBackTrigger } from '../src/repro/gate.js';
 import { quietLink } from '../src/repro/index.js';
-import { parseScrollInstruction, type ReplayDriver } from '../src/repro/replay.js';
 import { type BrainRepro, ReproRunner, SIGN_IN_FAILED, TYPED_VALUE, WRONG_SCREEN } from '../src/repro/runner.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink, SCREENS } from './helpers/fixtures.js';

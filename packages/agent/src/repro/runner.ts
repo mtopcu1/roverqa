@@ -36,7 +36,6 @@ import { hostLoad } from '../util/load.js';
 import { jobUsageScope, usageRecord } from '../util/usage.js';
 import type { VisionCaller } from '../vision/client.js';
 import { carriesCredential, checkLoginScreen, credentialRefusal } from '../vision/login.js';
-import { type StepAct, sendReplayFact } from './facts.js';
 import { checkChangeOn, checkSymptomOn, type SymptomCheckResult, withBefore } from './gate.js';
 import { performStep, replayHands } from './step.js';
 
@@ -74,8 +73,6 @@ export interface ReproDeps {
   resetApp?: (reset: Plan['reset']) => Promise<void>;
   brain?: BrainRepro | null;
   settleMs?: number;
-  /** The baseline frame's wait in ms, 0 = off (default: ROVERQA_BASELINE_MS, else 300). */
-  baselineMs?: number;
   log?: (msg: string) => void;
   isStopped?: () => boolean;
   /** Why the job was ended from inside (the vision endpoint is down), or null: the job then ends with it. */
@@ -92,8 +89,6 @@ export interface ReproDeps {
   sleep?: (ms: number) => Promise<void>;
   /** Host load (1-minute load average per CPU) for response measurements; default: this host's (tests pass fake ones). */
   hostLoad?: () => number;
-  /** false: send no action facts (default: one per replayed step, source `replay`). */
-  facts?: boolean;
 }
 
 type ResponseCheck = NonNullable<Plan['response_check']>;
@@ -189,10 +184,6 @@ export class ReproRunner {
   private relocateFailed = false;
   /** The trigger's last pointer action, located by its content description in the current attempt. */
   private target: Target | null = null;
-  /** The current step's input, for its action fact; null when the step made none (a setup action, a scroll). */
-  private act: StepAct | null = null;
-  /** Fresh browsers so far: the next one's fact `attempt`. */
-  private freshBrowsers = 0;
   private plan: Plan;
 
   constructor(private readonly d: ReproDeps) {
@@ -262,12 +253,9 @@ export class ReproRunner {
     const first = await this.perform(h, s, ai, index);
     if (typeof first === 'string') return first;
     if (!check) return null;
-    const shot = this.beforeTrigger!;
-    const before = shot.png;
+    const before = this.beforeTrigger!.png;
     this.target = first.target ?? null;
     const response_ms = await this.measure(h, before, first.t0, check);
-    // The trigger's fact: measured as above, before any second click (which is part of the same act, as in discovery).
-    await this.stepFact(h, shot, null, { responseMs: response_ms });
     const m: ReproResponse = {
       response_ms,
       grace_ms: check.grace_ms,
@@ -300,7 +288,6 @@ export class ReproRunner {
    */
   private async perform(h: Driver, s: ReproStep, ai: boolean, index: number): Promise<{ t0: number; target?: Target | null } | string> {
     const r = await performStep(h, s, { ai, actMs: this.d.assignment.timeouts.act_ms, graceMs: this.graceMs, now: () => this.now() });
-    this.act = r.act;
     if (index >= 0)
       for (const l of r.located)
         this.located.push({
@@ -343,25 +330,20 @@ export class ReproRunner {
           return { ok: false, at: diverged?.at ?? i, why: `${WRONG_SCREEN}${name}`, wrongScreen: true };
         }
         // Screen right before the trigger, for the before/after symptom comparison.
-        this.beforeTrigger = frame && (await h.before(() => h.peek(), false, frame).catch(() => frame));
+        this.beforeTrigger = frame;
         this.screenOk = !!(want && frame);
       }
-      // Masked, as every screenshot of the attempt: it is the step's action fact's before frame too.
-      const before = s.trigger ? this.beforeTrigger : await h.before(() => h.peek(), false).catch(() => null);
-      this.act = null;
+      // Masked, as every screenshot of the attempt.
+      const before = s.trigger ? this.beforeTrigger : await h.peek().catch(() => null);
       let err: string | null;
       try {
         err = await this.runStep(h, s, aiFrom !== null && i >= aiFrom, i);
       } catch (e) {
         err = errorMessage(e);
       }
-      if (err) {
-        if (this.actFailed() && before) await this.stepFact(h, before, null, null);
-        return { ok: false, at: i, why: err };
-      }
+      if (err) return { ok: false, at: i, why: err };
       if (s.trigger && this.measured) continue;
       const after = await h.waitForScreen(before?.png ?? null, s.trigger ? null : (s.expected_phash ?? null));
-      if (before) await this.stepFact(h, before, after, null);
       if (s.capture_before) this.captured = after;
       if (!diverged && !s.trigger && s.expected_phash) {
         const dist = hammingDistance(perceptualHash(after.png), s.expected_phash);
@@ -372,40 +354,12 @@ export class ReproRunner {
     return { ok: true, diverged };
   }
 
-  /**
-   * The action fact of the step just run (C2, source `replay`), measured like discovery's: the settle wait from the
-   * step's after frame, which the replay's own waits and measurements don't change. `after`: the frame the step's
-   * screen wait ended on (null: look now). `measured`: a measured trigger, whose first change (or none) is the
-   * measurement. A failed step's fact has no after frame. No fact for a step that made no input (`act` null).
-   */
-  /** Whether the step just run failed mid-act (runStep sets `act`; a method call keeps TS from narrowing it to null). */
-  private actFailed(): boolean {
-    return this.act?.failed === true;
-  }
-
-  private async stepFact(h: Driver, before: Shot, after: Shot | null, measured: { responseMs: number | null } | null): Promise<void> {
-    const act = this.act;
-    this.act = null;
-    if (!act || this.d.facts === false) return;
-    // A fact never breaks the replay: a screenshot that fails here is logged, and the step goes on.
-    try {
-      await sendReplayFact(h, act, before, after, measured, {
-        now: () => this.now(),
-        graceMs: this.graceMs,
-        settleMs: this.d.settleMs ?? 0,
-      });
-    } catch (e) {
-      this.log(`action fact not sent: ${errorMessage(e)}`);
-    }
-  }
-
   /** Sign in on a fresh app (the plan's setup preamble) before a brain-guided attempt. Returns an error, or null. */
   private async signIn(h: Driver): Promise<string | null> {
     const setup = this.plan.setup ?? [];
     for (const [i, s] of setup.entries()) {
       this.progress('setup', i, setup.length, s.expected_screen_name ?? null);
       const before = await h.port.screenshot().catch(() => null);
-      // The sign-in before a brain-guided attempt sends no action facts (the brain's own acts send none either).
       let err = await this.runStep(h, s, false, -1).catch((e: Error) => e.message);
       // A sign-in field that moved: once more as an AI step.
       if (err) err = await this.runStep(h, s, true, -1).catch((e: Error) => e.message);
@@ -589,10 +543,7 @@ export class ReproRunner {
   private async fresh(): Promise<Driver> {
     this.progress('reset');
     await (this.d.resetApp ?? defaultResetApp)(this.plan.reset);
-    return replayHands(
-      { ...this.d, graceMs: this.graceMs, settleMs: this.d.settleMs ?? 0, now: () => this.now() },
-      this.d.facts === false ? null : { attempt: this.freshBrowsers++ },
-    );
+    return replayHands({ ...this.d, graceMs: this.graceMs, settleMs: this.d.settleMs ?? 0, now: () => this.now() });
   }
 
   /**

@@ -1,7 +1,7 @@
 import { SubStep } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
+import { describeActions, type MappedSubSteps, mapExecutions } from '../src/hands/dump.js';
 import { credentialHands } from '../src/masking/index.js';
-import { describeActions, type MappedSubSteps, mapExecutions } from '../src/runtime/dump.js';
 import { FakeHands, SCREENS } from './helpers/fixtures.js';
 
 const shot = (png: Buffer) => ({ screenshot: { base64: `data:image/png;base64,${png.toString('base64')}` } });
@@ -145,7 +145,7 @@ describe('Midscene dump → SubSteps', () => {
 
 describe('deep-locate nudges', () => {
   it('records the refined tap point on the action sub-step', async () => {
-    const { applyNudges } = await import('../src/runtime/browser.js');
+    const { applyNudges } = await import('../src/hands/browser.js');
     const base = mapExecutions([]).substeps;
     expect(base).toEqual([]);
     const subs = [

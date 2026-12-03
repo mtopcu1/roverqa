@@ -1,6 +1,6 @@
 import { VisionEndpoint } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
-import { guardOpenAIClient, newVisionStats, trimToLatestImage } from '../src/runtime/vision-guard.js';
+import { guardOpenAIClient, newVisionStats, trimToLatestImage } from '../src/hands/vision-guard.js';
 import { JobSecrets } from '../src/util/secrets.js';
 import { countImages, VISION_RETRY_WAITS_MS, VisionClient } from '../src/vision/client.js';
 

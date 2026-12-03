@@ -1,10 +1,10 @@
 // Credential-field masking: typed credentials are blurred in every stored screenshot (spec §10).
 import type { Rect, Step, SubStep } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { MappedSubSteps } from '../src/hands/dump.js';
 import { SessionHost } from '../src/host/session.js';
 import { decodePng, solidPng } from '../src/image/png.js';
 import { blurRects, CredentialFieldMasker, credentialHands, credentialInputs, MASK_PADDING_PX } from '../src/masking/index.js';
-import type { MappedSubSteps } from '../src/runtime/dump.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';

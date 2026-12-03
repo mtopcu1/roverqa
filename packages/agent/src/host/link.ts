@@ -1,6 +1,5 @@
 // What the session host needs from control. The real one wraps ControlClient + BlobUploader; tests use a fake.
 import type { ReproProgress, RpcMethod, RpcParams, RpcResult } from '@roverqa/shared';
-import type { FactSink } from '../hands/index.js';
 import type { DurableType, PayloadOf } from '../transport/outbox.js';
 
 export interface ControlLink {
@@ -44,40 +43,5 @@ export function fencedLink(link: ControlLink, log: (msg: string) => void): { lin
     shut: () => {
       open = false;
     },
-  };
-}
-
-/** Who the facts belong to; `buildId`: the run's build of the app (the facts' `app_version`), when known. */
-interface FactOwner {
-  projectId: string;
-  jobId: string;
-  buildId: string | null;
-}
-export interface FactIds extends FactOwner {
-  sessionId: string;
-}
-export interface ReplayFactIds extends FactOwner {
-  /** 0-based: the job's n-th fresh browser (an attempt, or its redo with AI-located steps). */
-  attempt: number;
-  /** The engine's verification plan the replay runs; missing or null for control's own replays. */
-  planId?: string | null;
-}
-
-/** A discovery session's action facts (C2), sent as durable `action.fact` frames after their `step`. */
-export function discoveryFacts(link: ControlLink, ids: FactIds): FactSink {
-  return factSink(link, ids, { session_id: ids.sessionId, source: 'discovery' });
-}
-
-/** A repro or verification job's facts: no session, keyed by job and attempt (`seq` from 1 per attempt), and its plan. */
-export function replayFacts(link: ControlLink, ids: ReplayFactIds): FactSink {
-  return factSink(link, ids, { session_id: null, attempt: ids.attempt, source: 'replay', plan_id: ids.planId ?? null });
-}
-
-function factSink(link: ControlLink, ids: FactOwner, key: Omit<FactSink['context'], 'project_id' | 'job_id'>): FactSink {
-  return {
-    context: { project_id: ids.projectId, job_id: ids.jobId, ...key },
-    appVersion: ids.buildId,
-    send: (fact) => link.sendDurable('action.fact', { fact }),
-    dropped: (error) => link.sendLog?.('warn', `action fact dropped: ${error}`.slice(0, 500), ids.jobId),
   };
 }

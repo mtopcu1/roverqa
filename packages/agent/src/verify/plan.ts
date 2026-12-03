@@ -199,19 +199,16 @@ export class PlanReplay {
     if (!fresh.ok) return this.notStarted(unknown('app_unhealthy', fresh.why));
     let h: Hands;
     try {
-      h = await replayHands(
-        {
-          assignment: a,
-          link: this.d.link,
-          makeHands: this.d.makeHands,
-          graceMs: this.graceMs,
-          settleMs: a.timeouts.settle_ms,
-          now: this.d.now ?? Date.now,
-          sleep: this.d.sleep,
-          isStopped: this.d.isStopped,
-        },
-        null,
-      );
+      h = await replayHands({
+        assignment: a,
+        link: this.d.link,
+        makeHands: this.d.makeHands,
+        graceMs: this.graceMs,
+        settleMs: a.timeouts.settle_ms,
+        now: this.d.now ?? Date.now,
+        sleep: this.d.sleep,
+        isStopped: this.d.isStopped,
+      });
     } catch (e) {
       return this.notStarted(this.fail(e));
     }

@@ -5,8 +5,8 @@
 import type { ReplayAction } from '@roverqa/shared';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { asReplayDriver, performOnPage } from '../src/repro/replay.js';
-import type { Hands } from '../src/runtime/hands.js';
+import type { BrowserPort as Hands } from '../src/hands/port.js';
+import { asReplayDriver, performOnPage } from '../src/hands/recorded.js';
 import { hasChromium } from './helpers/chromium.js';
 
 /** A recorded action with nothing set but what the test passes. */

@@ -6,7 +6,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { type InfraError, Persona, Timeouts, VisionCostPolicy } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { BrowserHands } from '../src/runtime/browser.js';
+import { BrowserHands } from '../src/hands/browser.js';
 import { VisionClient } from '../src/vision/client.js';
 import { InfraFailure } from '../src/vision/infra.js';
 import { VisionOutageGuard } from '../src/vision/outage.js';

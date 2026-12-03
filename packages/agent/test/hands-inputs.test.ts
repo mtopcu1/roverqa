@@ -3,11 +3,11 @@
 import { checkStreams, type Input, type StreamRecord, StreamRecord as StreamRecordSchema, type SubStep } from '@roverqa/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { directInput, InputRecorder, inputKindOf } from '../src/hands/inputs.js';
+import type { ActOptions, ActOutcome } from '../src/hands/port.js';
 import { ActPipeline, type ActRequest, type CapturedShot } from '../src/host/act.js';
 import { type Shot, StepRecorder } from '../src/host/steps.js';
 import { imageRefFor, solidPng } from '../src/image/png.js';
 import { credentialHands } from '../src/masking/index.js';
-import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { FakeHands, SCREENS, sessionContext } from './helpers/fixtures.js';
 

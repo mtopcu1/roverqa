@@ -4,9 +4,9 @@
 import { checkStreams, type Input, StreamRecord, type SubStep } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { inputKindOf } from '../src/hands/index.js';
+import type { ActOptions, ActOutcome } from '../src/hands/port.js';
 import { SessionHost } from '../src/host/session.js';
 import { solidPng } from '../src/image/png.js';
-import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';

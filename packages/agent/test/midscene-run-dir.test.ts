@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { midsceneRunDir } from '../src/runtime/browser.js';
+import { midsceneRunDir } from '../src/hands/browser.js';
 
 const cleanup: string[] = [];
 afterEach(() => {

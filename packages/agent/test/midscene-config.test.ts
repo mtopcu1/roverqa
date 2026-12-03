@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIDSCENE_MAX_TOKENS, midsceneModelConfig } from '../src/runtime/browser.js';
+import { MIDSCENE_MAX_TOKENS, midsceneModelConfig } from '../src/hands/browser.js';
 import { JobSecrets } from '../src/util/secrets.js';
 import { visionEndpoint } from './helpers/fixtures.js';
 

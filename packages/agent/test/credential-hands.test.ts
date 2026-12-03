@@ -3,10 +3,10 @@
 // the typed field blurred, with `masked` reported per image. Tested on hands that mask nothing themselves.
 import type { Rect, SubStep } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
+import type { ActOptions, ActOutcome } from '../src/hands/port.js';
+import type { ReplayDriver } from '../src/hands/recorded.js';
 import { decodePng, solidPng } from '../src/image/png.js';
 import { credentialHands } from '../src/masking/index.js';
-import type { ReplayDriver } from '../src/repro/replay.js';
-import type { ActOptions, ActOutcome } from '../src/runtime/hands.js';
 import { FakeHands } from './helpers/fixtures.js';
 
 const VALUE = 's3cret-pass';

@@ -3,8 +3,8 @@
 // as a broken edge. Vision is mocked; Midscene's qwen3-vl locate answers a 0-1000 bbox. Skipped without Chromium.
 import { Persona, Timeouts, VisionCostPolicy } from '@roverqa/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { BrowserHands } from '../src/hands/browser.js';
 import { SessionHost } from '../src/host/session.js';
-import { BrowserHands } from '../src/runtime/browser.js';
 import { VisionClient } from '../src/vision/client.js';
 import { hasChromium } from './helpers/chromium.js';
 import { FakeLink, sessionContext, visionEndpoint } from './helpers/fixtures.js';

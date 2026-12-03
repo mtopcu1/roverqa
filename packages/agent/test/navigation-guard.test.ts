@@ -2,7 +2,7 @@
 // App content must not be able to steer it to local files (e.g. the agent token) or to another site.
 import { describe, expect, it } from 'vitest';
 import { buildSystemPrompt } from '../src/brain/prompt.js';
-import { type DeviceActionLike, guardNavigation, navigationBlockReason } from '../src/runtime/browser.js';
+import { type DeviceActionLike, guardNavigation, navigationBlockReason } from '../src/hands/browser.js';
 
 const APP = 'http://taskboard:8080/#/board';
 

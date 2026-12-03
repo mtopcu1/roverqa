@@ -2,11 +2,11 @@
 // Input, or an AI step) is blurred in every image the attempt uploads or sends to the vision model.
 import type { JobAssignment, Rect, ReproStep, SubStep } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
+import type { ActOutcome } from '../src/hands/port.js';
+import type { ReplayDriver } from '../src/hands/recorded.js';
 import { decodePng, perceptualHash, solidPng } from '../src/image/png.js';
 import { credentialHands } from '../src/masking/index.js';
-import type { ReplayDriver } from '../src/repro/replay.js';
 import { ReproRunner } from '../src/repro/runner.js';
-import type { ActOutcome } from '../src/runtime/hands.js';
 import type { VisionCaller } from '../src/vision/client.js';
 import { assignment, FakeHands, FakeLink } from './helpers/fixtures.js';
 

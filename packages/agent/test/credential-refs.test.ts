@@ -1,10 +1,10 @@
 // One credential module: `{{cred:name}}` substitution at typing time and value → reference masking of everything a
 // Hands adapter reports (applied once, by the credential hands), so no string in an ActOutcome (errors and locate prompts included) carries a value.
 import { describe, expect, it } from 'vitest';
+import { describeActions, mapExecutions } from '../src/hands/dump.js';
+import type { ActOutcome } from '../src/hands/port.js';
 import { carriesCredential, maskAgentText, maskAppText, maskDeep, maskOutcome, substituteCredentials } from '../src/masking/credentials.js';
 import { credentialHands } from '../src/masking/index.js';
-import { describeActions, mapExecutions } from '../src/runtime/dump.js';
-import type { ActOutcome } from '../src/runtime/hands.js';
 import { FakeHands, SCREENS } from './helpers/fixtures.js';
 
 const CREDS = [
