@@ -5,7 +5,7 @@
 // the agent can no longer write to or read that project's memory (its late outbox messages get a short grace).
 import type { AgentMessage as AgentMsg, RpcMethod, RpcParams } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { all, one } from '../store/rows.js';
+import { one } from '../store/rows.js';
 import { ControlError } from '../util/errors.js';
 
 interface OwnJob {
@@ -103,22 +103,13 @@ export class AgentScope {
   }
 
   /**
-   * The app instance a job may report on: its own. A job without one of its own (it runs on the project's shared
-   * instance) may name any instance that no other job holds.
+   * The app instance a job may report on: its own. A job without one of its own runs on an app only it reaches; its
+   * checks are kept for that job alone (ws/records.ts), so the name it gives cannot reach another job's app.
    */
   private appInstance(jobId: string, instance: string): void {
     const own = one<{ app_instance_json: string | null }>(this.db, 'SELECT app_instance_json FROM jobs WHERE id = ?', jobId);
     const ownId = instanceId(own?.app_instance_json ?? null);
-    if (ownId !== null) {
-      if (ownId !== instance) throw refuse(`app instance ${instance}`);
-      return;
-    }
-    const others = all<{ app_instance_json: string }>(
-      this.db,
-      `SELECT app_instance_json FROM jobs WHERE id != ? AND app_instance_json IS NOT NULL AND status IN ${LIVE}`,
-      jobId,
-    );
-    if (others.some((o) => instanceId(o.app_instance_json) === instance)) throw refuse(`app instance ${instance}`);
+    if (ownId !== null && ownId !== instance) throw refuse(`app instance ${instance}`);
   }
 
   /** Throws ControlError('not_found') when a durable message reaches outside the agent's jobs. */

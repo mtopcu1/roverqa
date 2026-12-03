@@ -6,7 +6,7 @@
 //                      job's run is checked by the engine (engine/facts.ts). A rejected record is stored like any
 //                      other and said in the log.
 //   assignment.result  stored on its assignment (store/assignments.ts)
-//   app.health         stored per app instance (store/app-health.ts)
+//   app.health         stored for the app of its job (store/app-health.ts, under engine/facts.ts `appHealthKey`)
 //   job.outcome        stored on the job
 //   assignment.request answered with an offer: the assignment the steering module opens, or none
 //
@@ -17,6 +17,7 @@
 // finds it. The handlers of the other frames store by id, so a throw there makes the agent resend as usual.
 import {
   type AppHealth,
+  AppInstanceId,
   type Assignment,
   type AssignmentResult,
   errorMessage,
@@ -26,6 +27,7 @@ import {
   runChecker,
   type StreamRecord,
 } from '@roverqa/shared';
+import { appHealthKey } from '../engine/facts.js';
 import type { StoredAssignment } from '../store/assignments.js';
 import type { RawStore } from '../store/raw.js';
 import { type StreamOwner, streamOf } from '../store/records.js';
@@ -169,7 +171,10 @@ export class RecordFrames {
   }
 
   async appHealth(agentId: string, jobId: string, health: AppHealth): Promise<void> {
-    this.d.store.appHealth.put(health, this.d.now());
+    // Kept under the key of the job's own app, not under the name the agent gave: names repeat across projects and
+    // agents, and a check must never stand in for the check of another app (engine/facts.ts `appHealthKey`).
+    const key = appHealthKey(this.d.store.job(jobId));
+    this.d.store.appHealth.put({ ...health, app_instance: AppInstanceId.parse(key) }, this.d.now());
     await this.frames.get('appHealth')?.(this.job(agentId, jobId), health);
   }
 

@@ -3,8 +3,8 @@
 import type { AgentMessage, ControlMessage, IngestRecord, StreamRecord } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { EngineCallError } from '../src/engine/client.js';
-import { healthToSend, RecordForwarder } from '../src/engine/facts.js';
-import { agentFrames } from '../src/ws/records.js';
+import { appHealthKey, healthToSend, RecordForwarder } from '../src/engine/facts.js';
+import { agentFrames, RecordFrames } from '../src/ws/records.js';
 import { FakeAgent } from './fake-agent.js';
 import { appPerAgent, serverControl, testControl } from './helpers/control.js';
 import { FakeRecordEngine, recordEngineConfig } from './helpers/fake-record-engine.js';
@@ -193,10 +193,33 @@ describe('records pass through control in order', () => {
     send(c.agent, 'app.health', { job_id: c.jobId, health: reach });
     await sendRecords(c.agent, c.jobId, [a.input(1)]);
     await c.records.flush();
-    expect(c.ctl.store.appHealth.of(APP)).toEqual([reach, blank]);
+    // The checks are kept for the app of this job, and go out under the name its records use.
+    const key = appHealthKey(c.ctl.store.job(c.jobId));
+    expect(c.ctl.store.appHealth.of(key)).toEqual([reach, blank].map((h) => ({ ...h, app_instance: key })));
+    expect(c.ctl.store.appHealth.of(APP)).toEqual([]);
     // A later healthy answer of another check does not hide the unhealthy one.
     expect(engine.records[1]?.app_health).toEqual(blank);
-    expect(healthToSend({ of: () => [reach] }, APP, reach.at)).toEqual(reach);
+    expect(healthToSend({ of: () => [reach] }, key, APP, reach.at)).toEqual(reach);
+  });
+
+  it('two apps with the same name keep their own health: a healthy check of one never hides the unhealthy check of the other', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const mine = c.ctl.store.job(c.jobId);
+    // Another job, on another app that happens to carry the same name (each agent starts its own).
+    const other = { ...mine, id: 'job_someoneelse1' };
+    expect(appHealthKey(other)).not.toBe(appHealthKey(mine));
+    expect(appHealthKey({ ...mine, app_instance: { id: 'default' } })).not.toBe(
+      appHealthKey({ ...mine, project_id: 'prj_other', app_instance: { id: 'default' } }),
+    );
+    const a = streamOf();
+    send(c.agent, 'app.health', { job_id: c.jobId, health: health('unhealthy', { reporter: 'agent', at: '2026-12-01T10:00:01.000Z' }) });
+    await sendRecords(c.agent, c.jobId, [a.input(0)]);
+    // The other app is checked later, under the same name, and is fine.
+    const fine = health('healthy', { reporter: 'agent', at: '2026-12-01T10:00:05.000Z' });
+    c.ctl.store.appHealth.put({ ...fine, app_instance: appHealthKey(other) as never }, '2026-12-01T10:00:05.000Z');
+    await c.records.flush();
+    expect(engine.records[0]?.app_health).toMatchObject({ app_instance: APP, result: { known: true, value: 'unhealthy' } });
   });
 });
 
@@ -239,7 +262,8 @@ describe('the record frames of an agent are routed to their modules', () => {
       'outcome completed',
     ]);
     expect(c.ctl.store.assignments.get(opened.id)?.result).toEqual(result.result);
-    expect(c.ctl.store.appHealth.latest(APP)).toEqual(check);
+    const key = appHealthKey(c.ctl.store.job(c.jobId));
+    expect(c.ctl.store.appHealth.latest(key)).toEqual({ ...check, app_instance: key });
     expect(c.ctl.store.job(c.jobId).outcome).toEqual({ type: 'completed' });
   });
 
@@ -283,31 +307,37 @@ describe('the record frames of an agent are routed to their modules', () => {
     expect(c.logs.filter((l) => l.msg.includes('outside its own jobs')).map((l) => l.extra.type)).toEqual(['assignment.result']);
   });
 
-  it('an agent reports health only for the app instance of its own job, never for one another job runs on', async () => {
+  it('an agent reports health only for the app instance of its own job, and what it reports is kept for that app alone', async () => {
     const c = await running(null);
     const job = c.ctl.store.job(c.jobId);
     // The job runs on an instance of its own: a check about any other instance is not its to report.
-    c.ctl.store.putJob({ ...job, app_instance: { id: 'inst_own' } as never });
+    c.ctl.store.putJob({ ...job, app_instance: { id: 'inst_own', url: 'http://app.test:3000' } });
     send(c.agent, 'app.health', { job_id: c.jobId, health: health('unhealthy', { reporter: 'agent', app_instance: 'inst_other' }) });
     const own = health('healthy', { reporter: 'agent', app_instance: 'inst_own' });
-    let last = send(c.agent, 'app.health', { job_id: c.jobId, health: own });
+    const last = send(c.agent, 'app.health', { job_id: c.jobId, health: own });
     await c.agent.acked(last);
-    expect(c.ctl.store.appHealth.all()).toEqual([own]);
+    const key = appHealthKey(c.ctl.store.job(c.jobId));
+    expect(c.ctl.store.appHealth.all()).toEqual([{ ...own, app_instance: key }]);
+    expect(key).toContain(job.project_id);
+    expect(c.logs.filter((l) => l.msg.includes('outside its own jobs')).length).toBe(1);
+  });
 
-    // A job without an instance of its own may not name the one another running job holds.
-    c.ctl.store.putJob({ ...job, id: 'job_someoneelse1', status: 'running', app_instance: { id: 'inst_taken' } as never });
-    c.ctl.db.prepare('UPDATE jobs SET app_instance_json = NULL WHERE id = ?').run(c.jobId);
-    send(c.agent, 'app.health', { job_id: c.jobId, health: health('unhealthy', { reporter: 'agent', app_instance: 'inst_taken' }) });
-    const shared = health('healthy', { reporter: 'agent', app_instance: 'inst_shared' });
-    last = send(c.agent, 'app.health', { job_id: c.jobId, health: shared });
-    await c.agent.acked(last);
-    expect(
-      c.ctl.store.appHealth
-        .all()
-        .map((h) => h.app_instance)
-        .sort(),
-    ).toEqual(['inst_own', 'inst_shared']);
-    expect(c.logs.filter((l) => l.msg.includes('outside its own jobs')).length).toBe(2);
+  it('a record is stored and counted as received in one step: when the count fails, the record is not kept', async () => {
+    const c = await running(null);
+    const store = c.ctl.store;
+    const frames = new RecordFrames({
+      store,
+      now: () => '2026-12-01T10:00:00.000Z',
+      log: () => {},
+      atomically: (fn) => c.ctl.db.transaction(fn)(),
+    });
+    const a = streamOf();
+    const failing = frames.record('agt_someone', c.jobId, a.gap(0), () => {
+      throw new Error('the seq was not written');
+    });
+    await expect(failing).rejects.toThrow('the seq was not written');
+    expect(store.records.recordsOfJob(c.jobId)).toEqual([]);
+    expect(store.records.stream(a.stream)).toBeNull();
   });
 
   it('a record without an id is stored once however its module fails: a gap and a rejected record are never doubled by a resend', async () => {

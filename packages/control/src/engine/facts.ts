@@ -254,14 +254,25 @@ export interface RecordForwarderDeps {
 }
 
 /**
- * The health sent with the records of an app instance: its last unhealthy check when one of its checks says so,
- * else its newest check. An instance nobody checked is sent as that: an unknown result, never as healthy.
+ * Where control keeps the health of the app a job runs on. The name of an instance is not unique: two projects may
+ * both have a `default`, and two agents that each start their own app give it the same address. So the checks of an
+ * instance are kept per project, and the checks of a job without an instance of its own are kept for that job alone;
+ * a check of one app can then never be read, or replaced, as the check of another.
  */
-export function healthToSend(store: Pick<AppHealthStore, 'of'>, appInstance: string, at: string): AppHealth {
-  const checks = store.of(appInstance);
+export function appHealthKey(job: { id: string; project_id: string; app_instance?: { id: string } | null }): string {
+  return job.app_instance ? `instance:${job.project_id}:${job.app_instance.id}` : `job:${job.id}`;
+}
+
+/**
+ * The health sent with the records of an app instance: its last unhealthy check when one of its checks says so,
+ * else its newest check. An instance nobody checked is sent as that: an unknown result, never as healthy. `key` is
+ * where the checks are kept (`appHealthKey`); the health goes out under `appInstance`, the name the records use.
+ */
+export function healthToSend(store: Pick<AppHealthStore, 'of'>, key: string, appInstance: string, at: string): AppHealth {
+  const checks = store.of(key);
   const sick = checks.find((c) => c.result.known && c.result.value === 'unhealthy');
   const newest = sick ?? checks[0];
-  if (newest) return newest;
+  if (newest) return { ...newest, app_instance: AppInstanceId.parse(appInstance) };
   return {
     app_instance: AppInstanceId.parse(appInstance),
     check: 'reachable',
@@ -351,13 +362,14 @@ export class RecordForwarder {
   private async stream(stream: StoredStream, r: ForwardResult): Promise<{ transient: boolean; message: string } | null> {
     const records = this.d.store.records;
     // The app instance of a stream does not change: its first input names it. A job without one is its own instance.
-    const instance = instanceOf(records, stream.stream) ?? this.d.store.job(stream.job_id).app_instance?.id ?? stream.job_id;
+    const job = this.d.store.job(stream.job_id);
+    const app = { key: appHealthKey(job), name: instanceOf(records, stream.stream) ?? job.app_instance?.id ?? stream.job_id };
     for (;;) {
       const batch = records.pending(stream.stream, ENGINE_MAX_RECORDS_PER_BATCH);
       const last = batch.at(-1);
       if (!last) return null;
       try {
-        const res = await this.d.engine.ingestRecords(this.outgoing(instance, batch));
+        const res = await this.d.engine.ingestRecords(this.outgoing(app, batch));
         records.markForwarded(stream.stream, last.record_no);
         for (const s of res.start_screens) records.setStartScreen(s.stream, s.start_screen);
         r.sent += res.accepted;
@@ -374,8 +386,8 @@ export class RecordForwarder {
   }
 
   /** The batch as the engine gets it: each record as stored, with whose it is and the health of its app instance. */
-  private outgoing(instance: string, batch: readonly OwnedRecord[]): IngestRecord[] {
-    const health = healthToSend(this.d.store.appHealth, instance, this.d.clock.now().toISOString());
+  private outgoing(app: { key: string; name: string }, batch: readonly OwnedRecord[]): IngestRecord[] {
+    const health = healthToSend(this.d.store.appHealth, app.key, app.name, this.d.clock.now().toISOString());
     return batch.map((b) => ({
       project_id: b.project_id,
       ...(b.run_id ? { run_id: b.run_id } : {}),
