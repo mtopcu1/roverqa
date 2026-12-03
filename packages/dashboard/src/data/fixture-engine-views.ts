@@ -2,17 +2,18 @@
 // served the way control answers listSessionEffects, listScreenElements, getElement, listScreenRevisits and
 // getScreenRevisit while an engine offers them. Derived from the sample steps and screens, so they stay in step with
 // the dataset.
-import type {
-  ActEffect,
-  ElementDetail,
-  ElementDeviation,
-  ElementSummary,
-  ImageRef,
-  Rect,
-  Revisit,
-  RevisitSummary,
-  Screen,
-  Step,
+import {
+  type ActEffect,
+  type ElementDetail,
+  type ElementDeviation,
+  type ElementSummary,
+  type ImageRef,
+  InputId,
+  type Rect,
+  type Revisit,
+  type RevisitSummary,
+  type Screen,
+  type Step,
 } from '@roverqa/shared';
 import { ApiRequestError } from './api.js';
 import { sampleLeads } from './fixture-leads.js';
@@ -29,6 +30,8 @@ const notFound = (what: string): never => {
   throw new ApiRequestError(404, 'not_found', `${what} not found`);
 };
 
+/** The input of a step's act: the id of the step with the prefix of an input. */
+const inputOf = (stepId: string) => InputId.parse(`inp_${stepId.slice(4).replace(/[^0-9A-Za-z]/g, '')}`);
 const later = (at: string, ms: number) => new Date(Date.parse(at) + ms).toISOString();
 const shift = (r: Rect, dy: number): Rect => ({ ...r, top: Math.max(0, r.top + dy) });
 
@@ -48,14 +51,14 @@ function effectOf(step: Step, all: Step[], leads: ReadonlyMap<string, string[]> 
   // Every third act on the same screen reads as unsure, so the dataset shows both kinds of confidence chip.
   const unsure = !exit && step.seq % 3 === 0;
   return {
-    fact_id: `afc_${step.id.slice(4)}`,
+    input_id: inputOf(step.id),
     step_id: step.id,
     seq: step.seq,
     summary: exit ? `Opened ${screen}` : `Changed ${screen} in place`,
     outcome: exit ? 'exit' : 'local',
     settle: 'settled',
     confidence: unsure ? { score: 0.48, reason_code: 'weak_identity' } : { score: 0.93, reason_code: 'identity_match:0.93' },
-    lead_ids: leads.get(`afc_${step.id.slice(4)}`) ?? [],
+    lead_ids: leads.get(inputOf(step.id)) ?? [],
     before,
     after,
     regions: [
@@ -108,7 +111,7 @@ function elementDetail(screen: Screen, el: ElementSummary, ctx: ElementContext):
       ...(el.kind === 'icon' ? [{ source: 'nesting', value: 'icon in row', score: null }] : []),
     ],
     uses: uses.slice(0, 5).map(({ effect: u, sessionId }) => ({
-      fact_id: u.fact_id,
+      input_id: u.input_id,
       session_id: sessionId,
       step_id: u.step_id,
       acted_at: u.timings.acted_at,
@@ -159,7 +162,7 @@ function revisitOf(screen: Screen, cause?: Step): { summary: RevisitSummary; rev
           this_rect: null,
           detail: null,
           explained_by: {
-            fact_id: cause ? `afc_${cause.id.slice(4)}` : `afc_${screen.id.slice(4)}x001`,
+            input_id: inputOf(cause?.id ?? `${screen.id}x001`),
             session_id: cause?.session_id ?? null,
             step_id: cause?.id ?? null,
             acted_at: later(previous, 600_000),
@@ -195,7 +198,8 @@ export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Ste
     screens: () => data().screens,
   };
   const leads = new Map<string, string[]>();
-  for (const it of sampleLeads(d.projectId(), now())) leads.set(it.lead.fact_id, [...(leads.get(it.lead.fact_id) ?? []), it.lead_id]);
+  const sample = sampleLeads(now());
+  for (const l of sample) leads.set(l.lead.trigger.input_id, [...(leads.get(l.lead.trigger.input_id) ?? []), l.lead_id]);
   const screen = (id: string | undefined) => d.screens().find((s) => s.id === id) ?? notFound('screen');
   const effects = (sessionId: string) => {
     const steps = d.steps().filter((s) => s.session_id === sessionId);
@@ -214,9 +218,9 @@ export function fixtureEngineViews(data: () => EngineViewsData, steps: () => Ste
       });
   const causeOn = (screenId: string | undefined) => d.steps().find((s) => s.tool === 'act' && s.screen_at_capture.screen_id === screenId);
   // The first sample lead stands for a use of each screen's Delete icon that broke its pattern.
-  const first = sampleLeads(d.projectId(), now())[0];
+  const first = sample[0];
   const deviation: ElementDeviation | null = first
-    ? { lead_id: first.lead_id, fact_id: first.lead.fact_id, summary: first.lead.observed.effect, raised_at: first.lead.raised_at }
+    ? { lead_id: first.lead_id, input_id: first.lead.trigger.input_id, summary: first.lead.observed.text, raised_at: first.received_at }
     : null;
   return {
     listSessionEffects: (a) => {

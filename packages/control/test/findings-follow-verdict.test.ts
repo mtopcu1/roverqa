@@ -1,9 +1,9 @@
 // Findings follow the verdict: a finding is made from a lead only when its check has a verdict, the verdict maps one
 // to one to the status of the finding and of the lead in the inbox, and leads with the same key as sent are one
 // finding. Could not check makes no finding: the lead is open again with its reason.
-import type { Job, LeadV2, Verdict } from '@roverqa/shared';
+import { FindingVerification, type Job, type LeadV2, SentLeads, type Verdict } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { SentLeads } from '../src/engine/leads.js';
+import type { SentLeads as LeadsAsSent } from '../src/engine/leads.js';
 import { type LeadChecks, leadChecks } from '../src/engine/verification.js';
 import { appPerAgent, serverControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -77,7 +77,7 @@ const count = (ctl: Srv['control']) =>
   (ctl.db.prepare('SELECT COUNT(*) AS n FROM findings WHERE project_id = ?').get(PROJECT) as { n: number }).n;
 
 /** Reads the leads, lets every open check take its steps, then lets the findings follow. */
-async function settle(c: { sent: SentLeads; checks: LeadChecks; ctl: Srv['control'] }): Promise<void> {
+async function settle(c: { sent: LeadsAsSent; checks: LeadChecks; ctl: Srv['control'] }): Promise<void> {
   await c.sent.sync();
   for (let i = 0; i < 3; i++) await c.checks.advance();
   c.ctl.findings.followVerdicts();
@@ -315,5 +315,74 @@ describe('findings follow the verdict', () => {
     await replayed(c, `plan:${l.id}`);
     const id = findingOf(c, l.id).id;
     expect(JSON.stringify(c.ctl.pipeline.build(PROJECT))).not.toContain(id);
+  });
+});
+
+describe('one lead shape', () => {
+  const api = async (c: Running, path: string, body?: unknown) => {
+    const res = await fetch(`${c.s.url}/api/v1${path}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { authorization: `Bearer ${c.s.apiToken}`, 'content-type': 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+    return { status: res.status, body: (await res.json()) as unknown };
+  };
+  const inbox = async (c: Running) => SentLeads.parse((await api(c, `/projects/${PROJECT}/leads`)).body).leads;
+
+  it('a lead the engine raises on contract 2 shows in the inbox and its verdict in the finding', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(c, engine, { id: 'lead:1', key: 'k:1' }, verdict('reproduced', ['violated', 'violated']));
+    await replayed(c, `plan:${l.id}`);
+    const f = findingOf(c, l.id);
+
+    const leads = await inbox(c);
+    expect(leads).toHaveLength(1);
+    expect(leads[0]).toMatchObject({
+      lead_id: l.id,
+      checker: 'engine',
+      status: 'reproduced',
+      verdict: { type: 'reproduced' },
+      finding_id: f.id,
+      read_only: false,
+      lead: l,
+    });
+
+    const shown = FindingVerification.parse((await api(c, `/findings/${f.id}/verification`)).body);
+    expect(shown).toMatchObject({ finding_id: f.id, read_only: false });
+    expect(shown.checks).toHaveLength(1);
+    expect(shown.checks[0]).toMatchObject({
+      lead_id: l.id,
+      state: 'judged',
+      waiting: null,
+      strategies: ['full_path'],
+      verdict: { lead_id: l.id, verdict: { type: 'reproduced' } },
+    });
+    expect(shown.checks[0]?.verdict?.attempts.map((a) => a.judgement.result)).toEqual(['violated', 'violated']);
+  });
+
+  it('a person dismisses a lead and asks for its check by the id it was sent with', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const held = serve(c, engine, { id: 'lead:held', key: 'k:held', gate: { type: 'held', reason: 'expectation_unknown' } });
+    const open = serve(c, engine, { id: 'lead:open', key: 'k:open' }, verdict('could_not_check', ['unknown']));
+    await replayed(c, `plan:${open.id}`);
+    expect(stored(c, open.id).status).toBe('open');
+
+    const actions = `/projects/${PROJECT}/leads/actions`;
+    // A held lead is never checked: asking is refused, and it stays as it is.
+    expect((await api(c, actions, { action: 'check', lead_ids: [held.id] })).status).toBe(409);
+    const checked = await api(c, actions, { action: 'check', lead_ids: [open.id] });
+    expect(checked.status).toBe(200);
+    expect(checked.body).toMatchObject({ items: [{ lead_id: open.id, status: 'checking' }] });
+    const dismissed = await api(c, actions, { action: 'dismiss', lead_ids: [held.id, open.id] });
+    expect(dismissed.body).toMatchObject({
+      items: [
+        { lead_id: held.id, status: 'dismissed' },
+        { lead_id: open.id, status: 'dismissed' },
+      ],
+    });
+    expect((await inbox(c)).map((x) => x.status)).toEqual(['dismissed', 'dismissed']);
+    expect((await api(c, actions, { action: 'dismiss', lead_ids: ['lead:none'] })).status).toBe(404);
   });
 });

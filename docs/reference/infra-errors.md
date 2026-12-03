@@ -12,7 +12,7 @@ A refusal by a model service says nothing about the app under test. So it is nev
 |---|---|
 | A step (`look`, `act`, …) | `Step.result.status: infra_error`, with `Step.result.infra_error` |
 | A repro attempt | `ReproAttempt.outcome: infra_error`, with `ReproAttempt.infra_error`. Never counts for the verdict. |
-| A verification attempt (engine) | `outcome: inconclusive`, `reason_code: infra_error`, with `VerifyAttempt.infra_error` |
+| An attempt of a checker's plan | The step or measurement it failed on is recorded as unknown, with the service that failed |
 | The job | Ends `blocked` (`JobStatus`), with `Job.infra_error`. Never `completed`. |
 | The run | Budget or auth: the run's queue is held ([Circuit breaker](#circuit-breaker)). A run whose jobs all ended `blocked` or `failed` ends `failed` with `end_reason: infra_error`. |
 

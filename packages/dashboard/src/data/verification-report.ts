@@ -1,285 +1,109 @@
-// The engine's verification report as the finding detail shows it (getFindingVerification): the verdict and what the
-// other verdicts mean, the cause, the strategies in the order the engine tries them (tried, used, skipped), the
-// attempts of the deciding round, how a broken step was got past, and the trigger's before and after frames.
-// Pure: the page and the tests read the same rows. Reasons go through the shared plain wording
-// (verification-wording.ts); the raw line stays available for a collapsed Details.
-import {
-  type FindingVerification,
-  type ImageRef,
-  isKnown,
-  VERIFY_REASON_CODES,
-  type VerifyAttempt,
-  type VerifyReport,
-  type VerifyVerdict,
-} from '@roverqa/shared';
+// The verification of a finding as the finding detail shows it (getFindingVerification): one row per check of a lead
+// the finding was made of, with its verdict and what the verdict means, where the check is while it has no verdict
+// (and why it waits), the strategies of its plans in the order they came, and the attempts with what each showed.
+// Pure: the page and the tests read the same rows. Nothing here is worked out: the verdict is the one the checker sent.
+import type { FindingCheck, FindingVerification, Unknown, Verdict } from '@roverqa/shared';
 import type { Tone } from './derive.js';
-import { plainWording, strategyName } from './verification-wording.js';
+import { reasonText } from './leads-view.js';
+import { unknownWords } from './unknown-words.js';
+import { strategyName } from './verification-wording.js';
 
-export interface VerdictText {
-  verdict: VerifyVerdict;
+type VerdictType = Verdict['verdict']['type'];
+type Attempt = Verdict['attempts'][number];
+
+interface Wording {
   label: string;
   tone: Tone;
-  /** What this verdict means, in one line. */
+  /** What it means, in one line. */
   meaning: string;
 }
 
-/** Every verdict, in the order the banner explains them. */
-const INCONCLUSIVE: VerdictText = {
-  verdict: 'inconclusive',
-  label: 'Inconclusive',
-  tone: 'violet',
-  meaning: 'No decision: the path broke, the app was elsewhere, the host was busy or time ran out.',
+/** Every verdict a checker can send. `could_not_check` is followed by its reason. */
+const VERDICT_TEXT: Record<VerdictType, Wording> = {
+  reproduced: { label: 'Reproduced', tone: 'accent', meaning: 'The check showed the problem again.' },
+  flaky: { label: 'Flaky', tone: 'warn', meaning: 'Some attempts showed the problem and others did not.' },
+  not_reproduced: { label: 'Not reproduced', tone: 'neutral', meaning: 'The check did not show the problem again.' },
+  could_not_check: { label: 'Could not check', tone: 'violet', meaning: 'The check could not say whether the problem is there' },
 };
 
-export const VERDICTS: readonly VerdictText[] = [
-  { verdict: 'reproduced', label: 'Reproduced', tone: 'accent', meaning: 'Enough attempts on a fresh app showed the bug again.' },
-  { verdict: 'flaky', label: 'Flaky', tone: 'warn', meaning: 'Some attempts showed the bug, fewer than needed to call it reproduced.' },
-  {
-    verdict: 'not_reproduced',
-    label: 'Not reproduced',
+/** Where a check without a verdict is. */
+const STATE_TEXT: Record<FindingCheck['state'], Wording> = {
+  requested: { label: 'Requested', tone: 'neutral', meaning: 'Asked of the checker. No plan is being replayed yet.' },
+  running: { label: 'Running', tone: 'info', meaning: 'A plan is being replayed.' },
+  stopped: {
+    label: 'Stopped',
     tone: 'neutral',
-    meaning: 'Every planned attempt reached the trigger and the bug did not show.',
+    meaning: 'Ended without a verdict: the lead was held back, dismissed or closed meanwhile.',
   },
-  INCONCLUSIVE,
-];
-
-export const verdictText = (v: VerifyVerdict): VerdictText => VERDICTS.find((x) => x.verdict === v) ?? INCONCLUSIVE;
-
-/** Why, as plain words, per reason code: the line people read when the engine's own reason is missing or terse. */
-const REASON_WORDS: Record<(typeof VERIFY_REASON_CODES)[number], string> = {
-  confirmed: 'The bug showed again on a fresh app',
-  partial: 'The bug showed on some attempts only',
-  symptom_absent: 'The app behaved correctly every time',
-  path_broken: 'A step of the path could not be done',
-  wrong_screen: 'The app was not on the right screen before the trigger',
-  job_lost: 'The replay job was lost before it finished',
-  host_busy: 'The host was too busy to measure',
-  deadline: 'The verification ran out of time',
-  app_unavailable: 'The app did not come up',
-  conflict: 'The measurement and the vision check disagreed',
-  infra_error: 'A model service refused (credits, key, rate limit or outage), so nothing was learned about the app',
-  error: 'Something went wrong while verifying',
+  // A judged check has a verdict; this line shows only if one came without.
+  judged: { label: 'Judged', tone: 'neutral', meaning: 'The checker sent no verdict with this check.' },
 };
 
-export const reasonWords = (code: string): string => (isKnown(VERIFY_REASON_CODES, code) ? REASON_WORDS[code] : REASON_WORDS.error);
-
-/** The report's cause: the plain line, the raw line for Details, and what the winning path assumed. */
-export function causeOf(r: VerifyReport, strategies: FindingVerification['strategies']) {
-  const won = r.winning_strategy ? strategies[r.winning_strategy.index] : undefined;
-  const trigger = r.shortest_steps.findLast((s) => s.trigger) ?? null;
-  const raw = [r.reason, r.reason_code_raw ? `reason code: ${r.reason_code_raw}` : `reason code: ${r.reason_code}`].join('\n');
-  return {
-    summary: plainWording(r.reason),
-    code: reasonWords(r.reason_code),
-    hypothesis: won?.hypothesis?.summary ?? null,
-    trigger: trigger?.instruction ?? null,
-    raw,
-  };
+/** The verdict as the banner says it: its label and one line of meaning, with the reason when it could not check. */
+function verdictLine(v: Verdict['verdict']): Wording {
+  const text = VERDICT_TEXT[v.type];
+  return v.type === 'could_not_check' ? { ...text, meaning: `${text.meaning}: ${unknownWords(v.reason)}.` } : text;
 }
-
-export type StrategyState = 'used' | 'tried' | 'skipped' | 'running' | 'next';
-
-export interface StrategyRow {
-  index: number;
-  name: string;
-  state: StrategyState;
-  /** "2/3 reproduced", "path broke"; null when it did not run. */
-  result: string | null;
-  /** The round's note or the hypothesis it assumes, in plain words. */
-  note: string | null;
-  /** The note as stored, when the plain one differs. */
-  raw: string | null;
-  steps: number;
-}
-
-export const STRATEGY_STATE_TEXT: Record<StrategyState, { label: string; tone: Tone }> = {
-  used: { label: 'Used', tone: 'accent' },
-  tried: { label: 'Tried', tone: 'neutral' },
-  skipped: { label: 'Skipped', tone: 'neutral' },
-  running: { label: 'Running', tone: 'info' },
-  next: { label: 'Not yet', tone: 'neutral' },
-};
-
-const ROUND_RESULT: Record<VerifyVerdict, string> = {
-  reproduced: 'reproduced',
-  flaky: 'reproduced sometimes',
-  not_reproduced: 'did not reproduce',
-  inconclusive: 'could not decide',
-};
-
-/**
- * The plan's strategies in order. Used: the one whose round reproduced. Tried: a round ran and did not win. Skipped:
- * the engine decided before getting to it. While verifying, the first one without a round is running, the rest next.
- */
-export function strategyRows(v: Pick<FindingVerification, 'state' | 'strategies' | 'report'>): StrategyRow[] {
-  const rounds = v.report?.hypotheses ?? [];
-  const decided = v.state === 'done' || v.state === 'failed' || v.state === 'stopped';
-  const firstOpen = v.strategies.findIndex((_, i) => !rounds.some((h) => h.strategy === i));
-  return v.strategies.map((s, i) => {
-    const ran = rounds.filter((h) => h.strategy === i).at(-1);
-    const state: StrategyState =
-      v.report?.winning_strategy?.index === i
-        ? 'used'
-        : ran
-          ? 'tried'
-          : decided
-            ? 'skipped'
-            : v.state === 'running' && i === firstOpen
-              ? 'running'
-              : 'next';
-    const rawNote = ran?.note?.trim() || null;
-    const note = rawNote ? plainWording(rawNote) : (s.hypothesis?.summary ?? null);
-    return {
-      index: i,
-      name: strategyName(s.kind),
-      state,
-      result: ran ? `${ran.reproduced}/${ran.attempts} reproduced · ${ROUND_RESULT[ran.verdict]}` : null,
-      note,
-      raw: rawNote && rawNote !== note ? rawNote : null,
-      steps: s.path.length,
-    };
-  });
-}
-
-const FRESH: Record<string, string> = { reset: 'reset', warm: 'warm copy', restore: 'restored checkpoint' };
 
 export interface AttemptRow {
   key: string;
-  /** "Fresh app copy 1". */
-  copy: string;
-  /** How the copy was made fresh ("warm copy"); null when unknown. */
-  fresh: string | null;
-  /** "7 steps · trigger reached", "trigger not reached". */
-  reached: string;
-  result: string;
+  strategy: string;
+  /** What the attempt showed about the expectation. */
+  judgement: 'Violated' | 'Clear' | 'Unknown';
   tone: Tone;
-  /** Why an attempt did not reproduce, in plain words; the stored line apart. */
+  /** The reason of a violated attempt as sent with what was seen, or why nobody can say; null for a clear one. */
   reason: string | null;
-  raw: string | null;
-  /** "0.42" (1-minute load per CPU); null when not measured. */
-  load: string | null;
-  busy: boolean;
+  /** "86%"; null for an unknown, which has no confidence. */
+  confidence: string | null;
 }
 
-const OUTCOME: Record<VerifyAttempt['outcome'], { label: string; tone: Tone }> = {
-  reproduced: { label: 'Reproduced', tone: 'accent' },
-  not_reproduced: { label: 'Not reproduced', tone: 'neutral' },
-  inconclusive: { label: 'Could not decide', tone: 'violet' },
-};
+const pct = (confidence: number) => `${Math.round(confidence * 100)}%`;
+// An unknown judgement is an unknown with a result beside it.
+const asUnknown = (j: Extract<Attempt['judgement'], { result: 'unknown' }>): Unknown => j;
 
-/** The deciding round's attempts, one row per fresh app copy. */
-export function attemptRows(r: VerifyReport): AttemptRow[] {
-  const fresh = r.environment?.fresh_start ? (FRESH[r.environment.fresh_start] ?? r.environment.fresh_start) : null;
-  return [...r.attempts]
-    .sort((a, b) => a.index - b.index)
-    .map((a) => {
-      const steps = a.steps_reached == null ? null : `${a.steps_reached} step${a.steps_reached === 1 ? '' : 's'}`;
-      const reached = [steps, a.reached_trigger ? 'trigger reached' : 'trigger not reached'].filter(Boolean).join(' · ');
-      const raw = a.reason?.trim() || null;
-      const reason = raw ? plainWording(raw) : a.reason_code ? reasonWords(a.reason_code) : null;
-      return {
-        key: `${a.job_id}:${a.index}`,
-        copy: `Fresh app copy ${a.index + 1}`,
-        fresh,
-        reached,
-        result: OUTCOME[a.outcome].label,
-        tone: OUTCOME[a.outcome].tone,
-        reason: a.outcome === 'reproduced' ? null : reason,
-        raw: a.outcome === 'reproduced' || raw === reason ? null : raw,
-        load: a.host_load == null ? null : a.host_load.toFixed(2),
-        busy: a.reason_code === 'host_busy',
-      };
-    });
+function attemptRow(a: Attempt): AttemptRow {
+  const j = a.judgement;
+  const base = { key: a.attempt_id, strategy: strategyName(a.strategy) };
+  if (j.result === 'clear') return { ...base, judgement: 'Clear', tone: 'neutral', reason: null, confidence: pct(j.confidence) };
+  if (j.result === 'unknown')
+    return { ...base, judgement: 'Unknown', tone: 'violet', reason: unknownWords(asUnknown(j)), confidence: null };
+  const seen = j.measurement.type === 'effect' ? `: ${j.measurement.text}` : '';
+  return { ...base, judgement: 'Violated', tone: 'accent', reason: `${reasonText(j.reason_code)}${seen}`, confidence: pct(j.confidence) };
 }
 
-export interface LadderRung {
-  /** The round's place in the order the engine ran them. */
+export interface CheckRow {
   key: string;
-  name: string;
-  outcome: string;
+  /** The lead that was checked, as sent. */
+  leadId: string;
+  state: FindingCheck['state'];
+  /** The verdict as sent; null while the check has none. */
+  verdict: VerdictType | null;
+  label: string;
   tone: Tone;
+  /** What the verdict means, or where the check is while it has none. */
+  line: string;
+  /** Why the check waits for its checker, in plain words; null when it does not wait. */
+  waiting: string | null;
+  /** The strategy of each plan, in the order they came: its place (from 1) and its name in words. */
+  strategies: { n: number; name: string }[];
+  attempts: AttemptRow[];
 }
 
-export interface BrokenStepLadder {
-  /** "Step 3 broke on the shortened path from what Rover learned: …". */
-  broke: string;
-  raw: string | null;
-  /** The strategies tried after it, in order. */
-  rungs: LadderRung[];
-  /** How it ended: got past it with a strategy, or not. */
-  outcome: string;
-  recovered: boolean;
-}
-
-/** A strategy's name inside a sentence: lower-case the first letter only, so "Rover" stays a name. */
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
-
-const BROKE = /(?:step|setup broke at step|path broke at step) (\d+)/i;
-
-/**
- * When a step broke (an attempt ended `path_broken`, or a round's note says a step broke), the engine moves on to the
- * next strategy: the ladder lists every strategy from the one that broke, and whether one got past the break.
- */
-export function brokenStepLadder(r: VerifyReport): BrokenStepLadder | null {
-  const rounds = r.hypotheses;
-  const brokenAttempt = r.attempts.find((a) => a.reason_code === 'path_broken');
-  const brokenRound = rounds.findIndex((h) => h.verdict === 'inconclusive' && /broke|broken/i.test(h.note ?? ''));
-  if (!brokenAttempt && brokenRound < 0) return null;
-  const line = (brokenAttempt?.reason ?? rounds[brokenRound]?.note ?? '').trim();
-  const step = BROKE.exec(line)?.[1];
-  const from = brokenRound >= 0 ? brokenRound : rounds.findIndex((h) => h.strategy === brokenAttempt?.strategy);
-  const at = rounds[from];
-  const where = at ? ` on the ${lowerFirst(strategyName(at.kind))}` : '';
-  const rungs = (from >= 0 ? rounds.slice(from) : rounds).map(
-    (h, n): LadderRung => ({
-      key: `${h.strategy}:${n}`,
-      name: strategyName(h.kind),
-      outcome: ROUND_RESULT[h.verdict],
-      tone: h.verdict === 'reproduced' ? 'accent' : h.verdict === 'flaky' ? 'warn' : h.verdict === 'inconclusive' ? 'violet' : 'neutral',
-    }),
-  );
-  const winner = r.winning_strategy ? strategyName(r.winning_strategy.kind) : null;
-  const plain = line ? plainWording(line) : null;
-  return {
-    broke: `${step ? `Step ${step}` : 'A step'} broke${where}${plain ? `: ${plain}` : ''}`,
-    raw: line && line !== plain ? line : null,
-    rungs,
-    outcome: winner ? `Got past it: the ${lowerFirst(winner)} reproduced the bug.` : 'No strategy got past the broken step.',
-    recovered: !!winner,
-  };
-}
-
-/** The trigger's before and after frames: from a reproduced attempt, else from any that reached the trigger. */
-export function triggerFrames(r: VerifyReport): { before: ImageRef | null; after: ImageRef | null } | null {
-  const pick =
-    r.attempts.find((a) => a.outcome === 'reproduced' && (a.evidence.before || a.evidence.after)) ??
-    r.attempts.find((a) => a.reached_trigger && (a.evidence.before || a.evidence.after));
-  return pick ? { before: pick.evidence.before, after: pick.evidence.after } : null;
-}
-
-/** "3 of 3 attempts reproduced on a fresh app". */
-export function roundLine(r: VerifyReport): string | null {
-  if (!r.round) return null;
-  const reproduced = r.attempts.filter((a) => a.outcome === 'reproduced').length;
-  return `${reproduced} of ${r.round.attempts_planned} attempt${r.round.attempts_planned === 1 ? '' : 's'} reproduced on a fresh app · ${r.round.confirm_min} needed`;
-}
-
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-
-/** The state line while there is no report yet. */
-export function pendingLine(v: Pick<FindingVerification, 'state' | 'error' | 'strategies'>): string | null {
-  switch (v.state) {
-    case 'planning':
-      return 'The engine is planning how to verify this finding.';
-    case 'running':
-      return `Verifying on a fresh app · ${v.strategies.length} strateg${v.strategies.length === 1 ? 'y' : 'ies'} planned`;
-    case 'failed':
-      return `The verification could not finish${v.error ? `: ${plainWording(v.error)}` : ''}`;
-    case 'stopped':
-      return `The verification was stopped${v.error ? `: ${plainWording(v.error)}` : ''}`;
-    case 'done':
-      return v.error ? capital(plainWording(v.error)) : null;
-    default:
-      return null;
-  }
+/** The checks of a finding, oldest first, as rows. Empty when no lead of the finding was checked. */
+export function checkRows(v: Pick<FindingVerification, 'checks'>): CheckRow[] {
+  return v.checks.map((c, i) => {
+    const text = c.verdict ? verdictLine(c.verdict.verdict) : STATE_TEXT[c.state];
+    return {
+      key: `${c.lead_id}:${c.requested_at}:${i}`,
+      leadId: c.lead_id,
+      state: c.state,
+      verdict: c.verdict?.verdict.type ?? null,
+      label: text.label,
+      tone: text.tone,
+      line: text.meaning,
+      waiting: c.waiting ? `Waiting for the checker: ${unknownWords(c.waiting)}` : null,
+      strategies: c.strategies.map((s, i) => ({ n: i + 1, name: strategyName(s) })),
+      attempts: (c.verdict?.attempts ?? []).map(attemptRow),
+    };
+  });
 }

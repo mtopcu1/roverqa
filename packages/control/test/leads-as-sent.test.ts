@@ -407,7 +407,7 @@ describe('the check of a lead', () => {
     await settle(c);
     endJob(c, replayJob(c, `plan:${l.id}`));
     await settle(c);
-    const res = await fetch(`${c.s.url}/api/v1/projects/${PROJECT}/leads/sent`, { headers: { authorization: `Bearer ${c.s.apiToken}` } });
+    const res = await fetch(`${c.s.url}/api/v1/projects/${PROJECT}/leads`, { headers: { authorization: `Bearer ${c.s.apiToken}` } });
     expect(res.status).toBe(200);
     const body = SentLeadList.parse(await res.json());
     expect(body.waiting).toEqual([]);

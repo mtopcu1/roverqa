@@ -587,11 +587,11 @@ function TrialResult({ r }: { r: TestRuleResponse }) {
       {samples.length > 0 && (
         <ul className="trial-samples">
           {samples.map((s) => (
-            <li key={s.fact_id}>
+            <li key={s.input_id}>
               <BlobImg image={s.frame} alt={`${s.screen_name} when the rule hit`} className="trial-frame" />
               <div className="rule-text">
                 <span className="rule-name">{s.screen_name}</span>
-                <span className="meta">{s.observed.effect}</span>
+                <span className="meta">{s.observed.text}</span>
               </div>
             </li>
           ))}

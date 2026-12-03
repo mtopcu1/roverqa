@@ -804,7 +804,7 @@ main:focus-visible {
   background: var(--status-warn);
 }
 
-/* Overview › Engine cost: one line per part (where it runs, per confirmed bug, total), then leads per layer. */
+/* Overview › Engine cost: one line per part (where it runs, per confirmed bug, total), then leads per oracle. */
 .cost-lines {
   display: flex;
   flex-direction: column;
@@ -3259,9 +3259,9 @@ fieldset.seg {
   overflow-wrap: anywhere;
 }
 
-/* ------------------------------------------------------------------ finding: the engine's verification report */
+/* ------------------------------------------------------------------ finding: the checks of its leads */
 
-/* Verdict and cause lead the finding: the banner's left edge carries the verdict's colour. */
+/* The verdict of each check leads the finding: the banner's left edge carries the verdict's colour. */
 .verdict-banner {
   border: 1px solid var(--border-default);
   border-left: 3px solid var(--border-strong);
@@ -3282,6 +3282,10 @@ fieldset.seg {
   border-left-color: var(--status-warn);
 }
 
+.verdict-banner.info {
+  border-left-color: var(--status-info);
+}
+
 .verdict-banner.violet {
   border-left-color: var(--status-violet);
 }
@@ -3297,53 +3301,21 @@ fieldset.seg {
   margin-left: auto;
 }
 
-.verdict-cause .k,
 .verify-title {
   font-size: var(--size-meta);
   font-weight: 500;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 0.04em;
+  margin: 0 0 8px;
 }
 
-.verdict-cause p {
-  margin: 4px 0 0;
+.verdict-line {
+  margin: 0;
   overflow-wrap: anywhere;
 }
 
-.verdict-legend summary,
-.verification-pending summary {
-  cursor: pointer;
-  color: var(--text-secondary);
-  font-size: var(--size-meta-lg);
-}
-
-.verdict-legend dl {
-  margin: 8px 0 0;
-  display: grid;
-  gap: 6px;
-}
-
-.verdict-legend dl > div {
-  display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
-  gap: 8px;
-  align-items: baseline;
-  padding: 4px 6px;
-  border-radius: var(--radius-control);
-  font-size: var(--size-meta-lg);
-}
-
-.verdict-legend dl > div.current {
-  background: var(--bg-raised);
-}
-
-.verdict-legend dt,
-.verdict-legend dd {
-  margin: 0;
-}
-
-.verification-pending {
+.verdict-from-before {
   margin: 0 0 16px;
 }
 
@@ -3354,14 +3326,9 @@ fieldset.seg {
   margin-top: 16px;
 }
 
-.verify-title {
-  margin: 0 0 8px;
-}
-
-.verify-strategies,
-.verify-ladder {
+.verify-strategies {
   list-style: none;
-  margin: 0;
+  margin: 0 0 8px;
   padding: 0;
   display: flex;
   flex-direction: column;
@@ -3378,19 +3345,6 @@ fieldset.seg {
   font-size: var(--size-meta-lg);
 }
 
-.verify-strategies li[data-state="used"] {
-  border-color: var(--accent-default);
-}
-
-.verify-strategies li[data-state="skipped"],
-.verify-strategies li[data-state="next"] {
-  border-style: dashed;
-}
-
-.verify-strategies li[data-state="skipped"] .verify-strategy-name {
-  color: var(--text-secondary);
-}
-
 .verify-strategy-n {
   flex: none;
   width: 20px;
@@ -3402,21 +3356,6 @@ fieldset.seg {
   align-items: center;
   justify-content: center;
   font-size: var(--size-meta);
-}
-
-.verify-strategy-body {
-  min-width: 0;
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.verify-strategy-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
 }
 
 .verify-strategy-name {
@@ -3433,60 +3372,6 @@ fieldset.seg {
   text-align: left;
 }
 
-.verify-foot {
-  margin: 6px 0 0;
-}
-
-.verify-broke {
-  margin: 0;
-  font-size: var(--size-meta-lg);
-  overflow-wrap: anywhere;
-}
-
-.verify-ladder {
-  margin: 8px 0;
-}
-
-.verify-ladder li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 8px;
-  font-size: var(--size-meta-lg);
-  padding-left: 14px;
-  position: relative;
-}
-
-.verify-ladder li::before {
-  content: "↓";
-  position: absolute;
-  left: 0;
-  color: var(--text-muted);
-}
-
-.verify-ladder li:first-child::before {
-  content: "•";
-}
-
-.verify-frames {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.verify-frames figure {
-  margin: 0;
-  min-width: 0;
-}
-
-.verify-frame {
-  display: block;
-  width: 100%;
-  height: auto;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-control);
-}
-
 .finding-actions {
   margin-top: 12px;
   flex-wrap: wrap;
@@ -3498,15 +3383,6 @@ fieldset.seg {
 
 /* Phone: compact lists, and Open issue and Re-run pinned to the bottom of the window. */
 @media (max-width: 640px) {
-  .verdict-legend dl > div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
-
-  .verify-frames {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   /* Each attempt as a short card: label and value per line instead of a wide table. */
   .verify-attempts thead {
     display: none;
@@ -3542,7 +3418,7 @@ fieldset.seg {
     padding-bottom: 72px;
   }
 
-  /* A linked finding leads on a phone: its verdict and cause come before the list. */
+  /* A linked finding leads on a phone: its verdict comes before the list. */
   .findings-grid.linked > .finding-detail {
     order: -1;
   }
@@ -4606,7 +4482,7 @@ fieldset.seg {
   }
 }
 
-/* leads inbox */
+/* sidebar counts */
 
 .nav-count {
   margin-left: auto;
@@ -4632,6 +4508,7 @@ fieldset.seg {
   overflow-wrap: anywhere;
   min-width: 0;
 }
+/* Leads: the filter chips. */
 .lead-filters {
   display: flex;
   flex-wrap: wrap;
@@ -4645,252 +4522,10 @@ fieldset.seg {
   padding: 0;
   min-width: 0;
 }
+
 .chip-count {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-}
-.lead-sort {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-left: auto;
-}
-.leads-grid {
-  display: grid;
-  grid-template-columns: 380px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-.lead-list {
-  padding: 4px 16px;
-  min-width: 0;
-}
-.lead-row {
-  width: calc(100% + 24px);
-  text-align: left;
-  border: 0;
-}
-.lead-count {
-  font-size: var(--size-meta);
-  color: var(--text-secondary);
-}
-.lead-detail {
-  min-width: 0;
-}
-.lead-detail .card-title {
-  overflow-wrap: anywhere;
-}
-.lead-context {
-  margin: 0 0 12px;
-  overflow-wrap: anywhere;
-}
-.lead-compare {
-  margin-top: 12px;
-}
-.lead-compare p {
-  margin: 0 0 6px;
-  overflow-wrap: anywhere;
-}
-.lead-label {
-  margin: 16px 0 6px;
-  font-size: var(--size-meta-lg);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-}
-.lead-compare .lead-label {
-  margin-top: 0;
-}
-.lead-facts {
-  display: grid;
-  gap: 8px;
-  margin: 12px 0 0;
-}
-.lead-facts > div {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 8px;
-}
-.lead-facts dt {
-  color: var(--text-muted);
-}
-.lead-facts dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.lead-frames {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
-  gap: 12px;
-}
-.lead-frame {
-  margin: 0;
-  min-width: 0;
-}
-.lead-shot {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 16 / 9;
-}
-.lead-frame figcaption {
-  margin-top: 4px;
-}
-.lead-observations {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  gap: 6px;
-}
-.lead-observations li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-width: 0;
-}
-.lead-actions {
-  margin-top: 16px;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-/* status path */
-.status-path {
-  list-style: none;
-  margin: 0 0 12px;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 4px;
-  font-size: var(--size-meta-lg);
-}
-.status-step {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-muted);
-}
-.status-step + .status-step::before {
-  content: "";
-  width: 16px;
-  height: 1px;
-  background: var(--border-strong);
-  margin-right: 4px;
-}
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  border: 1.5px solid var(--border-strong);
-}
-.status-step.done {
-  color: var(--text-secondary);
-}
-.status-step.done .status-dot {
-  background: var(--text-secondary);
-  border-color: var(--text-secondary);
-}
-.status-step.current {
-  color: var(--text-primary);
-  font-weight: 500;
-}
-.status-step.current .status-dot {
-  background: var(--accent-default);
-  border-color: var(--accent-default);
-}
-.status-step.current.not_confirmed .status-dot,
-.status-step.current.dismissed .status-dot {
-  background: var(--text-muted);
-  border-color: var(--text-muted);
-}
-
-/* measured against the limit */
-.measured {
-  margin: 0 0 4px;
-}
-.measured-line {
-  margin: 0 0 8px;
-  overflow-wrap: anywhere;
-}
-.limit-bar,
-.gauge {
-  position: relative;
-  height: 10px;
-  border-radius: var(--radius-pill);
-  background: var(--bg-raised);
-  margin: 4px 0 22px;
-}
-.limit-fill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  border-radius: var(--radius-pill);
-  background: var(--status-warn);
-}
-.limit-mark,
-.gauge-limit {
-  position: absolute;
-  top: -4px;
-  bottom: -4px;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--text-primary);
-}
-.gauge-track {
-  position: absolute;
-  inset: 0;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, var(--status-danger-subtle) 0%, var(--status-warn-subtle) 45%, var(--accent-subtle) 75%);
-}
-.gauge-tick {
-  position: absolute;
-  top: 100%;
-  width: 1px;
-  height: 4px;
-  background: var(--border-strong);
-}
-.gauge-tick-label {
-  position: absolute;
-  top: 5px;
-  transform: translateX(-50%);
-  font-size: var(--size-meta);
-  color: var(--text-muted);
-}
-.gauge-needle {
-  position: absolute;
-  top: -3px;
-  width: 16px;
-  height: 16px;
-  margin-left: -8px;
-  border-radius: 50%;
-  background: var(--accent-default);
-  border: 2px solid var(--bg-surface);
-}
-.gauge-needle.below {
-  background: var(--status-danger);
-}
-.swatches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
-  align-items: center;
-}
-.swatch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-}
-.swatch-chip {
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  border: 1px solid var(--border-strong);
-}
-.swatch-sample {
-  padding: 4px 10px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--border-default);
-  font-weight: 500;
 }
 
 /* confidence */
@@ -4924,73 +4559,7 @@ fieldset.seg {
   border-color: var(--text-muted);
 }
 
-/* toggle */
-.toggle-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin-top: 16px;
-}
-.toggle {
-  position: relative;
-  flex: none;
-  width: 34px;
-  height: 20px;
-  padding: 0;
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-raised);
-  cursor: pointer;
-}
-.toggle-knob {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--text-secondary);
-  transition: left 0.15s;
-}
-.toggle.on {
-  background: var(--accent-default);
-  border-color: var(--accent-default);
-}
-.toggle.on .toggle-knob {
-  left: 16px;
-  background: var(--text-on-accent);
-}
-.toggle:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-.toggle-text {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-}
-.toggle-hint {
-  font-size: var(--size-meta-lg);
-  overflow-wrap: anywhere;
-}
-
-@media (max-width: 899.98px) {
-  .leads-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .lead-sort {
-    margin-left: 0;
-  }
-}
-
-@media (max-width: 480px) {
-  .lead-facts > div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 2px;
-  }
-}
-
-/* Leads as sent (Leads, view "As sent"): one block per lead. */
+/* Leads: one block per lead. */
 .sent-leads {
   padding: 4px 16px;
   min-width: 0;
@@ -5004,6 +4573,16 @@ fieldset.seg {
 }
 .sent-lead:last-child {
   border-bottom: 0;
+}
+/* The lead a step or an element linked to. */
+.sent-lead.selected {
+  box-shadow: inset 3px 0 0 var(--accent-default);
+  padding-left: 12px;
+}
+.sent-lead-actions {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 4px;
 }
 .sent-lead-sightings ul {
   margin: 4px 0 0;

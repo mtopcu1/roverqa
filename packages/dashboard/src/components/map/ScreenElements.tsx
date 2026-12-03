@@ -135,7 +135,7 @@ function ElementSections({ el }: { el: ElementDetail }) {
             const href = stepHref(u.session_id, u.step_id);
             const outcome = outcomeText(u.outcome);
             return (
-              <li key={u.fact_id}>
+              <li key={u.input_id}>
                 {href ? <Link to={href}>{u.effect}</Link> : <span>{u.effect}</span>}
                 {outcome && <span className="badge neutral">{outcome}</span>}
                 <Confidence score={u.confidence.score} reason={u.confidence.reason_code} compact />

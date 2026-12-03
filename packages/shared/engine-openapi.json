@@ -507,14 +507,14 @@
     "/engine/v1/ruleset/test": {
       "post": {
         "operationId": "engineTestRule",
-        "summary": "Try a user rule on a run's facts",
+        "summary": "Try a user rule on a run's inputs",
         "tags": [
           "engine"
         ],
         "parameters": [],
         "responses": {
           "200": {
-            "description": "Try a user rule on a run's facts",
+            "description": "Try a user rule on a run's inputs",
             "content": {
               "application/json": {
                 "schema": {
@@ -883,9 +883,8 @@
       "ActEffect": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "step_id": {
             "anyOf": [
@@ -958,7 +957,7 @@
             }
           },
           "timings": {
-            "$ref": "#/components/schemas/FactTimings"
+            "$ref": "#/components/schemas/ActTimings"
           },
           "elements": {
             "default": [],
@@ -969,7 +968,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "step_id",
           "seq",
           "summary",
@@ -1004,6 +1003,62 @@
       "ActId": {
         "type": "string",
         "pattern": "^act_[0-9A-Za-z]{4,40}$"
+      },
+      "ActTimings": {
+        "type": "object",
+        "properties": {
+          "acted_at": {
+            "$ref": "#/components/schemas/Timestamp"
+          },
+          "first_reaction_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "first_look_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "settled_at": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timestamp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "long_operation_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "acted_at",
+          "first_reaction_at",
+          "settled_at"
+        ],
+        "additionalProperties": false
       },
       "AppHealth": {
         "type": "object",
@@ -1258,9 +1313,8 @@
       "ChangeCause": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "session_id": {
             "anyOf": [
@@ -1293,7 +1347,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "session_id",
           "step_id",
           "acted_at",
@@ -1546,9 +1600,8 @@
           "lead_id": {
             "$ref": "#/components/schemas/EngineId"
           },
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "summary": {
             "type": "string",
@@ -1560,7 +1613,7 @@
         },
         "required": [
           "lead_id",
-          "fact_id",
+          "input_id",
           "summary",
           "raised_at"
         ],
@@ -1726,9 +1779,8 @@
       "ElementUse": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "session_id": {
             "anyOf": [
@@ -1774,7 +1826,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "session_id",
           "step_id",
           "acted_at",
@@ -2029,62 +2081,6 @@
           "from",
           "to",
           "perception"
-        ],
-        "additionalProperties": false
-      },
-      "FactTimings": {
-        "type": "object",
-        "properties": {
-          "acted_at": {
-            "$ref": "#/components/schemas/Timestamp"
-          },
-          "first_reaction_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "first_look_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "settled_at": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Timestamp"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "long_operation_ms": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "acted_at",
-          "first_reaction_at",
-          "settled_at"
         ],
         "additionalProperties": false
       },
@@ -3532,24 +3528,6 @@
         ],
         "additionalProperties": false
       },
-      "MeasuredColors": {
-        "type": "object",
-        "properties": {
-          "foreground": {
-            "type": "string",
-            "pattern": "^#[0-9a-fA-F]{6}$"
-          },
-          "background": {
-            "type": "string",
-            "pattern": "^#[0-9a-fA-F]{6}$"
-          }
-        },
-        "required": [
-          "foreground",
-          "background"
-        ],
-        "additionalProperties": false
-      },
       "Measurement": {
         "type": "object",
         "properties": {
@@ -4242,9 +4220,8 @@
       "RuleTestHit": {
         "type": "object",
         "properties": {
-          "fact_id": {
-            "type": "string",
-            "pattern": "^afc_[0-9A-Za-z]{4,40}$"
+          "input_id": {
+            "$ref": "#/components/schemas/InputId"
           },
           "screen_id": {
             "anyOf": [
@@ -4266,53 +4243,17 @@
           "observed": {
             "type": "object",
             "properties": {
-              "effect": {
+              "text": {
                 "type": "string",
-                "minLength": 1
+                "minLength": 1,
+                "maxLength": 4000
               },
               "measurement": {
-                "type": "object",
-                "properties": {
-                  "metric": {
-                    "type": "string",
-                    "pattern": "^[a-z][a-z0-9_]{0,63}(:[A-Za-z0-9._-]{1,32})?$"
-                  },
-                  "value": {
-                    "type": [
-                      "number",
-                      "string",
-                      "boolean",
-                      "null"
-                    ]
-                  },
-                  "unit": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  },
-                  "colors": {
-                    "anyOf": [
-                      {
-                        "$ref": "#/components/schemas/MeasuredColors"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "metric",
-                  "value",
-                  "unit"
-                ],
-                "additionalProperties": false
+                "$ref": "#/components/schemas/MeasurementRef"
               }
             },
             "required": [
-              "effect",
-              "measurement"
+              "text"
             ],
             "additionalProperties": false
           },
@@ -4328,7 +4269,7 @@
           }
         },
         "required": [
-          "fact_id",
+          "input_id",
           "screen_id",
           "screen_name",
           "observed",

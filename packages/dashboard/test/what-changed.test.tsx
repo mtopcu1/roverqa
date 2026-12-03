@@ -60,7 +60,7 @@ const u = (reason: Unknown['reason'], over: Partial<Unknown> = {}): Unknown => (
 
 describe('leads as sent', () => {
   it('a verdict of could not check is shown with its reason in plain words', async () => {
-    await renderApp('/leads?view=sent');
+    await renderApp('/leads');
     expect(text('[data-testid="sent-lead-check"]')).toEqual([
       'Could not check: the replay did not reach the place where it was seen (the task list was empty on the replay)',
     ]);
@@ -69,7 +69,7 @@ describe('leads as sent', () => {
   });
 
   it('a warning says "Not sure this is clickable"; a lead held back for another reason says the reason as sent', async () => {
-    await renderApp('/leads?view=sent');
+    await renderApp('/leads');
     expect(text('[data-testid="sent-lead-gate"]')).toEqual([
       'Held back by the checker: confidence under the limit of the expectation',
       'Not sure this is clickable',
@@ -78,7 +78,7 @@ describe('leads as sent', () => {
   });
 
   it('a lead lists where else it was seen, and a closed lead says why', async () => {
-    await renderApp('/leads?view=sent');
+    await renderApp('/leads');
     const [seen] = $$('[data-testid="sent-lead-sightings"]');
     expect(seen?.querySelector('summary')?.textContent).toBe('Seen again 2 times');
     expect([...(seen?.querySelectorAll('li') ?? [])].map((li) => li.textContent)).toEqual([
@@ -89,16 +89,6 @@ describe('leads as sent', () => {
     expect(closedLine({ status: 'closed', status_reason: 'app_unhealthy' })).toBe('Closed: the app was not healthy when it was seen');
     expect(closedLine({ status: 'dismissed', status_reason: 'by a person' })).toBe('Dismissed: by a person');
     expect(closedLine({ status: 'open', status_reason: 'diverged' })).toBeNull();
-  });
-
-  it('the inbox stays the first view, and the chips switch between the two', async () => {
-    await renderApp('/leads');
-    expect($$('[data-testid="sent-leads"]')).toHaveLength(0);
-    expect(text('[data-testid="view-chips"] button[aria-pressed="true"]')).toEqual(['Inbox']);
-    const asSent = $$('[data-testid="view-chips"] button').find((b) => b.textContent === 'As sent');
-    await act(async () => (asSent as HTMLButtonElement).click());
-    await settle();
-    expect($$('[data-testid="sent-lead"]')).toHaveLength(5);
   });
 });
 

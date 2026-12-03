@@ -1,42 +1,52 @@
-// A finding's verification by the engine, as the API shows it (getFindingVerification): where it is, the strategies
-// the engine planned in the order it tries them, and its report once it decided. Control keeps the plan and the
-// report it got from the engine; the dashboard's finding detail reads them here.
+// The verification of a finding, as the API shows it (getFindingVerification): the checks of the leads the finding
+// was made of, each with the strategies of its plans and the verdict as its checker sent it. Control stores them as
+// sent and computes nothing from them; the finding detail of the dashboard reads them here.
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
-import { EngineId } from '../engine/open.js';
-import { VerifyStrategy } from '../engine/verify-plan.js';
-import { VerifyReport } from '../engine/verify-report.js';
+import { Verdict } from '../engine/results.js';
+import { LeadId } from '../ids.js';
+import { Unknown } from './known.js';
 
 /**
- * Where the verification is:
- * - `none`: not verified through the engine (no engine, or verified before one was enabled);
- * - `planning`: control asked the engine for a plan;
- * - `running`: replay jobs run the plan's strategies;
- * - `done`: the engine decided, `report` holds its verdict;
- * - `failed`: the engine could not be asked or answered out of contract (`error`); the finding is inconclusive;
- * - `stopped`: a user action stopped it before the engine decided (`error` says why).
+ * Where a check is:
+ * - `requested`: asked of the checker, no plan is being replayed yet (`waiting` says why when the checker could not answer);
+ * - `running`: a plan is being replayed;
+ * - `judged`: the checker sent its verdict;
+ * - `stopped`: it ended without a verdict (the lead was held, dismissed or closed meanwhile).
  */
-export const FINDING_VERIFICATION_STATES = ['none', 'planning', 'running', 'done', 'failed', 'stopped'] as const;
-export const FindingVerificationState = named('FindingVerificationState', z.enum(FINDING_VERIFICATION_STATES));
-export type FindingVerificationState = z.infer<typeof FindingVerificationState>;
+export const FINDING_CHECK_STATES = ['requested', 'running', 'judged', 'stopped'] as const;
+
+/** One check of one lead of the finding. */
+export const FindingCheck = named(
+  'FindingCheck',
+  z.object({
+    lead_id: LeadId,
+    state: z.enum(FINDING_CHECK_STATES),
+    /** Why the check waits for its checker; null when it does not wait. */
+    waiting: Unknown.nullable(),
+    /** The strategy of each plan the checker sent for this check, in the order they came. */
+    strategies: z.array(z.string().min(1).max(64)),
+    /** The verdict as sent, with the judgement of every attempt; null until the check is judged. */
+    verdict: Verdict.nullable(),
+    requested_at: Timestamp,
+    updated_at: Timestamp,
+  }),
+);
+export type FindingCheck = z.infer<typeof FindingCheck>;
 
 export const FindingVerification = named(
   'FindingVerification',
   z.object({
     finding_id: id('finding'),
-    state: FindingVerificationState,
-    /** The engine's plan; null before it planned (or with state `none`). */
-    plan_id: EngineId.nullable(),
-    /** The plan's strategies in the order the engine tries them; [] without a plan. */
-    strategies: z.array(VerifyStrategy),
-    /** The engine's report; null until it decided. */
-    report: VerifyReport.nullable(),
-    /** Why the verification failed or was stopped; null otherwise. */
-    error: z.string().nullable(),
-    /** When the verification last changed; null with state `none`. */
-    updated_at: Timestamp.nullable(),
+    /** Oldest first; empty when no lead of the finding was checked (a finding an agent reported, for one). */
+    checks: z.array(FindingCheck),
+    /**
+     * True when the checks are those of a verification stored before leads were kept as sent: they are shown in the
+     * shape of today and nothing is asked of a checker for them again.
+     */
+    read_only: z.boolean(),
   }),
-  "A finding's verification by the engine: its state, the planned strategies and the report.",
+  'The checks of the leads a finding was made of, each with the verdict as sent.',
 );
 export type FindingVerification = z.infer<typeof FindingVerification>;
 
@@ -45,8 +55,8 @@ export const FINDING_VERIFICATION_ROUTE = {
   method: 'get',
   operationId: 'getFindingVerification',
   summary:
-    "The finding's verification by the engine: its state, the planned strategies in order and the engine's report " +
-    '(verdict, attempts, rounds tried, direct and full path); state `none` when the engine did not verify it',
+    'The checks of the leads the finding was made of: the strategies planned and the verdict as sent, attempt by attempt; ' +
+    'no checks when no lead of the finding was checked',
   tag: 'findings',
   response: FindingVerification,
 } as const;

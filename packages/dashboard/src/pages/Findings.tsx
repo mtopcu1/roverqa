@@ -12,7 +12,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router';
 import { EvidenceSteps } from '../components/evidence/EvidenceSteps.js';
 import { ReproPdfButton } from '../components/evidence/ReproPdfButton.js';
 import { FileIssueDialog, type FileIssueResult } from '../components/findings/FileIssueDialog.js';
-import { VerdictBanner, VerificationDetails, VerificationPending } from '../components/findings/VerificationReport.js';
+import { VerdictBanners, VerificationDetails } from '../components/findings/VerificationReport.js';
 import { FindingWatch } from '../components/pipeline/WatchLink.js';
 import { FullPath } from '../components/repro/FullPath.js';
 import { FindingReason, PlainReason } from '../components/repro/PlainReason.js';
@@ -323,15 +323,10 @@ function FindingDetail({
   // Direct path first (repro cause analysis): the layer's short path once one won. The full path (everything Rover did
   // up to the trigger) sits in a collapsed section, its steps that matter marked. Live repro screenshots belong to the
   // confirmation path only.
-  // An engine-verified finding: the engine's shortest steps are the direct path and its recording the full one, with
-  // the steps that matter marked, until a cause analysis finds a direct path of its own.
   const verification = useQ('getFindingVerification', { params: { finding_id: f.id } }).data ?? null;
-  const report = verification?.report ?? null;
   const paths = reproPaths(f);
-  const engineDirect = !paths.short && report?.shortest_steps.length ? report.shortest_steps : null;
-  const direct = paths.short ?? engineDirect;
-  const engineFull = engineDirect && report?.full_path?.length ? report.full_path : null;
-  const fullPath = engineFull ? engineFull.map((s) => s.step) : paths.full;
+  const direct = paths.short;
+  const fullPath = paths.full;
   const stepsOf = (path: ReproStep[]) =>
     evidenceSteps(
       { ...f, repro_path: path },
@@ -341,11 +336,11 @@ function FindingDetail({
       },
     );
   const marksOf = (path: ReproStep[], full: boolean) =>
-    path.map((s, i) => ({
+    path.map((s) => ({
       role: s.role ? STEP_ROLE_LABEL[s.role] : '',
       relevance: s.relevance ?? null,
       reason: s.reason ?? null,
-      dim: full && !!direct && !(engineFull ? engineFull[i]?.in_shortest : s.relevance),
+      dim: full && !!direct && !s.relevance,
     }));
   const steps = stepsOf(direct ?? fullPath);
   const badge = reproBadge(f);
@@ -382,11 +377,7 @@ function FindingDetail({
         {status}
       </p>
       {/* Verdict and cause first: on a phone they are what fits above the fold. */}
-      {report && verification ? (
-        <VerdictBanner report={report} strategies={verification.strategies} issue={f.issue} />
-      ) : (
-        verification && <VerificationPending verification={verification} />
-      )}
+      {verification && <VerdictBanners verification={verification} issue={f.issue} />}
       <div className="stepper" data-testid="lifecycle">
         {lifecycle(f).map((s) => (
           <span key={s.key} className={`stage ${s.state === 'pending' ? 'pending' : s.state === 'current' ? `current ${s.tone}` : ''}`}>
@@ -444,12 +435,12 @@ function FindingDetail({
             findingId={f.id}
             steps={direct ? stepsOf(fullPath) : steps}
             url={api.blobUrl}
-            marks={analysis || engineFull ? marksOf(fullPath, true) : undefined}
+            marks={analysis ? marksOf(fullPath, true) : undefined}
           />
         </FullPath>
       )}
       {analysis && analysis.hypotheses.length > 0 && <ReproLog analysis={analysis} projectId={projectId} />}
-      {verification && verification.state !== 'none' && <VerificationDetails verification={verification} />}
+      {verification && <VerificationDetails verification={verification} />}
 
       <div className="checks">
         <div className="check">

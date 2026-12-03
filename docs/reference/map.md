@@ -86,58 +86,40 @@ Registration only: no loader, no setting.
 
 ## The engine's map
 
-With an engine enabled (`engine.enabled`, [engine-contract.md](engine-contract.md#settings)) that offers the `map` capability in its hello, the engine serves the map. `EngineMapProvider` (`control/src/engine/map.ts`) is control's provider either way: while the engine is off, or doesn't offer `map` (an older engine), every call goes to the default provider, so nothing changes. The **Engine** health row then says `Control keeps its own map`.
-
-> [!NOTE]
-> Right after control starts, its own map serves until the first hello answers (a few seconds). Control asks the engine again every 5 minutes, so an engine that starts or stops offering `map` switches the map over within 5 minutes, without a restart.
+A run has one checker, written on the run. `EngineMapProvider` (`control/src/engine/map.ts`) is control's provider either way and picks the map by that checker, never by asking whether an engine is configured.
 
 ```mermaid
 flowchart LR
   C["every map consumer"] --> P[EngineMapProvider]
-  P -- "engine off, or no map capability" --> D[DefaultMapProvider]
-  P -- "engine on: reads" --> S["engine map store<br/>engine_map_state, engine_screens"]
-  P -- "engine on: raw records" --> D
-  S -- "GET /map/snapshot<br/>every 2 s when stale" --> E[(engine)]
-  P -- "identify, find screen,<br/>broken edges" --> E
-  P -- "POST /map/steering" --> E
+  P -- "run checked by the built-in checker" --> D[DefaultMapProvider]
+  P -- "run checked by the engine" --> S["snapshot as sent<br/>map_snapshots"]
+  S -- "GET /engine/v2/map<br/>every 5 s while a run is live" --> E[(engine)]
 ```
 
-| Consumer | With the engine on |
+A project is with the engine while its newest run is. For such a project:
+
+| Consumer | Answer |
 |---|---|
-| Map reads (`screens`, `snapshot`, `version`), dashboard map views | The engine's map as last read (`GET /map/snapshot`), from memory and `engine_map_state` |
-| Screen detail, observation list | Control's raw observations, under the engine screen each one is on (`engine_screen_ids`) |
-| `screen.identify` | Stored raw by control, then `POST /map/observations`; the answer carries the engine's screen id |
-| `steer.shortlist` | The engine's steering feed (`POST /map/steering`), read per project in the background. An engine without the `steering` capability: control's steering over the engine's screens |
-| `steer.pick`, claims, brief, run metrics | Control's steering over the engine's screens (`engine_screens`) |
-| `memory.route` | Shortest path over the engine's transitions, from its `start_screen_id`; broken edges avoided |
-| `memory.recall`, `memory.find_screen` | The engine's map; find screen asks the engine (`POST /map/find-screen`) |
-| Findings dedupe, issue text, repro PDF, run coverage | The engine's screens, by id or key |
-| Corrections, grey-zone reviews, merges | Off: they answer `conflict` (`map edits are off while it is enabled`) |
-| **Re-run matching** on the Map page | Hidden: the snapshot says `derived_by: engine`, and only control's own map can be matched again |
-| Startup maintenance | Off: control logs `map maintenance skipped: the engine serves the map` |
+| Map reads (`snapshot`, `version`, the start screen), dashboard map views | The engine's snapshot as last sent, kept in `map_snapshots` |
+| `screens` | Empty: the snapshot's screens are not in the shape of control's own, and none is made up |
+| `screen.identify`, steps, element outcomes, broken edges | Control's own map is not called and learns nothing. The engine learns from the records control forwards. |
+| `memory.route` to a screen of the snapshot | Not routable in control's own transitions. The way over the snapshot is `routeOnSnapshot`, in the snapshot's own edges. |
+| Corrections, uncertain pairs | Empty lists; creating a correction answers `conflict` |
+| Rebuild | The snapshot is read again, then `conflict`: `the engine checks this project and derives its map` |
+| A screen id of the snapshot | Resolves to itself. Control translates no id of the engine's. |
 
-Control keeps storing every observation, step, element outcome and broken edge as before. Its own map keeps deriving from them, so turning the engine off loses nothing.
+Every other run and project reads control's own map. Control builds no second map beside the snapshot.
 
-### Ids
-
-The engine names screens in its own ids. `engine_screen_ids` (migration 0036) records the engine screen of every observation control sent it, and `resolveScreenId` uses it:
-
-- An engine screen id resolves to itself.
-- Control's own screen id (in a step, a finding or a repro path from before the switch) resolves to the engine screen most of its observations are on.
-
-Observations stored before the switch go to the engine in the background, 50 every 2 s, oldest first, so every old id resolves once they are sent.
+> [!NOTE]
+> An engine that doesn't offer the `map` capability leaves the map to control. The **Engine** health row then says `Control keeps its own map`.
 
 ### Check it works
 
-1. Enable the engine ([engine-contract.md](engine-contract.md#settings)) and restart control.
-2. Open the dashboard's **Map** page for a project. The screens are the engine's.
-3. Look for the backfill in control's log (bash, in the repo):
+```bash
+pnpm --filter @roverqa/control exec vitest run test/map-provider.test.ts
+```
 
-   ```bash
-   docker compose -f deploy/docker-compose.yml logs control | grep "engine map"
-   ```
-
-   You see `engine map: observations sent` until `left` reaches 0.
+You see the boundary tests pass.
 
 ## Screen-id mapping
 
@@ -209,8 +191,6 @@ Turn it off when another engine owns the map: the default engine must not rewrit
 | `screen … not found` for a screen id stored before a rebuild | Resolve it with `MapProvider.resolveScreenId` before the lookup |
 | `resolveScreenId` returns null for an id a record holds | The id never came from this map, for example a demo fixture id. Rebuild the map |
 | A new RPC or route needs map data | Add a method to the matching part of `MapProvider`, and implement it in `DefaultMapProvider` and `EngineMapProvider` |
+| `the engine did not send its map; the last one stays` in control's log | The engine doesn't answer `GET /engine/v2/map`. Check the **Engine** health row. Reads keep serving the last snapshot |
+| `the engine checks this project and derives its map` (409) | The project's newest run is checked by the engine. Its map is the engine's; control doesn't edit or rebuild it |
 | The map stays control's own with the engine on | The **Engine** health row says `Control keeps its own map`: the engine doesn't offer the `map` capability. Upgrade the engine |
-| Map page empty right after enabling the engine | The engine's map is read every 2 s. Wait for `engine map: observations sent` to reach `left: 0` |
-| `engine map: snapshot read failed` in the log | The engine doesn't answer `GET /map/snapshot`. Check the **Engine** health row. Reads keep serving the last map |
-| Agents fail with `the engine could not identify the screen` | The engine is enabled but doesn't answer. Check the **Engine** health row, or turn the engine off |
-| `map edits are off while it is enabled` | The engine serves the map. Edit it in the engine, or turn the engine off |

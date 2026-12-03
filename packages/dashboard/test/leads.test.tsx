@@ -1,130 +1,108 @@
 // @vitest-environment happy-dom
-// The Leads inbox: its view helpers (status path, contrast gauge, measured vs limit, the old /warnings link), the
-// fixture adapter's listLeads / leadAction / getNavCounts, and the page: chips, grouped rows, the detail, the sidebar
-// counts and the redirect from Unusual behaviour.
-import { Lead } from '@roverqa/shared';
-import sample from '@roverqa/shared/fixtures/engine/lead.json';
+// The Leads page: its view helpers (the filter, which of Check and Dismiss apply), the fixture adapter's listLeads /
+// leadAction / getNavCounts, and the page: one list of leads as sent, the filter chips, Check and Dismiss with a
+// refusal shown in place, the finding link, the leads kept read only, the sidebar counts and the redirect from
+// Unusual behaviour.
+import type { SentLead } from '@roverqa/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { createMemoryRouter, RouterProvider } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { routes } from '../src/App.js';
+import { type Api, ApiRequestError } from '../src/data/api.js';
+import { sampleLeads } from '../src/data/fixture-leads.js';
 import { createFixtureApi } from '../src/data/fixtures.js';
 import { ApiProvider } from '../src/data/hooks.js';
-import {
-  confidenceLevel,
-  contrastView,
-  gaugePos,
-  groupActions,
-  limitView,
-  reasonText,
-  statusPath,
-  warningsRedirect,
-} from '../src/data/leads-view.js';
+import { LEAD_FILTERS, leadActions, leadFilter, shownLeads, WARNINGS_HREF } from '../src/data/leads-view.js';
 import { loadBundle } from './load.js';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const P = 'prj_taskboard';
-const lead = (over: Record<string, unknown> = {}) => Lead.parse({ ...sample, ...over });
-const ruleset = (rule: string, value: number, unit: string | null) => ({ layer: 'ruleset', rule_id: rule, limit: { value, unit } });
+const HELD = 'led_run1a1x021';
+const OPEN = 'led_run1a1x011';
+const CHECKING = 'led_run1a1x061';
+const REPRODUCED = 'led_run1a1x041';
+const CLOSED = 'led_run1a1x051';
+const FROM_BEFORE = 'led_run1a1x071';
+const make = () => createFixtureApi(loadBundle(), { speed: 0, queueDemo: false });
 
 describe('leads view', () => {
-  it('status path: new → at verification → confirmed, or not confirmed; dismissed goes straight from new', () => {
-    expect(statusPath('new').map((s) => `${s.key}:${s.state}`)).toEqual(['new:current', 'at_verification:pending', 'confirmed:pending']);
-    expect(statusPath('at_verification').map((s) => s.state)).toEqual(['done', 'current', 'pending']);
-    expect(statusPath('not_confirmed').map((s) => `${s.key}:${s.state}`)).toEqual([
-      'new:done',
-      'at_verification:done',
-      'not_confirmed:current',
-    ]);
-    expect(statusPath('dismissed').map((s) => s.key)).toEqual(['new', 'dismissed']);
+  const leads = sampleLeads(Date.parse('2026-12-01T10:00:00.000Z'));
+  const ids = (list: SentLead[]) => list.map((l) => l.lead_id);
+
+  it('the filter comes from the URL: All unless it names Open or Warnings', () => {
+    expect(LEAD_FILTERS.map((f) => leadFilter(f))).toEqual(['all', 'open', 'warnings']);
+    expect([null, '', 'dismissed'].map(leadFilter)).toEqual(['all', 'all', 'all']);
   });
 
-  it('a contrast rule shows the ratio against its limit, worked out from the colours when no ratio is sent', () => {
-    const measured = lead({
-      kind: 'suspect',
-      oracle: ruleset('wcag-text-contrast', 4.5, ':1'),
-      observed: { effect: 'grey on white', measurement: { metric: 'contrast_ratio', value: 2.9, unit: ':1', colors: null } },
-    });
-    expect(contrastView(measured)).toMatchObject({ ratio: 2.9, limit: 4.5, passes: false, foreground: null });
-    const fromColours = lead({
-      kind: 'suspect',
-      oracle: ruleset('wcag-text-contrast', 4.5, ':1'),
-      observed: {
-        effect: 'black on white',
-        measurement: { metric: 'text_colours', value: null, unit: null, colors: { foreground: '#000000', background: '#ffffff' } },
-      },
-    });
-    const c = contrastView(fromColours);
-    expect(c?.ratio).toBeCloseTo(21, 5);
-    expect(c).toMatchObject({ passes: true, foreground: '#000000', background: '#ffffff' });
-    expect(gaugePos(1)).toBe(0);
-    expect(gaugePos(21)).toBeCloseTo(1, 5);
-    expect(gaugePos(4.5)).toBeGreaterThan(gaugePos(3));
+  it('All shows every lead as sent, Open the open ones, Warnings the ones their checker held back', () => {
+    expect(shownLeads(leads, 'all')).toEqual(leads);
+    expect(shownLeads(leads, 'open').every((l) => l.status === 'open')).toBe(true);
+    expect(ids(shownLeads(leads, 'open'))).toEqual([OPEN, HELD, 'led_run1a1x031']);
+    expect(ids(shownLeads(leads, 'warnings'))).toEqual([HELD, 'led_run1a1x031']);
   });
 
-  it('any other rule shows the value against the limit; a lead with no limit shows the value alone', () => {
-    const slow = lead({
-      kind: 'suspect',
-      oracle: ruleset('response-time', 1000, 'ms'),
-      observed: { effect: 'slow', measurement: { metric: 'response_ms', value: 4200, unit: 'ms' } },
-    });
-    expect(contrastView(slow)).toBeNull();
-    expect(limitView(slow)).toMatchObject({ metric: 'response ms', value: '4200', limit: '1000 ms', bar: { value: 4200, limit: 1000 } });
-    const own = lead();
-    expect(limitView(own)?.limit ?? null).toBeNull();
-    expect(limitView(own)?.bar ?? null).toBeNull();
+  it('Check and Dismiss show only where they can apply', () => {
+    const can = (status: SentLead['status'], over: { held?: boolean; read_only?: boolean } = {}) =>
+      leadActions({ status, gate: { held: over.held ?? false, reason: null }, read_only: over.read_only ?? false });
+    expect(can('open')).toEqual({ check: true, dismiss: true });
+    for (const status of ['reproduced', 'not_reproduced', 'flaky'] as const) expect(can(status)).toEqual({ check: true, dismiss: true });
+    expect(can('open', { held: true })).toEqual({ check: false, dismiss: true });
+    expect(can('checking')).toEqual({ check: false, dismiss: true });
+    expect(can('dismissed')).toEqual({ check: false, dismiss: false });
+    expect(can('closed')).toEqual({ check: false, dismiss: false });
+    expect(can('open', { read_only: true })).toEqual({ check: false, dismiss: false });
   });
 
-  it('old /warnings links open the app-vs-itself layer with the matching status', () => {
-    expect(warningsRedirect('')).toBe('/leads?layer=app_vs_itself');
-    expect(warningsRedirect('?status=promoted')).toBe('/leads?layer=app_vs_itself&status=at_verification');
-    expect(warningsRedirect('?status=dismissed')).toBe('/leads?layer=app_vs_itself&status=dismissed');
-  });
-
-  it('actions per status, confidence words and reasons', () => {
-    expect(groupActions({ status: 'new' })).toEqual({ verify: true, dismiss: true });
-    expect(groupActions({ status: 'dismissed' })).toEqual({ verify: true, dismiss: false });
-    expect(groupActions({ status: 'confirmed' })).toEqual({ verify: false, dismiss: false });
-    expect([0.9, 0.6, 0.2].map(confidenceLevel)).toEqual(['High', 'Medium', 'Low']);
-    expect(reasonText('identity_match:0.82')).toBe('identity match (0.82)');
+  it('old /warnings links open the warnings of Leads', () => {
+    expect(WARNINGS_HREF).toBe('/leads?show=warnings');
   });
 });
 
 describe('fixture leads', () => {
-  const make = () => createFixtureApi(loadBundle(), { speed: 0, queueDemo: false });
+  const list = async (api: Api) => (await api.call('listLeads', { params: { project_id: P } })).leads;
+  const act_ = (api: Api, action: 'check' | 'dismiss', lead_ids: string[]) =>
+    api.call('leadAction', { params: { project_id: P }, body: { action, lead_ids } });
 
-  it('serves every layer, groups a lead seen twice, and counts per chip', async () => {
-    const api = make();
-    const inbox = await api.call('listLeads', { params: { project_id: P }, query: { status: 'new', sort: 'newest' } });
-    expect(new Set(inbox.groups.map((g) => g.layer))).toEqual(new Set(['ruleset', 'app_vs_itself', 'intuition']));
-    expect(inbox.groups.filter((g) => g.observations > 1).length).toBeGreaterThanOrEqual(2);
-    expect(inbox.counts.status.new).toBe(inbox.groups.length);
-    expect(inbox.counts.status).toMatchObject({ at_verification: 1, confirmed: 1, dismissed: 1 });
-    expect(inbox.disable_rule.available).toBe(false);
-    const rules = await api.call('listLeads', { params: { project_id: P }, query: { status: 'new', layer: 'ruleset', sort: 'severity' } });
-    expect(rules.groups.every((g) => g.layer === 'ruleset')).toBe(true);
+  it('serves the leads as sent, oldest first: a warning, a lead with its finding and one kept read only among them', async () => {
+    const leads = await list(make());
+    expect(leads.map((l) => l.received_at)).toEqual(leads.map((l) => l.received_at).sort());
+    expect(leads.find((l) => l.lead_id === HELD)).toMatchObject({ gate: { held: true, reason: 'expectation_unknown' }, read_only: false });
+    expect(leads.find((l) => l.lead_id === REPRODUCED)?.finding_id).toBe('fnd_tb0002');
+    expect(leads.filter((l) => l.read_only).map((l) => l.lead_id)).toEqual([FROM_BEFORE]);
+    expect(new Set(leads.map((l) => l.lead.oracle))).toEqual(new Set(['rule', 'history', 'claim']));
   });
 
-  it('dismissing a group lowers the new count in the sidebar; sending one moves it to verification', async () => {
+  it('check puts a lead at its checker; a lead being checked keeps its check', async () => {
+    const api = make();
+    const done = await act_(api, 'check', [OPEN, CHECKING]);
+    expect(done.items.map((l) => [l.lead_id, l.status])).toEqual([
+      [OPEN, 'checking'],
+      [CHECKING, 'checking'],
+    ]);
+    expect((await list(api)).find((l) => l.lead_id === OPEN)?.status).toBe('checking');
+  });
+
+  it('check on a held, closed or read only lead is refused with 409, and nothing is changed', async () => {
+    const api = make();
+    for (const refused of [HELD, CLOSED, FROM_BEFORE])
+      await expect(act_(api, 'check', [OPEN, refused])).rejects.toMatchObject({ status: 409 });
+    expect((await list(api)).find((l) => l.lead_id === OPEN)?.status).toBe('open');
+    await expect(act_(api, 'dismiss', [FROM_BEFORE])).rejects.toMatchObject({ status: 409 });
+    await expect(act_(api, 'check', ['led_nobody'])).rejects.toMatchObject({ status: 404 });
+  });
+
+  it('dismissing an open lead lowers the open count in the sidebar; a dismissed lead is not checked again', async () => {
     const api = make();
     const before = await api.call('getNavCounts', { params: { project_id: P } });
-    const inbox = await api.call('listLeads', { params: { project_id: P }, query: { status: 'new', sort: 'newest' } });
-    const [first, second] = inbox.groups;
-    await api.call('leadAction', { params: { project_id: P }, body: { action: 'dismiss', lead_ids: first!.items.map((i) => i.lead_id) } });
-    const sent = await api.call('leadAction', {
-      params: { project_id: P },
-      body: { action: 'promote', lead_ids: [second!.items[0]!.lead_id] },
-    });
-    expect(sent.items[0]?.status).toBe('at_verification');
-    const after = await api.call('getNavCounts', { params: { project_id: P } });
-    expect(after.leads_new).toBe(before.leads_new - 2 + (second!.observations > 1 ? 1 : 0));
+    expect(before.leads_new).toBe(3);
     expect(before.findings_open).toBeGreaterThan(0);
-    await expect(
-      api.call('leadAction', { params: { project_id: P }, body: { action: 'dismiss', lead_ids: [sent.items[0]!.lead_id] } }),
-    ).rejects.toMatchObject({ status: 409 });
+    const done = await act_(api, 'dismiss', [HELD]);
+    expect(done.items[0]?.status).toBe('dismissed');
+    expect((await api.call('getNavCounts', { params: { project_id: P } })).leads_new).toBe(2);
+    await expect(act_(api, 'check', [HELD])).rejects.toMatchObject({ status: 409 });
   });
 });
 
@@ -143,13 +121,13 @@ describe('Leads page', () => {
   const settle = async (n = 12) => {
     for (let i = 0; i < n; i++) await act(async () => new Promise((r) => setTimeout(r, 10)));
   };
-  async function renderApp(path: string) {
+  async function renderApp(path: string, api: Api = make()) {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const router = createMemoryRouter(routes, { initialEntries: [path] });
     await act(async () => {
       root.render(
         <QueryClientProvider client={qc}>
-          <ApiProvider api={createFixtureApi(loadBundle(), { speed: 0, queueDemo: false })}>
+          <ApiProvider api={api}>
             <RouterProvider router={router} />
           </ApiProvider>
         </QueryClientProvider>,
@@ -160,41 +138,168 @@ describe('Leads page', () => {
   }
   const $ = (sel: string) => host.querySelector(sel);
   const $$ = (sel: string) => [...host.querySelectorAll(sel)];
+  const rows = () => $$('[data-testid="sent-lead"]');
+  /** The row of the lead with this text. */
+  const row = (text: string) => {
+    const found = rows().find((r) => r.textContent?.includes(text));
+    if (!found) throw new Error(`no lead row with "${text}"`);
+    return found;
+  };
+  const click = async (el: Element | null | undefined) => {
+    await act(async () => (el as HTMLButtonElement).click());
+    await settle();
+  };
+  const chip = (name: string) => $$('[data-testid="lead-filters"] button').find((b) => b.textContent === name);
+  const pressed = () => $$('[data-testid="lead-filters"] button[aria-pressed="true"]').map((b) => b.textContent);
 
   it('sits above Findings in the sidebar, both with a count', async () => {
     await renderApp('/leads');
     const items = $$('nav[aria-label="Main"] a').map((a) => a.getAttribute('href'));
     expect(items.indexOf('/leads')).toBe(items.indexOf('/findings') - 1);
-    expect(Number($('[data-testid="nav-count-leads"]')?.firstChild?.textContent)).toBeGreaterThan(0);
+    expect(Number($('[data-testid="nav-count-leads"]')?.firstChild?.textContent)).toBe(3);
     expect(Number($('[data-testid="nav-count-findings"]')?.firstChild?.textContent)).toBeGreaterThan(0);
     expect($('main h1')?.textContent).toBe('Leads');
   });
 
-  it('shows grouped rows and the selected lead in full; a contrast lead has the gauge and swatches', async () => {
-    await renderApp('/leads?layer=ruleset');
-    expect($$('[data-testid="lead-row"]').every((r) => r.getAttribute('data-layer') === 'ruleset')).toBe(true);
-    expect($('[data-testid="lead-observations-count"]')?.textContent).toContain('2 observations');
-    expect($('[data-testid="status-path"] [aria-current="step"]')?.textContent).toBe('New');
-    expect($('[data-testid="contrast-gauge"]')).not.toBeNull();
-    expect($$('[data-testid="swatch"]').length).toBe(2);
-    expect($('[data-testid="confidence"]')).not.toBeNull();
-    const toggle = $('[data-testid="disable-rule"]') as HTMLButtonElement;
-    expect(toggle.disabled).toBe(true);
-    expect(toggle.getAttribute('role')).toBe('switch');
-  });
-
-  it('Dismiss takes the group out of New', async () => {
+  it('is one list of every lead as sent, newest first, with who raised it', async () => {
     await renderApp('/leads');
-    const rows = $$('[data-testid="lead-row"]').length;
-    await act(async () => ($('[data-testid="lead-dismiss"]') as HTMLButtonElement).click());
-    await settle();
-    expect($$('[data-testid="lead-row"]').length).toBe(rows - 1);
+    expect(rows().map((r) => r.getAttribute('data-status'))).toEqual([
+      'closed',
+      'reproduced',
+      'open',
+      'open',
+      'open',
+      'checking',
+      'not_reproduced',
+    ]);
+    expect(pressed()).toEqual(['All']);
+    expect(row('board title').textContent).toContain('History · Engine');
+    expect(row('archive page is blank').textContent).toContain('Claim · Engine');
+    expect(row('"Save changes"').textContent).toContain('Rule · Built-in checks');
+    // No other view of the leads is left.
+    expect($('[data-testid="view-chips"]')).toBeNull();
   });
 
-  it('/warnings redirects to the app-vs-itself layer of Leads', async () => {
+  it('the chips filter: Open shows the open leads, Warnings the held ones, All every lead again', async () => {
+    const router = await renderApp('/leads');
+    expect($$('[data-testid="lead-filters"] button').map((b) => b.textContent)).toEqual(['All', 'Open', 'Warnings']);
+    await click(chip('Open'));
+    expect(router.state.location.search).toBe('?show=open');
+    expect(pressed()).toEqual(['Open']);
+    expect(rows().map((r) => r.getAttribute('data-status'))).toEqual(['open', 'open', 'open']);
+    await click(chip('Warnings'));
+    expect(router.state.location.search).toBe('?show=warnings');
+    expect(rows()).toHaveLength(2);
+    expect(rows().every((r) => r.querySelector('[data-testid="sent-lead-gate"]'))).toBe(true);
+    await click(chip('All'));
+    expect(router.state.location.search).toBe('');
+    expect(rows()).toHaveLength(7);
+  });
+
+  it('a filter with nothing to show says so', async () => {
+    const api = make();
+    const empty: Api = {
+      ...api,
+      call: ((op: string, args: unknown) =>
+        op === 'listLeads' ? Promise.resolve({ leads: [], waiting: [] }) : api.call(op as never, args as never)) as Api['call'],
+    };
+    await renderApp('/leads?show=warnings', empty);
+    expect($('[data-testid="sent-leads-empty"]')?.textContent).toBe('No warnings. A warning is a lead its checker held back.');
+  });
+
+  it('Check and Dismiss show per lead only where they apply', async () => {
+    await renderApp('/leads');
+    const buttons = (text: string) =>
+      ['lead-check', 'lead-dismiss'].filter((id) => row(text).querySelector(`[data-testid="${id}"]`)).map((id) => id.slice(5));
+    expect(buttons('"Add task"')).toEqual(['check', 'dismiss']);
+    expect(buttons('"Save changes"')).toEqual(['check', 'dismiss']);
+    // Held back by its checker: it can be dismissed, not checked.
+    expect(buttons('board title')).toEqual(['dismiss']);
+    expect(buttons('"Archive" may be')).toEqual(['dismiss']);
+    // Being checked already.
+    expect(buttons('"Invite member"')).toEqual(['dismiss']);
+    expect(buttons('"Share"')).toEqual([]);
+    expect(buttons('archive page is blank')).toEqual([]);
+  });
+
+  it('Check asks for the check of that lead, and the lead shows as being checked', async () => {
+    const api = make();
+    const calls: unknown[] = [];
+    const spy: Api = {
+      ...api,
+      call: ((op: string, args: unknown) => {
+        if (op === 'leadAction') calls.push(args);
+        return api.call(op as never, args as never);
+      }) as Api['call'],
+    };
+    await renderApp('/leads', spy);
+    await click(row('"Add task"').querySelector('[data-testid="lead-check"]'));
+    expect(calls).toEqual([{ params: { project_id: P }, body: { action: 'check', lead_ids: [OPEN] } }]);
+    expect(row('"Add task"').getAttribute('data-status')).toBe('checking');
+    expect(row('"Add task"').textContent).toContain('Being checked');
+    expect(row('"Add task"').querySelector('[data-testid="lead-check"]')).toBeNull();
+  });
+
+  it('Dismiss sets the lead aside: it leaves Open, and the sidebar counts one less', async () => {
+    await renderApp('/leads?show=open');
+    expect(rows()).toHaveLength(3);
+    await click(row('board title').querySelector('[data-testid="lead-dismiss"]'));
+    expect(rows()).toHaveLength(2);
+    expect(Number($('[data-testid="nav-count-leads"]')?.firstChild?.textContent)).toBe(2);
+    await click(chip('All'));
+    expect(row('board title').getAttribute('data-status')).toBe('dismissed');
+    expect(row('board title').querySelector('[data-testid="lead-dismiss"]')).toBeNull();
+  });
+
+  it('a request control refuses says why next to the buttons of that lead, and the lead stays as it was', async () => {
+    const api = make();
+    const refusing: Api = {
+      ...api,
+      call: ((op: string, args: unknown) =>
+        op === 'leadAction'
+          ? Promise.reject(new ApiRequestError(409, 'conflict', `lead ${OPEN} was closed meanwhile`))
+          : api.call(op as never, args as never)) as Api['call'],
+    };
+    await renderApp('/leads', refusing);
+    expect($$('main [role="alert"]')).toHaveLength(0);
+    await click(row('"Add task"').querySelector('[data-testid="lead-check"]'));
+    const alerts = $$('main [role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]?.textContent).toContain(`lead ${OPEN} was closed meanwhile`);
+    expect(alerts[0]?.closest('[data-testid="sent-lead"]')).toBe(row('"Add task"'));
+    expect(row('"Add task"').getAttribute('data-status')).toBe('open');
+    expect(row('"Add task"').querySelector<HTMLButtonElement>('[data-testid="lead-check"]')?.disabled).toBe(false);
+  });
+
+  it('a lead links to its finding once it has one', async () => {
+    await renderApp('/leads');
+    const links = $$('[data-testid="lead-finding"]').map((a) => a.getAttribute('href'));
+    expect(links).toEqual(['/findings/fnd_tb0002', '/findings/fnd_tb0003']);
+    expect(row('"Save changes"').querySelector('[data-testid="lead-finding"]')?.getAttribute('href')).toBe('/findings/fnd_tb0002');
+    expect(row('"Add task"').querySelector('[data-testid="lead-finding"]')).toBeNull();
+  });
+
+  it('a lead from before is marked, says it is kept read only, and has no buttons', async () => {
+    await renderApp('/leads');
+    expect($$('[data-testid="lead-from-before"]')).toHaveLength(1);
+    const old = row('archive page is blank');
+    expect(old.querySelector('[data-testid="lead-from-before"]')?.textContent).toBe('From before');
+    expect(old.querySelector('[data-testid="lead-read-only"]')?.textContent).toMatch(/kept read only/);
+    expect(old.querySelectorAll('button')).toHaveLength(0);
+  });
+
+  it('a lead named in the URL is marked in the list', async () => {
+    await renderApp(`/leads?lead=${HELD}`);
+    const current = $$('[data-testid="sent-lead"][aria-current="true"]');
+    expect(current).toHaveLength(1);
+    expect(current[0]).toBe(row('board title'));
+  });
+
+  it('/warnings redirects to the warnings of Leads', async () => {
     const router = await renderApp('/warnings?status=dismissed');
     expect(router.state.location.pathname).toBe('/leads');
-    expect(router.state.location.search).toBe('?layer=app_vs_itself&status=dismissed');
-    expect($('[data-testid="lead-dismissal"]')).not.toBeNull();
+    expect(router.state.location.search).toBe('?show=warnings');
+    expect(pressed()).toEqual(['Warnings']);
+    expect(rows()).toHaveLength(2);
   });
 });

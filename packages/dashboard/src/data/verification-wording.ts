@@ -10,7 +10,6 @@
 // - "<kind>: met | not met | could not tell [(<detail>)]; …": an engine attempt's vision check;
 // - "a typed value did not stick: …", "host busy (…)", "the plan's deadline passed before this attempt".
 // Anything else is the raw line, trimmed and with its whitespace collapsed.
-import { isKnown, VERIFY_STRATEGIES } from '@roverqa/shared';
 
 export interface VerificationWording {
   /** The plain line for people. */
@@ -26,8 +25,8 @@ export interface WordingOptions {
   ruleName?: (id: string) => string | null | undefined;
 }
 
-/** Every strategy of the shared enum, in words. */
-export const STRATEGY_WORDS: Record<(typeof VERIFY_STRATEGIES)[number], string> = {
+/** The strategies this page has words for. A strategy is a name its checker chose, so any other is shown in its own words. */
+const STRATEGY_WORDS: Record<string, string> = {
   shortened_full_path: 'Shortened path from what Rover learned',
   shortest_visible_path: 'Shortest visible path',
   brain_hypothesis: 'Path from a cause hypothesis',
@@ -38,9 +37,9 @@ const words = (id: string) => id.replace(/_/g, ' ').trim();
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const clean = (s: string) => s.replace(/\s+/g, ' ').trim();
 
-/** "full_path" → "Full recorded path"; a strategy a newer engine sends → its id in words. */
+/** "full_path" → "Full recorded path"; a strategy without words here → its name in words. */
 export function strategyName(kind: string): string {
-  return isKnown(VERIFY_STRATEGIES, kind) ? STRATEGY_WORDS[kind] : capital(words(kind));
+  return STRATEGY_WORDS[kind] ?? capital(words(kind));
 }
 
 const CHECK_WORDS: Record<string, string> = {
@@ -126,7 +125,7 @@ const ENGINE = /^engine(?:, strategy (\d+) \(([^)]+)\))?(?:: (\d+\/\d+ attempts 
 /** A reason of one attempt or one strategy, without the "Inconclusive: " prefix. */
 function attemptWording(s: string, o: WordingOptions): Omit<VerificationWording, 'raw'> | null {
   const strategy = /^([a-z][a-z_]*): (.+)$/s.exec(s);
-  const known = strategy?.[1] && isKnown(VERIFY_STRATEGIES, strategy[1]) ? strategy[1] : null;
+  const known = strategy?.[1] && Object.hasOwn(STRATEGY_WORDS, strategy[1]) ? strategy[1] : null;
   const rest = known && strategy?.[2] ? strategy[2] : s;
   const agent = /^not decided on the agent: (.+)$/s.exec(rest);
   if (agent?.[1]) return notDecided(agent[1], known, o);

@@ -44,10 +44,10 @@ test('Elements: an element shows where its identity comes from, what using it do
   await expect(panel.getByTestId('element-similar')).toContainText('alike');
   await shot(page, 'map-elements');
 
-  // A deviation is a lead: it opens in the Leads inbox, never in Findings.
+  // A deviation is a lead: it opens on the Leads page, never in Findings.
   await panel.getByTestId('element-lead').click();
   await expect(page).toHaveURL(/\/leads\?lead=/);
-  await expect(page.getByTestId('lead-detail')).toBeVisible();
+  await expect(page.locator('[data-testid=sent-lead][aria-current=true]')).toHaveCount(1);
 });
 
 test('Elements: a use opens its step in the session player', async ({ page }) => {

@@ -4,8 +4,6 @@
 //     act:Input, scroll, route_to, ...); for a change symptom the trigger element is the same too (a change symptom is
 //     the app's reaction to that action, so "Delete" and "Sign out" are different bugs however alike the wording),
 //   * and the same symptom: equal after normalisation (dedupe_key) or an embedding cosine ≥ dedupe_threshold.
-// An agent's suspect and an engine lead need only the same screen and symptom: the lead is about the fact that showed
-// the effect, not the step the agent reported, so its trigger and symptom kind can differ for the same bug.
 // There is no cross-screen semantic rule any more: two "the count stays the same" / "still signed in" texts embed
 // close for any two change symptoms, and merged two unrelated bugs. A user can unmerge a wrong cluster; the pair is
 // remembered (unmerged_from) and never clusters again.
@@ -47,9 +45,6 @@ export interface Trigger {
   type: string | null;
   element: string | null;
 }
-
-/** Raised by the engine (a lead's suspect carries the facts behind it in place of a live act). */
-const fromLead = (f: Pick<Finding, 'gate'>) => !!f.gate?.facts?.length;
 
 /** An element description for comparison: lower case, words only, no articles ("the Delete button" = "Delete button"). */
 const norm = (s: string) =>
@@ -170,11 +165,6 @@ export class Dedupe {
     for (const c of cands) {
       // The same trigger screen.
       if (!((f.screen_id && c.screen_id === f.screen_id) || (myIdentity && this.identity(c) === myIdentity))) continue;
-      // An agent's suspect and an engine lead come from different steps and frames: the same screen and symptom will do.
-      if (fromLead(c) !== fromLead(f)) {
-        sameEffect.push(c);
-        continue;
-      }
       // The same kind of effect.
       if ((c.symptom_kind ?? 'static') !== myKind) continue;
       const t = this.trigger(c);

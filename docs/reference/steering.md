@@ -42,7 +42,7 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 | In the agent: an act that neither executes the assignment nor is the one follow-up an executed target leaves is refused (Rover routes to the target first); Escape, Back, sign-in, and the acts that lead to a target Rover has no route to always pass | always | `AssignmentLoop` (agent) |
 | Target lease | `timeouts.claim_lease_ms`, renewed by `claim.renew` | settings |
 
-With the engine's map on, the engine's steering feed ranks the next target (`engine/map-steering.ts`): each agent gets a home area (the hottest area no other running agent works in, kept while it has heat), then the current screen, then the rest.
+On a run the engine checks, the targets left for a job come from the engine (`POST /engine/v2/targets`, [engine contract](engine-contract.md#map-routes)).
 
 ## Assignments
 

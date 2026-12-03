@@ -98,7 +98,7 @@ describe('an app instance that renders blank after sign-in', () => {
     await pass(w);
     expect(inbox(w)).toEqual([]);
     expect(await w.ctl.checkers.of('builtin').leads.page(PROJECT, null, 100)).toMatchObject({ known: true, value: { items: [] } });
-    const shown = await w.api('GET', `/api/v1/projects/${PROJECT}/leads/sent`);
+    const shown = await w.api('GET', `/api/v1/projects/${PROJECT}/leads`);
     expect(SentLeads.parse(shown.body).leads).toEqual([]);
   });
 
@@ -166,7 +166,7 @@ describe('an app instance that renders blank after sign-in', () => {
     expect(check?.verdict).toEqual(judged);
     // "Could not check" is no answer about the defect: the lead is open again, with the reason.
     expect(inboxItem(w, lead.id)).toMatchObject({ status: 'open', status_reason: 'app_unhealthy' });
-    const shown = await w.api('GET', `/api/v1/projects/${PROJECT}/leads/sent`);
+    const shown = await w.api('GET', `/api/v1/projects/${PROJECT}/leads`);
     const asSent = SentLeads.parse(shown.body).leads.find((l) => l.lead_id === lead.id);
     expect(asSent).toMatchObject({ status: 'open', status_reason: 'app_unhealthy', verdict: couldNot, lead });
     // It is not replayed again by itself.

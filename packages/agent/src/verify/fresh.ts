@@ -3,11 +3,11 @@
 // 2. a single-use app: the app this agent container started itself (App inside the agent), on its first use only.
 //    A warm container (docs/app-modes.md#warm-containers) is such a container, booted before the job;
 // 3. none: the attempt can't run (`app_unavailable`), never on an app an earlier attempt changed.
-// A plan that asks for `restore` gets a reset: this agent restores no snapshots.
-import { type AppAssignment, errorMessage, type FreshStartMethod } from '@roverqa/shared';
+import { type AppAssignment, errorMessage } from '@roverqa/shared';
 import { freshStart, type ResetFn } from '../app-reset.js';
 
-export type FreshApp = { ok: true; method: FreshStartMethod } | { ok: false; why: string };
+/** How the app was made fresh: its reset ran, or it is a single-use app nothing has used yet. */
+export type FreshApp = { ok: true; method: 'reset' | 'warm' } | { ok: false; why: string };
 
 /** Without a reset, this agent's own app is fresh once: before the first job or attempt that uses it. */
 let ownAppUsed = false;

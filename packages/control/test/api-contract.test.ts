@@ -428,11 +428,11 @@ describe('API contract', () => {
       'repro_queued',
     );
     await op('getFinding', '/api/v1/findings/fnd_nothere1', { expect: 404 });
-    // Verified without the engine: its verification view says so; an unknown finding is a 404.
-    expect(await op('getFindingVerification', `/api/v1/findings/${suspect.id}/verification`)).toMatchObject({
-      state: 'none',
-      strategies: [],
-      report: null,
+    // No lead of a checker stands behind it: its verification has no checks; an unknown finding is a 404.
+    expect(await op('getFindingVerification', `/api/v1/findings/${suspect.id}/verification`)).toEqual({
+      finding_id: suspect.id,
+      checks: [],
+      read_only: false,
     });
     await op('getFindingVerification', '/api/v1/findings/fnd_nothere1/verification', { expect: 404 });
     // Repro PDF: a binary response (details in repro-pdf.test.ts); 404 like the finding.
@@ -680,21 +680,11 @@ describe('API contract', () => {
     expect(await op('disconnectGitHubApp', '/api/github/app', { method: 'DELETE' })).toMatchObject({ ok: true });
   });
 
-  it('warnings: listed per project; filing or dismissing an unknown warning is a 404', async () => {
-    expect(await op('listWarnings', `/api/v1/projects/${P}/warnings`)).toEqual({ items: [] });
-    expect(await op('listWarnings', `/api/v1/projects/${P}/warnings?status=dismissed`)).toEqual({ items: [] });
-    await op('listWarnings', `/api/v1/projects/${P}/warnings?status=nope`, { expect: 400 });
-    await op('warningAction', `/api/v1/projects/${P}/warnings/led_nope/actions`, { body: { action: 'file' }, expect: 404 });
-  });
-
-  it('leads: the inbox and the sidebar counts per project; acting on an unknown lead is a 404', async () => {
-    const inbox = await op('listLeads', `/api/v1/projects/${P}/leads?layer=ruleset&sort=severity`);
-    expect(inbox).toMatchObject({ groups: [], disable_rule: { available: false } });
-    await op('listLeads', `/api/v1/projects/${P}/leads?status=open`, { expect: 400 });
+  it('leads: one list as sent and the sidebar counts per project; acting on an unknown lead is a 404', async () => {
+    expect(await op('listLeads', `/api/v1/projects/${P}/leads`)).toEqual({ leads: [], waiting: [] });
     await op('listLeads', '/api/v1/projects/prj_nope/leads', { expect: 404 });
     await op('leadAction', `/api/v1/projects/${P}/leads/actions`, { body: { action: 'dismiss', lead_ids: ['led_nope'] }, expect: 404 });
-    expect(await op('listSentLeads', `/api/v1/projects/${P}/leads/sent`)).toEqual({ leads: [], waiting: [] });
-    await op('listSentLeads', '/api/v1/projects/prj_nope/leads/sent', { expect: 404 });
+    await op('leadAction', `/api/v1/projects/${P}/leads/actions`, { body: { action: 'file', lead_ids: ['led_nope'] }, expect: 400 });
     const counts = await op('getNavCounts', `/api/v1/projects/${P}/nav-counts`);
     expect(counts).toMatchObject({ leads_new: 0, findings_open: expect.any(Number) });
   });

@@ -460,7 +460,7 @@ export const handlers: Handlers = {
   getFinding: (ctl, { params }) => ctl.findings.get(params.finding_id),
   getFindingVerification: (ctl, { params }) => {
     ctl.findings.get(params.finding_id);
-    return findingVerificationView(ctl.db, params.finding_id);
+    return findingVerificationView(ctl.db, ctl.store.leads, params.finding_id);
   },
   exportReproLog: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
@@ -504,12 +504,6 @@ export const handlers: Handlers = {
   },
   findingAction: (ctl, { params, body }) => ctl.findings.action(params.finding_id, body.action, body.note),
 
-  // --- warnings: a lead below its gate is a lead as sent with a held gate (engine/inbox-http.ts). These two routes of
-  // the list control kept beside it stay in the API and read empty.
-  listWarnings: (ctl, { params }) => {
-    projectExists(ctl, params.project_id);
-    return { items: [] };
-  },
   getProjectRuleset: (ctl, { params }) => {
     projectExists(ctl, params.project_id);
     return ctl.rulesets.view(params.project_id);
@@ -522,12 +516,7 @@ export const handlers: Handlers = {
     projectExists(ctl, params.project_id);
     return ctl.rulesets.test(params.project_id, body.rule);
   },
-  warningAction: (ctl, { params }) => {
-    projectExists(ctl, params.project_id);
-    // No warning is listed any more (a held lead is shown with the leads as sent), so none named here is known.
-    throw notFound('warning', params.lead_id);
-  },
-
+  // --- leads: a lead below its gate (a warning) is a lead as sent with a held gate (engine/inbox-http.ts).
   ...leadHandlers,
 
   // --- usage

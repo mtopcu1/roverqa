@@ -107,7 +107,7 @@ export function effectTimings(effect: ActEffect): { label: string; value: string
   ];
 }
 
-/** Where a lead from an effect opens in the Leads inbox. */
+/** Where a lead from an effect opens: the Leads page, with that lead marked. */
 export function leadHref(leadId: string): string {
   return `/leads?lead=${encodeURIComponent(leadId)}`;
 }

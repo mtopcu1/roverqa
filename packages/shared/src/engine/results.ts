@@ -1,6 +1,6 @@
 // Records of what the engine found (docs/reference/engine-contract.md). A checker writes them, control stores them as
-// sent, the agent and the dashboard read them. Some names carry `V2` because a stored shape of the same name from
-// before this version is still read (engine/lead.ts, engine/verify-plan.ts).
+// sent, the agent and the dashboard read them. Some names carry `V2` from the time an older shape of the same name
+// stood beside them; that shape is gone, the names stay because both sides of the wire use them.
 //
 // The rules these records follow:
 // - I11: the key of a defect never contains the state the screen was in. The same defect seen in two states is one key.

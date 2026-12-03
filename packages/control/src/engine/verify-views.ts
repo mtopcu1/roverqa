@@ -1,62 +1,9 @@
-// What control shows of the checks of a lead (engine/verification.ts), as stored and as sent. And, for a finding of
-// before the checks of leads: the report its verification stored then, which every view of that finding still shows
-// (the page, the issue, the PDF). Control asks nobody for such a report again and writes no new one.
-import {
-  FINDING_VERIFICATION_STATES,
-  type Finding,
-  type FindingVerification,
-  type ReproStep,
-  type Verdict as SentVerdict,
-  type Unknown,
-  VerifyPlan,
-  VerifyReport,
-} from '@roverqa/shared';
+// What control shows of the checks of a lead (engine/verification.ts), as stored and as sent.
+import type { FindingCheck, FindingVerification, Verdict as SentVerdict, Unknown } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
-import { type VerificationReport, verificationReport } from '../findings/verification-report.js';
 import type { LeadStatus, LeadStore, StoredLeadCheck, StoredLeadPlan } from '../store/leads.js';
-import { one, type RowOf } from '../store/rows.js';
-
-const sameSteps = (x: readonly ReproStep[], y: readonly ReproStep[]) =>
-  x.length === y.length && x.every((s, i) => s.instruction === y[i]?.instruction && !!s.trigger === !!y[i]?.trigger);
-
-/** The report stored for a finding verified before the checks of leads, as every view shows it; null when it has none. */
-export function storedEngineReport(db: Db, f: Finding): VerificationReport | null {
-  const r = one<Pick<RowOf<'engine_verifications'>, 'report_json'>>(
-    db,
-    'SELECT report_json FROM engine_verifications WHERE finding_id = ?',
-    f.id,
-  );
-  const report = r?.report_json ? VerifyReport.safeParse(JSON.parse(r.report_json)) : null;
-  return report?.success ? engineReport(f, report.data) : null;
-}
-
-/**
- * What every view shows of a finding the engine verified: the attempts of the round that decided, and the shortest
- * steps that reproduce (the full recorded path for reference). Without shortest steps, or with a verified analysis
- * that is no longer, the finding's own reading.
- */
-export function engineReport(f: Finding, r: VerifyReport): VerificationReport {
-  const base = verificationReport(f);
-  const jobs = new Set(r.attempts.map((a) => a.job_id));
-  const attempts = jobs.size ? f.repro_attempts.filter((a) => jobs.has(a.job_id) && a.outcome !== null) : base.attempts;
-  const shortest = r.shortest_steps;
-  const full = r.full_path?.map((s) => s.step) ?? [];
-  // A verified analysis (a user asked to minimise it) wins when it is no longer than the engine's shortest steps.
-  const analysed = base.short && (!shortest.length || base.path.length <= shortest.length);
-  return {
-    ...base,
-    attempts,
-    reproduced: attempts.filter((a) => a.outcome === 'reproduced').length,
-    ...(shortest.length && !analysed
-      ? {
-          path: shortest,
-          short: true,
-          recorded: null,
-          fullPath: full.length && !sameSteps(full, shortest) ? full : base.fullPath,
-        }
-      : {}),
-  };
-}
+import { one } from '../store/rows.js';
+import { verificationOfBefore } from './stored-before.js';
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Leads as sent: the checks of a lead
@@ -107,23 +54,29 @@ export function checkPersona(
 }
 
 /**
- * The verification of a finding from before the checks of leads, as the API shows it (getFindingVerification): the
- * stored state, the strategies of the stored plan and the stored report. Read only: nothing is asked of the engine.
+ * The verification of a finding, as the API shows it (getFindingVerification): the checks of the leads it was made
+ * of, oldest first, each with the strategies of its plans and its verdict as sent. A finding verified before leads
+ * were kept as sent shows what was stored then (stored-before.ts); a finding no lead was checked for has no checks.
  */
-export function findingVerificationView(db: Db, findingId: string): FindingVerification {
-  const r = one<RowOf<'engine_verifications'>>(db, 'SELECT * FROM engine_verifications WHERE finding_id = ?', findingId);
-  const base = { finding_id: findingId, plan_id: null, strategies: [], report: null, error: null };
-  if (!r) return { ...base, state: 'none', updated_at: null };
-  const state = FINDING_VERIFICATION_STATES.find((s) => s === r.state && s !== 'none') ?? 'failed';
-  const plan = r.plan_json ? VerifyPlan.safeParse(JSON.parse(r.plan_json)) : null;
-  const stored = r.report_json ? VerifyReport.safeParse(JSON.parse(r.report_json)) : null;
-  return {
-    ...base,
-    state,
-    plan_id: r.plan_id,
-    strategies: plan?.success ? plan.data.strategies : [],
-    report: stored?.success ? stored.data : null,
-    error: r.error,
-    updated_at: r.updated_at,
-  };
+export function findingVerificationView(
+  db: Db,
+  leads: Pick<LeadStore, 'ofFinding' | 'checksOf' | 'plansOf'>,
+  findingId: string,
+): FindingVerification {
+  const checks = leads.ofFinding(findingId).flatMap((lead) =>
+    leads.checksOf(lead.project_id, lead.lead_id).map(
+      (check): FindingCheck => ({
+        lead_id: lead.lead.id,
+        state: check.state,
+        waiting: check.waiting,
+        strategies: leads.plansOf(check.id).map((p) => p.plan.strategy),
+        verdict: check.verdict,
+        requested_at: check.requested_at,
+        updated_at: check.updated_at,
+      }),
+    ),
+  );
+  if (checks.length)
+    return { finding_id: findingId, checks: checks.sort((x, y) => x.requested_at.localeCompare(y.requested_at)), read_only: false };
+  return verificationOfBefore(db, findingId) ?? { finding_id: findingId, checks: [], read_only: false };
 }

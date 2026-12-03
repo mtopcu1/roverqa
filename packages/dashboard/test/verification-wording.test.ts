@@ -1,9 +1,8 @@
 // Verification reasons in plain words: each shape control and the agent write, strategy names, and the fallback.
-import { VERIFY_STRATEGIES } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { findingReason } from '../src/data/derive.js';
 import { attemptText } from '../src/data/pipeline-view.js';
-import { plainReason, plainWording, STRATEGY_WORDS, strategyName, verificationWording } from '../src/data/verification-wording.js';
+import { plainReason, plainWording, strategyName, verificationWording } from '../src/data/verification-wording.js';
 
 const RULE = 'full_path: not decided on the agent: rule: rule r-dup: checked by the engine on the after frame';
 
@@ -83,9 +82,8 @@ describe('verificationWording', () => {
 });
 
 describe('strategy names', () => {
-  it('every strategy of the shared enum has words', () => {
-    expect(Object.keys(STRATEGY_WORDS).sort()).toEqual([...VERIFY_STRATEGIES].sort());
-    expect(VERIFY_STRATEGIES.map(strategyName)).toEqual([
+  it('the strategies the page knows have words', () => {
+    expect(['shortened_full_path', 'shortest_visible_path', 'brain_hypothesis', 'full_path'].map(strategyName)).toEqual([
       'Shortened path from what Rover learned',
       'Shortest visible path',
       'Path from a cause hypothesis',
@@ -93,7 +91,7 @@ describe('strategy names', () => {
     ]);
   });
 
-  it('a strategy a newer engine sends is its id in words', () => {
+  it('any other strategy is its name in words', () => {
     expect(strategyName('state_reset_path')).toBe('State reset path');
   });
 });

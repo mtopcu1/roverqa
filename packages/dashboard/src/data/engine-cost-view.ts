@@ -1,5 +1,5 @@
 // What the Overview's Engine cost card shows, as plain functions: each line's total and its share per confirmed bug.
-import type { EngineCost, OracleLayer } from '@roverqa/shared';
+import { type EngineCost, LEAD_ORACLES } from '@roverqa/shared';
 import { fmtSpan, fmtTokens, fmtUsd } from './format.js';
 
 export interface CostLine {
@@ -37,10 +37,10 @@ export function costLines(c: EngineCost): CostLine[] {
   ];
 }
 
-const LAYERS: readonly OracleLayer[] = ['ruleset', 'app_vs_itself', 'intuition'];
+type Oracle = (typeof LEAD_ORACLES)[number];
 
-/** Each layer's share of the leads, in percent of the busiest layer (for the bars). */
-export function layerBars(c: EngineCost): { layer: OracleLayer; n: number; pct: number }[] {
-  const max = Math.max(1, ...LAYERS.map((l) => c.leads_by_layer[l]));
-  return LAYERS.map((l) => ({ layer: l, n: c.leads_by_layer[l], pct: Math.round((c.leads_by_layer[l] / max) * 100) }));
+/** Each oracle's share of the leads, in percent of the busiest oracle (for the bars). */
+export function oracleBars(c: EngineCost): { oracle: Oracle; n: number; pct: number }[] {
+  const max = Math.max(1, ...LEAD_ORACLES.map((o) => c.leads_by_oracle[o]));
+  return LEAD_ORACLES.map((o) => ({ oracle: o, n: c.leads_by_oracle[o], pct: Math.round((c.leads_by_oracle[o] / max) * 100) }));
 }

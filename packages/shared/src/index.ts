@@ -5,18 +5,7 @@ export * from './capacity.js';
 export * from './common.js';
 export * from './config.js';
 export * from './credential-refs.js';
-// FactAction stays inside the package: only the stored lead carries it.
-export {
-  ACTION_KINDS,
-  ActionKind,
-  ElementIdentity,
-  FactTimings,
-  MATCH_LEVELS,
-  MatchLevel,
-  OutcomeClass,
-  SettleResult,
-} from './engine/act-parts.js';
-export * from './engine/lead.js';
+export * from './engine/act-parts.js';
 export * from './engine/map-routes.js';
 export * from './engine/open.js';
 export * from './engine/records.js';
@@ -26,8 +15,6 @@ export * from './engine/ruleset.js';
 export * from './engine/ruleset-routes.js';
 export * from './engine/service.js';
 export * from './engine/settings.js';
-export * from './engine/verify-plan.js';
-export * from './engine/verify-report.js';
 export * from './engine/view-routes.js';
 export * from './envelope.js';
 export * from './evidence-steps.js';
@@ -56,7 +43,6 @@ export * from './model/runs.js';
 export * from './model/settings.js';
 export * from './model/steering.js';
 export * from './model/usage.js';
-export * from './model/warnings.js';
 export * from './openapi.js';
 export * from './persona-presets.js';
 export * from './pipeline.js';

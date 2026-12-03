@@ -1,31 +1,17 @@
 // Property tests for parsing untrusted engine payloads, like protocol.fuzz.test.ts does for frames: whatever arrives
-// (a stored lead, plan or report, an engine answer over HTTP),
+// (an engine answer over HTTP, stored engine settings),
 // `Schema.parse(JSON.parse(raw))` returns a value or throws a SyntaxError or a ZodError. Never a TypeError from a
 // refinement reading a field that isn't there, a RangeError, or a hang.
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import { ZodError, type z } from 'zod';
-import {
-  EngineError,
-  EngineHealth,
-  EngineHello,
-  EngineHelloResponse,
-  EngineSettings,
-  Lead,
-  VerifyAttempt,
-  VerifyPlan,
-  VerifyReport,
-} from '../src/index.js';
+import { EngineError, EngineHealth, EngineHello, EngineHelloResponse, EngineSettings } from '../src/index.js';
 import { engineFixture } from './helpers/engine.js';
 import { fuzz } from './helpers/fuzz.js';
 
 type Json = unknown;
 
 const SAMPLES: Record<string, [z.ZodType, () => Json]> = {
-  Lead: [Lead, () => engineFixture('lead')],
-  VerifyPlan: [VerifyPlan, () => engineFixture('verify-plan')],
-  VerifyReport: [VerifyReport, () => engineFixture('verify-report')],
-  VerifyAttempt: [VerifyAttempt, () => (engineFixture('verify-report') as { attempts: Json[] }).attempts[0]],
   EngineHello: [EngineHello, () => engineFixture('engine-hello')],
   EngineHelloResponse: [EngineHelloResponse, () => engineFixture('engine-hello-response')],
   EngineHealth: [EngineHealth, () => engineFixture('engine-health')],

@@ -1,5 +1,5 @@
 // What an act did, for people: region kinds, frame boxes, the "What changed" timings and the lead link.
-import type { ActEffect, SessionEffects } from '@roverqa/shared';
+import { type ActEffect, InputId, type SessionEffects } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import {
   effectsByStep,
@@ -17,7 +17,7 @@ const img = { sha256: 'a'.repeat(64), mime: 'image/png' as const, width: 1000, h
 
 function effect(over: Partial<ActEffect> = {}): ActEffect {
   return {
-    fact_id: 'afc_t0000001',
+    input_id: InputId.parse('inp_t0000001'),
     step_id: 'stp_t0000001',
     seq: 4,
     summary: 'Removed the row',
@@ -86,7 +86,7 @@ describe('effects view', () => {
     expect(effectTimings(none).map((t) => t.value)).toEqual(['0 ms', 'none seen', 'no after frame']);
   });
 
-  it('names the outcome and links a lead into the Leads inbox', () => {
+  it('names the outcome and links a lead into Leads', () => {
     expect(outcomeText('exit')).toBe('Left the screen');
     expect(outcomeText(null)).toBeNull();
     expect(leadHref('led_a/b')).toBe('/leads?lead=led_a%2Fb');

@@ -163,6 +163,11 @@ describe('an app instance that fails the start check', () => {
     expect(c.ctl.store.leads.list(P)).toHaveLength(1);
     blankStart(c);
     expect(c.ctl.store.leads.list(P)).toMatchObject([{ status: 'closed', status_reason: 'app_unhealthy' }]);
+    // A closed lead keeps its reason: nobody dismisses it.
+    const lead_ids = [c.ctl.store.leads.list(P)[0]!.lead_id];
+    const r = await t!.call('POST', `/api/v1/projects/${P}/leads/actions`, { action: 'dismiss', lead_ids });
+    expect(r.status).toBe(409);
+    expect(c.ctl.store.leads.list(P)).toMatchObject([{ status: 'closed', status_reason: 'app_unhealthy' }]);
   });
 
   it('class: two fresh instances that fail too end the run blocked, with a message that names the check', () => {

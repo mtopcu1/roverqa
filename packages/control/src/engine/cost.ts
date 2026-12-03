@@ -6,6 +6,7 @@ import { type EngineCost, errorMessage } from '@roverqa/shared';
 import type { Db } from '../db/migrate.js';
 import { all, one } from '../store/rows.js';
 import type { EngineClient } from './client.js';
+import { leadCountsOfBefore } from './stored-before.js';
 
 export interface EngineCostDeps {
   db: Db;
@@ -54,7 +55,7 @@ export async function engineCost(d: EngineCostDeps, projectId: string, days: num
     brain: { tokens: brain, per_confirmed_tokens: per(brain) },
     perception: cpu_ms === null ? null : { cpu_ms, per_confirmed_ms: per(cpu_ms) },
     perception_reason: reason,
-    leads_by_layer: leadsByLayer(d.db, projectId, from, to),
+    leads_by_oracle: leadsByOracle(d.db, projectId, from, to),
   };
 }
 
@@ -77,15 +78,16 @@ async function perceptionMs(
   }
 }
 
-function leadsByLayer(db: Db, projectId: string, from: string, to: string): EngineCost['leads_by_layer'] {
-  const rows = all<{ layer: string; n: number }>(
+/** The leads received in the window per oracle: the leads as sent, and the ones stored before them. */
+function leadsByOracle(db: Db, projectId: string, from: string, to: string): EngineCost['leads_by_oracle'] {
+  const sent = all<{ oracle: string }>(
     db,
-    `SELECT json_extract(lead_json, '$.oracle.layer') AS layer, COUNT(*) AS n FROM engine_leads
-      WHERE project_id = ? AND raised_at >= ? AND raised_at <= ? GROUP BY layer`,
+    `SELECT json_extract(lead_json, '$.oracle') AS oracle FROM leads WHERE project_id = ? AND received_at >= ? AND received_at <= ?`,
     projectId,
     from,
     to,
   );
-  const n = (layer: string) => rows.find((r) => r.layer === layer)?.n ?? 0;
-  return { ruleset: n('ruleset'), app_vs_itself: n('app_vs_itself'), intuition: n('intuition') };
+  const before = leadCountsOfBefore(db, projectId).filter((l) => l.received_at >= from && l.received_at <= to);
+  const n = (oracle: string) => [...sent, ...before].filter((l) => l.oracle === oracle).length;
+  return { rule: n('rule'), history: n('history'), claim: n('claim') };
 }
