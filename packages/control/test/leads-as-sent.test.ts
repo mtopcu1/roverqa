@@ -545,13 +545,21 @@ describe('the check of a lead', () => {
     await settle(c);
     expect(replayJob(c, `plan:${l.id}`)).toMatchObject({ status: 'cancelled', outcome_summary: 'the lead is held (expectation_unknown)' });
     expect(item(c, l.id)).toMatchObject({ status: 'open', status_reason: 'the lead is held (expectation_unknown)' });
-    // Sent again, passed: checked again without anybody asking, with the plan the checker has now.
+    // Sent again, passed: checked again without anybody asking. The checker still has the same plan, which never
+    // ran: it is replayed now, and its verdict answers the new check.
     engine.leads.set(PROJECT, [l]);
-    engine.plans.set(l.id, plan({ plan_id: 'plan:again', lead_id: l.id }));
     await settle(c);
-    expect(c.store.checksOf(PROJECT, l.id).map((check) => check.state)).toEqual(['stopped', 'running']);
-    expect(replayJob(c, 'plan:again').status).toBe('queued');
+    expect(c.store.checksOf(PROJECT, l.id).map((check) => check.state)).toEqual(['stopped', 'requested']);
     expect(item(c, l.id).status).toBe('checking');
+    const again = replayJob(c, `plan:${l.id}`);
+    expect(again.status).toBe('queued');
+    expect(replayJobs(c)).toEqual({ n: 2 });
+    const judged = verdict('reproduced', ['violated', 'violated']);
+    engine.verdicts.set(`plan:${l.id}`, { known: true, value: { ...judged, lead_id: l.id }, confidence: 1, source: 'judge' });
+    endJob(c, again);
+    await settle(c);
+    expect(item(c, l.id)).toMatchObject({ status: 'reproduced', checks: [{ state: 'stopped' }, { state: 'judged' }] });
+    expect(replayJobs(c)).toEqual({ n: 2 });
   });
 
   it('a replay job that failed with records still on their way is not given up: the verdict that follows them is stored as sent', async () => {

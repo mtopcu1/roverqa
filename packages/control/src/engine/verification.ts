@@ -646,6 +646,9 @@ export class LeadChecks {
       // replay over, nothing more can come: the check stops with the reason.
       const answer = await of.leads.verdict(check.project_id, plan.plan_id);
       if (answer.known) return this.judge(check.id, answer.value);
+      // Its replay never ran to an end of its own (cancelled, or never queued): it is replayed now, for this check.
+      const ran = other.job_id ? this.jobStatus(other.job_id) : null;
+      if (ran === null || ran === 'cancelled') return this.queue(check, other);
       const over = !other.job_id || other.job_end !== null || isTerminalJobStatus(this.jobStatus(other.job_id) ?? 'failed');
       if (answer.reason === 'infra' || !over || (other.job_id && !this.delivered(other.job_id))) return this.wait(check.id, answer);
       const still = this.openCheck(check.id);
