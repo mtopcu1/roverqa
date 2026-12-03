@@ -1,12 +1,10 @@
 // Typed infrastructure errors (docs/reference/infra-errors.md): the error shape, the blocked job, the step and attempt
-// outcomes, the run's queue hold, the budget preflight and the engine's round timeout.
+// outcomes, the run's queue hold, and the budget preflight.
 import { describe, expect, it } from 'vitest';
 import {
   AgentMessage,
   API_ROUTES,
   type BudgetCheck,
-  DEFAULT_ENGINE_ROUND_TIMEOUT_MS,
-  EngineSettings,
   holdsQueue,
   INFRA_ERROR_KINDS,
   INFRA_MESSAGE_MAX,
@@ -188,15 +186,5 @@ describe('budget preflight', () => {
     };
     expect(VisionEndpoint.parse(ep).min_balance_usd).toBe(1);
     expect(VisionEndpoint.safeParse({ ...ep, min_balance_usd: -1 }).success).toBe(false);
-  });
-});
-
-describe('engine round timeout', () => {
-  it('the round timeout is optional, 2 minutes by default, and bounded', () => {
-    const base = { enabled: false, url: null, token_ref: null };
-    expect(EngineSettings.parse(base).round_timeout_ms).toBeUndefined();
-    expect(DEFAULT_ENGINE_ROUND_TIMEOUT_MS).toBe(120_000);
-    expect(EngineSettings.safeParse({ ...base, round_timeout_ms: 1_000 }).success).toBe(false);
-    expect(EngineSettings.parse({ ...base, round_timeout_ms: 300_000 }).round_timeout_ms).toBe(300_000);
   });
 });

@@ -5,7 +5,17 @@ export * from './capacity.js';
 export * from './common.js';
 export * from './config.js';
 export * from './credential-refs.js';
-export * from './engine/act-parts.js';
+// FactAction stays inside the package: only the stored lead carries it.
+export {
+  ACTION_KINDS,
+  ActionKind,
+  ElementIdentity,
+  FactTimings,
+  MATCH_LEVELS,
+  MatchLevel,
+  OutcomeClass,
+  SettleResult,
+} from './engine/act-parts.js';
 export * from './engine/lead.js';
 export * from './engine/map-routes.js';
 export * from './engine/open.js';

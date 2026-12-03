@@ -1,5 +1,5 @@
 // Property tests for parsing untrusted engine payloads, like protocol.fuzz.test.ts does for frames: whatever arrives
-// (an `action.fact` or `verify.attempt` frame's payload from an agent, an engine answer over HTTP),
+// (a stored lead, plan or report, an engine answer over HTTP),
 // `Schema.parse(JSON.parse(raw))` returns a value or throws a SyntaxError or a ZodError. Never a TypeError from a
 // refinement reading a field that isn't there, a RangeError, or a hang.
 import fc from 'fast-check';

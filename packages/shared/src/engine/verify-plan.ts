@@ -1,7 +1,8 @@
-// C5: the verification plan (docs/reference/engine-contract.md#verification-plan). How to replay a lead on a fresh app
-// and what to measure: the target app and how it starts fresh, the setup, the before-state and the trigger, the
-// strategies to try, and the conditions that say "it happened again". The engine writes the plan; the agent replays it
-// with the same hands that discovered the lead, one strategy per replay job.
+// The verification plan of contract version 1 (docs/reference/engine-contract.md#verification-plan), kept as a stored
+// shape: findings from before the rebuild show the plan stored for them, and no new one is written. How a lead was
+// replayed on a fresh app and what was measured: the target app and how it started fresh, the setup, the before-state
+// and the trigger, the strategies tried, and the conditions that said "it happened again". The plan of the current
+// contract is VerifyPlanV2 (engine/results.ts).
 import { z } from 'zod';
 import { id, named, Rect, Timestamp, Viewport } from '../common.js';
 import { ReproStep, SymptomKind } from '../model/findings.js';

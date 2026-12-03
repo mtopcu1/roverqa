@@ -82,7 +82,7 @@ describe('engine health row', () => {
 
   it('an engine without the map capability: the row stays ok and says control keeps its own map', async () => {
     const { row } = await engineRowWith((e) => {
-      e.capabilities = ['action_facts', 'leads', 'verify_plans', 'verify_reports'];
+      e.capabilities = ['leads'];
     });
     expect(row).toMatchObject({ status: 'ok' });
     expect(row!.detail).toContain("Control keeps its own map: the engine doesn't offer the map capability");

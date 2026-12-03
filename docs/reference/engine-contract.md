@@ -5,7 +5,7 @@ Reference for contributors and coding agents. An **engine** is an optional, sepa
 Code: `packages/shared/src/engine/`. Fixtures: `packages/shared/fixtures/engine/`. Engine routes as OpenAPI: `packages/shared/engine-openapi.json`.
 
 > [!IMPORTANT]
-> The contract has one version, 2: records in, leads and verdicts out. Version 1 (action facts in, leads and plans out) is retired, and its routes, frames and records are gone from `packages/shared`. The [Lead](#lead), [Verification plan](#verification-plan) and [Verification report](#verification-report) sections describe the shapes of version 1 that control still stores and shows read-only. The control behaviour under [Settings](#settings) is from before version 2 where it names action facts, rounds or reports.
+> The contract has one version, 2: records in, leads and verdicts out. Version 1 (action facts in, leads and plans out) is retired, and its routes, frames and records are gone from `packages/shared`. The [Lead](#lead), [Verification plan](#verification-plan) and [Verification report](#verification-report) sections describe shapes of version 1 that control still stores and shows read-only.
 
 ## Who talks to whom
 
@@ -182,7 +182,7 @@ The agent runs the assigned strategy `attempts` times. Each attempt starts on a 
 flowchart LR
   F[Fresh app] --> S[Setup] --> P[Strategy path] --> B{On the trigger's screen?}
   B -- no --> W[wrong_screen]
-  B -- yes --> T[Trigger: measure, settle] --> C[Conditions] --> A[verify.attempt]
+  B -- yes --> T[Trigger: measure, settle] --> C[Conditions] --> A[attempt end]
 ```
 
 - Steps are found by their description, never at a recorded position. A step without one runs as an AI step from its instruction.
@@ -362,10 +362,6 @@ A user rule's id starts with `u-`, so it never takes a shipped rule's id. A lead
 - `<ENGINE_URL>`: the engine's base URL; routes live under `/engine/v1` on it.
 - `<SECRET_NAME>`: the secret holding the bearer token. An enabled engine needs both.
 
-| Field | Default | Meaning |
-|---|---|---|
-| `round_timeout_ms` | `120000` | How long control waits for a round end (`POST /rounds`) and each poll of its status. 10 s to 30 min. Every other call times out after 10 s. |
-
 Or set it in control's environment (`deploy/.env` in the compose stack), which replaces the config file's `engine`:
 
 - `ROVERQA_ENGINE_URL`: the engine's base URL; set, it enables the engine.
@@ -390,32 +386,19 @@ The health row probes the engine with `POST /hello` (when no version is agreed y
 
 ### Map
 
-While an engine with the `map` capability is enabled, it serves the map ([map.md](map.md#the-engines-map)); without it control keeps its own map and the health row says so. Every 2 s control reads `GET /map/snapshot` for each project whose map changed, and for every project every 24 s. It sends `POST /map/observations` for every observation, `POST /map/broken-edges` for every broken route edge, and, with the `steering` capability, reads `POST /map/steering` for projects with a job running. Without `steering`, control ranks the engine's screens with its own steering. Control answers its own map reads from the last map it read.
+A run the engine checks reads the engine's map as a snapshot (`GET /engine/v2/map`) and its targets (`POST /engine/v2/targets`). Every other run uses control's own map ([map.md](map.md)). Control builds no second map from the snapshot.
 
 ### Action facts
 
-While an engine is enabled, control stores every action fact an agent reports before it acknowledges the frame (`packages/control/src/engine/facts.ts`). Every 2 s it sends what waits with `POST /facts`:
+Control stores no action facts and sends none. The records of a run the engine checks are stored as the agent sent them and forwarded in order with `POST /engine/v2/records`:
 
-- **Order.** The stream that has waited longest goes first. A stream is a discovery session, or a replay's job and attempt. Within a stream, facts go by `seq`, at most 500 per call.
-- **Outages.** Facts wait through an engine outage and a control restart. A fact the engine already has counts as a duplicate, so a batch sent twice is harmless.
-- **Refused facts.** When the engine refuses a batch with `bad_request`, control sends it again fact by fact and drops only the facts the engine refuses.
-- **Limits.** Control drops facts older than 7 days, and the oldest ones past 200,000 waiting. It sends nothing to an engine without the `action_facts` capability, and drops what waits.
+- **Order.** Within a stream, records go by `record_no`, at most 500 per call.
+- **Outages.** Records wait through an engine outage and a control restart. A record the engine already has counts as a duplicate, so a batch sent twice is harmless.
+- **Other runs.** On a run the built-in checker checks, nothing is forwarded.
 
 ### Leads
 
-While an engine with the `leads` capability is enabled, control reads each project's leads every 10 s (`packages/control/src/engine/leads.ts`):
-
-- **Cursor.** Control asks for leads after the cursor it stored for the project, 100 per page, up to 10 pages per poll. It stores the page's `next_cursor` only after it has handled the whole page, so an outage or a restart repeats a page and loses nothing.
-- **Order.** Control handles leads in the order the engine serves them.
-- **Suspects.** A lead that goes to verification (a `ruleset` or `intuition` suspect, or a promoted warning) becomes a `SuspectReport` with `lead` set. It is reported on the session and step of the fact it is about, and goes through the same path as an agent's suspect: gate, dedupe, triage, verification. Its frames are the evidence. The oracle's verdict is its symptom check, and `gate.facts` holds the fact. A lead without a severity is stored as `S3`.
-- **Cap per run and screen.** At most `engine_lead_suspects_per_screen` leads (a project setting, default 5) become suspects per run and screen. The run is the run of the job the lead's fact came from, and the screen is the lead's `before.screen_id`. A lead past the cap is stored as `capped`, with a note, and is not verified. Control logs `engine leads capped for a screen in a run` once per run and screen. A warning a user files, or a lead a user sends to verification, is never capped. Change the cap in **Settings → Agents & hosts → Slots kept for verification**.
-- **One finding per lead group.** A lead whose group (screen, rule and measured metric; for a change also the element) already has an open finding becomes a sighting of that finding, with no verification of its own. Sightings don't count toward the cap. See [Dedupe](findings.md#dedupe-and-known-limits).
-- **Warnings.** An open `app_vs_itself` lead is stored with status `warning` and is never verified. The dashboard lists it in **Leads**, layer **App vs itself** (`listLeads`; `listWarnings` lists warnings alone). **Send to verification** (`leadAction` `promote`, or `warningAction` `file`) calls `POST /leads/{lead_id}/promote` and handles the promoted copy like any lead, so it becomes a suspect. When the engine is unreachable, the call fails with `503` and the warning stays open. The engine reports a promotion made elsewhere as `status: promoted`.
-- **Dismissed.** A dismissed lead is stored and nothing else happens. A warning a user dismisses (`warningAction` `dismiss`) stays dismissed in control when the engine serves it again, until a user files it. Control tells an engine with `warning_dismiss` at once (`POST /leads/{lead_id}/dismiss`). A failed call is kept on the warning (`Warning.dismissal`: `failed`, the attempts and the error) and tried again on the leads poll, after 10 s, doubling up to an hour. Without the capability the dismissal stays `pending` with the reason, and is sent once the engine offers it. Dismissing again tries again now. An engine that serves the lead dismissed counts as told.
-- **Same lead again.** Control stores every lead by its id and derives the finding id from it, so reading a lead twice makes one finding. A lead that is already a finding stays with the findings flow.
-- **Unmapped.** A lead about a fact control has no record of (it never forwarded the fact, or the fact is from a replay without a session) is stored as `unmapped` with the reason. Control tries it again on every poll for 7 days.
-
-A failed poll is logged once per new error. The next poll starts from the stored cursor.
+Control stores each lead as the engine sent it (`GET /engine/v2/leads`), with the engine's defect key and gate. It computes no group key, status or finding id of its own. Leads stored before version 2 keep their shape and are shown read-only.
 
 ### Ruleset
 
@@ -429,39 +412,14 @@ Control keeps each project's ruleset settings (`packages/control/src/engine/rule
 
 ### Verification
 
-While an engine is enabled, it verifies every suspect, an agent's or a lead's (`packages/control/src/engine/verification.ts`). Control still owns the finding: triage, dedupe, its status, the retry policy and filing.
+Without an engine, the built-in checker verifies findings as before ([findings.md](findings.md)). On a run the engine checks:
 
-```mermaid
-sequenceDiagram
-  participant C as Control
-  participant E as Engine
-  participant A as Agent
-  C->>E: POST /plans (suspect, target, limits)
-  E-->>C: VerifyPlan
-  loop one replay job per strategy round
-    C->>A: job.assign with verify: { plan, strategy }
-    A->>C: verify.attempt (per attempt)
-    C->>E: POST /plans/{plan_id}/attempts
-    C->>E: POST /plans/{plan_id}/rounds (when the job ends)
-    E-->>C: run_strategy N, or done with the report
-  end
-  C->>C: apply the verdict, confirm, file the issue
-```
+1. Control asks for the check of a lead (`POST /engine/v2/leads/{lead_id}/verify`) and gets a `VerifyPlanV2`.
+2. A replay job carries the plan to an agent (`job.assign` with `plan`).
+3. The agent sends the attempt as records; control forwards them like any others.
+4. Control reads the verdict (`GET /engine/v2/plans/{plan_id}/verdict`). Until the attempts are judged the answer is unknown, with the reason.
 
-| Step | What control does |
-|---|---|
-| Plan | Sends the finding as a `SuspectReport` (with its `lead`, when it came from one), the project's app as `target` (the viewport and build the finding was seen at). The engine sets the plan's `deadline_at` (`plan_deadline`); control sends one, 2 hours from now, only to an older engine without that capability. |
-| Round | Queues one replay job for the strategy, through the same queue as every repro job. The job carries `verify: { plan, strategy }`, and `repro` with the strategy's path and the trigger for an agent that predates `verify`. |
-| Attempt | Keeps each `verify.attempt`, sends it on, and stores it on the finding as a repro attempt. Its symptom is judged on the trigger's own frames: the after frame, and for a `change` finding the before frame too. |
-| Round end | Sends any attempt the engine doesn't have yet, then `POST /rounds` with the job's end (`completed`, `failed`, `cancelled`). `run_strategy` queues the next round. `done` takes the report. |
-| Report | The report's verdict moves the finding (`reproduced`, `flaky`, `not_reproduced`, `inconclusive`). A reproduced finding is confirmed and filed as usual. The issue and the repro PDF show the report's deciding round and its `shortest_steps`. |
-| Minimise | Confirmation starts no analysis: the report already has the shortest steps. **Find shortest path** (`analyze_repro`) and the backfill run the analysis as for any finding; its verified path replaces `shortest_steps` in the views when it is no longer. |
-| Stop | A user who rejects the finding cancels its queued replay job. |
-
-> [!IMPORTANT]
-> Nothing waits on an engine that is down. When a plan or a round end fails (no answer after the retries, an open breaker, a refusal, an answer out of contract), the verification ends at once as `inconclusive`, with the cause as its reason. The retry policy verifies it again later.
-
-A finding whose verification started while the engine was off stays with the layered verification ([findings.md](findings.md)). So does every finding while the engine is off.
+A finding from before version 2 keeps the verification report stored for it.
 
 ### Health
 
@@ -480,27 +438,23 @@ An engine that answers but doesn't offer `map` keeps the row's status and adds `
 
 ### Check it works
 
-The end-to-end test runs control against a fake engine served over HTTP on `127.0.0.1`, with an agent on its WebSocket and a fake GitHub.
+The tests run control against a fake engine in memory, with an agent on its WebSocket.
 
 ```bash
-pnpm --filter @roverqa/control exec vitest run test/engine-e2e.test.ts
+pnpm --filter @roverqa/control exec vitest run test/e2e-m2 test/records-in-order.test.ts test/engine-client.test.ts
 ```
 
 | Case | What it shows |
 |---|---|
-| Facts and leads | Facts reach the engine in order. A ruleset lead is planned by the engine, replayed by the agent and filed as an issue with the report's shortest steps. |
-| Warnings | A warning is listed, gets no plan, and goes into verification once filed from the list. |
-| Map views | The map, a screen's detail and the observation list read the engine's map. |
-| Version | An engine on another contract version is refused; nothing is sent. |
+| Records | Records reach the engine in order, once. |
+| Leads and verdicts | A lead is stored as sent, checked on a replay job and closed with the engine's verdict. |
+| Version | An engine that speaks only version 1 is refused; nothing else is sent. |
 
 ## Troubleshooting
 
 | Error | Fix |
 |---|---|
 | `version_unsupported` from hello, or `version mismatch` on the health row | Upgrade the older side until both lists share a version. |
-| Finding `inconclusive`: `the engine could not plan the verification: …` | The engine was unreachable or refused the plan. Check the engine's health row, then use **Re-run repro** on the finding or wait for the retry policy. |
-| Finding `inconclusive`: `the engine could not judge the round of strategy N: …` | The engine was unreachable when the replay job ended, or doesn't know the plan any more (it restarted without its store). Same fix. |
-| `… /rounds: no answer within 120000 ms` | The engine takes longer to judge a round. Raise `engine.round_timeout_ms`, or upgrade the engine to one with `round_status`. |
 | Attempt `infra_error` | A model service refused during the replay (credits, key, rate limit, outage). Fix it as the attempt's `infra_error` says ([infra-errors.md](infra-errors.md#troubleshooting)); the finding is verified again later. |
 | `an enabled engine needs url and token_ref` | Set both, or set `enabled: false`. |
 | Health row: `Control keeps its own map` | The engine doesn't list the `map` capability in its hello (an older engine). Upgrade the engine; nothing else to change. |
@@ -512,5 +466,4 @@ pnpm --filter @roverqa/control exec vitest run test/engine-e2e.test.ts
 | Attempt `app_unavailable`: `no fresh app: the app has no reset` | Set a reset URL or command for the app, or run the app inside the agent so each container's app is fresh once. |
 | Attempt `path_broken`: `path broke at step N` | The app changed, or the step's description no longer finds its element. The engine tries the next strategy; check step N on the app. |
 | Attempt `inconclusive` with `rule: checked by the engine` | Expected for plans with a `rule` condition: the engine decides from the after frame. |
-| Agent log: `control does not take action.fact frames` | Control is older than the agent. Nothing is lost that control could store; upgrade control to get the frames. |
 | Control log: `dropped a durable agent frame of a type this control does not know` | The agent is newer than control. Upgrade control. |

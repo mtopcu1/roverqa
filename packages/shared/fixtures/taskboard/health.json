@@ -105,7 +105,7 @@
    "name": "Engine",
    "status": "ok",
    "detail": "engine at https://engine.example.net:8443: answering; 2 plans running",
-   "metric": "contract v1",
+   "metric": "contract v2",
    "fix": null,
    "checked_at": "2026-11-24T12:00:00.000Z",
    "duration_ms": 180
@@ -126,8 +126,8 @@
    "kind": "engine",
    "name": "Engine · contract",
    "status": "ok",
-   "detail": "v1 agreed (engine 0.1.0); control speaks v1",
-   "metric": "v1",
+   "detail": "v2 agreed (engine 0.1.0); control speaks v2",
+   "metric": "v2",
    "fix": null,
    "checked_at": "2026-11-24T12:00:00.000Z",
    "duration_ms": 180
@@ -137,8 +137,8 @@
    "kind": "engine",
    "name": "Engine · capabilities",
    "status": "ok",
-   "detail": "offers every capability control uses: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage, ruleset, round_status",
-   "metric": "14 of 14",
+   "detail": "offers every capability control uses: leads, map, steering, effects, elements, revisits, usage, ruleset",
+   "metric": "8 of 8",
    "fix": null,
    "checked_at": "2026-11-24T12:00:00.000Z",
    "duration_ms": 180

@@ -11572,20 +11572,14 @@
       "EngineCapability": {
         "type": "string",
         "enum": [
-          "action_facts",
           "leads",
-          "verify_plans",
-          "verify_reports",
           "map",
           "steering",
-          "warning_dismiss",
-          "plan_deadline",
           "effects",
           "elements",
           "revisits",
           "usage",
-          "ruleset",
-          "round_status"
+          "ruleset"
         ]
       },
       "EngineCost": {
@@ -11912,7 +11906,7 @@
             "minLength": 1
           },
           "capabilities": {
-            "description": "Known: action_facts, leads, verify_plans, verify_reports, map, steering, warning_dismiss, plan_deadline, effects, elements, revisits, usage, ruleset, round_status. Others are ignored."
+            "description": "Known: leads, map, steering, effects, elements, revisits, usage, ruleset. Others are ignored."
           }
         },
         "required": [
@@ -11972,11 +11966,6 @@
                 "type": "null"
               }
             ]
-          },
-          "round_timeout_ms": {
-            "type": "integer",
-            "minimum": 10000,
-            "maximum": 1800000
           }
         },
         "required": [

@@ -46,24 +46,9 @@ describe('engine contract version (C8)', () => {
 
   it('an engine with capabilities this build does not know still passes the hello; control reads the known ones', () => {
     const answer = engineFixture('engine-hello-response') as Obj;
-    const parsed = EngineHelloResponse.parse({ ...answer, capabilities: ['leads', 'state_snapshots', 'verify_plans'] });
-    expect(parsed.capabilities).toEqual(['leads', 'verify_plans']);
-    expect(ENGINE_CAPABILITIES).toEqual([
-      'action_facts',
-      'leads',
-      'verify_plans',
-      'verify_reports',
-      'map',
-      'steering',
-      'warning_dismiss',
-      'plan_deadline',
-      'effects',
-      'elements',
-      'revisits',
-      'usage',
-      'ruleset',
-      'round_status',
-    ]);
+    const parsed = EngineHelloResponse.parse({ ...answer, capabilities: ['leads', 'state_snapshots', 'action_facts', 'usage'] });
+    expect(parsed.capabilities).toEqual(['leads', 'usage']);
+    expect(ENGINE_CAPABILITIES).toEqual(['leads', 'map', 'steering', 'effects', 'elements', 'revisits', 'usage', 'ruleset']);
   });
 
   it('health has its own states, lenient about unknown keys', () => {

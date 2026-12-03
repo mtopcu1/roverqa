@@ -284,7 +284,7 @@ export const AgentMessage = named(
     /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
     message('repro.progress', ReproProgress),
     /**
-     * The records (docs/reference/engine-contract.md#records). Each is sent only to a
+     * The records (docs/reference/engine-contract.md#routes). Each is sent only to a
      * control that lists it in `welcome.accepted_frames`.
      * - `stream.record`: one record of a stream: an input, an act, a report, an attempt end, a gap, a rejected record.
      * - `assignment.result`: what came of an assignment: the inputs that executed it, or a skip with a reason code.

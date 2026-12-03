@@ -50,6 +50,27 @@ describe('lead (C4)', () => {
     expect(Lead.safeParse(oracle({ layer: 'app_vs_itself', match_level: 'Same Route', history })).success).toBe(false);
   });
 
+  it('typed text holds credential references only, and every reference is listed', () => {
+    const typed = (text: string, credential_refs: string[]) => ({
+      ...lead(),
+      action: { ...(lead().action as object), kind: 'type', input: { text, key: null, scroll: null }, credential_refs },
+    });
+    expect(Lead.safeParse(typed('{{cred:admin_password}}', ['admin_password'])).success).toBe(true);
+    expect(Lead.safeParse(typed('{{cred:admin_password}}', [])).success).toBe(false);
+    expect(Lead.safeParse(typed('{{cred:admin_password}} {{cred:other}}', ['admin_password'])).success).toBe(false);
+    expect(Lead.safeParse(typed('plain text', [])).success).toBe(true);
+  });
+
+  it('the element acted on has an id the engine owns and a match score from 0 to 1', () => {
+    const element = { element_id: 'el-1', match_score: 0.5, match_level: 'same_element_same_state' };
+    const acted = (over: object) => ({ ...lead(), action: { ...(lead().action as object), element: { ...element, ...over } } });
+    expect(Lead.safeParse(acted({})).success).toBe(true);
+    expect(Lead.safeParse(acted({ match_score: 2 })).success).toBe(false);
+    expect(Lead.safeParse(acted({ match_score: -0.1 })).success).toBe(false);
+    expect(Lead.safeParse(acted({ element_id: 'has a space' })).success).toBe(false);
+    expect(Lead.safeParse(acted({ element_id: '' })).success).toBe(false);
+  });
+
   it('carries the structured before-state; an older lead with screen and conditions only still parses', () => {
     const parsed = Lead.parse(lead());
     expect(parsed.before.view?.filter).toBe('analytics');

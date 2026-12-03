@@ -68,25 +68,8 @@ const Version = z.number().int().positive();
  * - `usage`: reports what it spent per project (GET /usage): the CPU time of its perception.
  * - `ruleset`: lists its shipped rules (GET /ruleset), takes a project's ruleset settings (PUT /ruleset/settings) and
  *   tries a user rule on a run (POST /ruleset/test).
- * - `action_facts`, `verify_plans`, `verify_reports`, `warning_dismiss`, `plan_deadline`, `round_status`: named routes
- *   of version 1, which are gone. Nothing in the contract depends on them any more.
  */
-export const ENGINE_CAPABILITIES = [
-  'action_facts',
-  'leads',
-  'verify_plans',
-  'verify_reports',
-  'map',
-  'steering',
-  'warning_dismiss',
-  'plan_deadline',
-  'effects',
-  'elements',
-  'revisits',
-  'usage',
-  'ruleset',
-  'round_status',
-] as const;
+export const ENGINE_CAPABILITIES = ['leads', 'map', 'steering', 'effects', 'elements', 'revisits', 'usage', 'ruleset'] as const;
 export const EngineCapability = named('EngineCapability', z.enum(ENGINE_CAPABILITIES));
 export type EngineCapability = z.infer<typeof EngineCapability>;
 

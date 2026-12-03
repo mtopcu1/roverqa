@@ -312,7 +312,7 @@ describe('the engine adapter', () => {
     const engine = new FakeRecordEngine();
     const seen: Record<string, string>[] = [];
     const http = new EngineHttp({
-      settings: () => ({ ...recordEngineConfig(engine).engine, round_timeout_ms: 1000 }),
+      settings: () => recordEngineConfig(engine).engine,
       resolveToken: () => 'wrong-token',
       fetch: (url, init) => {
         seen.push(Object.fromEntries(new Headers(init.headers)));

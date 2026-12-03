@@ -64,17 +64,7 @@ describe('engine client: hello and versions', () => {
     expect(c.agreed).toEqual({
       contract_version: 2,
       engine_version: 'fake-1.0.0',
-      capabilities: [
-        'action_facts',
-        'leads',
-        'verify_plans',
-        'verify_reports',
-        'map',
-        'steering',
-        'warning_dismiss',
-        'plan_deadline',
-        'ruleset',
-      ],
+      capabilities: ['leads', 'map', 'steering', 'ruleset'],
     });
     expect(logs).toContain('engine contract agreed');
   });
@@ -280,12 +270,12 @@ it('EngineCallError.transient: no answer, 429 and 5xx only', () => {
 
 describe('engine client: renewing the hello', () => {
   it('asks again every HELLO_REFRESH_MS, so a capability the engine adds shows up without a restart', async () => {
-    engine.capabilities = ['action_facts', 'leads'];
+    engine.capabilities = ['leads'];
     const c = client();
     await c.shippedRules('prj_a');
     expect(c.serves('map')).toBe(false);
 
-    engine.capabilities = ['action_facts', 'leads', 'map'];
+    engine.capabilities = ['leads', 'map'];
     clock.advance(HELLO_REFRESH_MS - 1);
     await c.shippedRules('prj_a');
     expect(engine.paths().filter((p) => p === 'POST /hello')).toHaveLength(1);
@@ -314,10 +304,10 @@ describe('engine client: renewing the hello', () => {
     engine.failOn = /^\/ruleset/;
     engine.failures = ['network'];
     await err(c.shippedRules('prj_a'));
-    engine.capabilities = ['action_facts', 'leads', 'warning_dismiss'];
+    engine.capabilities = ['leads', 'usage'];
     await c.shippedRules('prj_a');
     expect(engine.paths()).toEqual(['POST /hello', 'GET /ruleset?project_id=prj_a', 'POST /hello', 'GET /ruleset?project_id=prj_a']);
-    expect(c.serves('warning_dismiss')).toBe(true);
+    expect(c.serves('usage')).toBe(true);
     expect(c.serves('map')).toBe(false);
   });
 
@@ -345,9 +335,9 @@ describe('engine client: renewing the hello', () => {
   it('the health probe renews a hello that is due', async () => {
     const c = client();
     await c.check();
-    engine.capabilities = ['action_facts', 'leads', 'warning_dismiss'];
+    engine.capabilities = ['leads', 'usage'];
     clock.advance(HELLO_REFRESH_MS);
     const r = await c.check();
-    expect(r.capabilities).toEqual(['action_facts', 'leads', 'warning_dismiss']);
+    expect(r.capabilities).toEqual(['leads', 'usage']);
   });
 });
