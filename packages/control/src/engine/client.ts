@@ -616,7 +616,6 @@ function sameSession(a: EngineSession, b: EngineSession): boolean {
 
 const enc = encodeURIComponent;
 
-/** The base URL may carry a path (`https://host/base`); routes go under it. */
 /** The path of the records route, as the contract writes it. */
 function recordsPath(): string {
   const route = ENGINE_ROUTES_V2.find((r) => r.operationId === 'engineIngestRecords');
@@ -624,6 +623,7 @@ function recordsPath(): string {
   return route.path;
 }
 
+/** The base URL may carry a path (`https://host/base`); routes go under it. */
 function joinUrl(base: string, path: string, prefix: string = ENGINE_API_PREFIX): string {
   let end = base.length;
   while (end > 0 && base[end - 1] === '/') end--;

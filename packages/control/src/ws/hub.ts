@@ -118,6 +118,7 @@ export class AgentHub implements AgentLink {
       now: () => this.now(),
       log: (level, msg, extra) => this.log(level, msg, extra),
       recordStored: () => d.facts?.recordStored?.(),
+      atomically: (fn) => d.db.transaction(fn)(),
     });
     this.scope = new AgentScope(d.db, () => d.clock.now().getTime());
     this.rpcHandlers = rpcHandlers(d);
@@ -530,8 +531,13 @@ export class AgentHub implements AgentLink {
         if (!this.park(agentId, msg, e)) throw e;
       }
     }
-    this.d.db.prepare('UPDATE agents SET last_agent_seq = ? WHERE id = ?').run(msg.seq, agentId);
+    this.received(agentId, msg.seq);
     this.send(c, 'ack', { up_to_seq: msg.seq });
+  }
+
+  /** The agent's durable frame `seq` is done: it is not taken again when the agent resends it. */
+  private received(agentId: string, seq: number): void {
+    this.d.db.prepare('UPDATE agents SET last_agent_seq = ? WHERE id = ?').run(seq, agentId);
   }
 
   /**
@@ -633,7 +639,8 @@ export class AgentHub implements AgentLink {
         return;
       // The records: stored as sent and handed to their modules (ws/records.ts).
       case 'stream.record':
-        return this.records.record(agentId, msg.payload.job_id, msg.payload.record);
+        // Stored and counted as received in one step: a record without an id must not land twice when it is resent.
+        return this.records.record(agentId, msg.payload.job_id, msg.payload.record, () => this.received(agentId, msg.seq));
       case 'assignment.result':
         return this.records.assignmentResult(agentId, msg.payload.job_id, msg.payload.result);
       case 'app.health':

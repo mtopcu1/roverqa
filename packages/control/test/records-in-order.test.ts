@@ -271,6 +271,69 @@ describe('the record frames of an agent are routed to their modules', () => {
     expect(c.ctl.store.appHealth.all()).toEqual([]);
     expect(c.logs.filter((l) => l.msg.includes('outside its own jobs')).length).toBe(3);
   });
+
+  it('a result that names another job’s assignment closes nothing: the frame is dropped and that assignment stays open', async () => {
+    const c = await running(null);
+    const theirs = assignment('job_someoneelse1');
+    c.ctl.store.assignments.open(theirs, { project_id: PROJECT, run_id: c.run.id }, '2026-12-01T10:00:00.000Z');
+    const result = { assignment_id: theirs.id, result: { type: 'skipped' as const, reason_code: 'other' as const } };
+    const last = send(c.agent, 'assignment.result', { job_id: c.jobId, result });
+    await c.agent.acked(last);
+    expect(c.ctl.store.assignments.get(theirs.id)?.result ?? null).toBeNull();
+    expect(c.logs.filter((l) => l.msg.includes('outside its own jobs')).map((l) => l.extra.type)).toEqual(['assignment.result']);
+  });
+
+  it('an agent reports health only for the app instance of its own job, never for one another job runs on', async () => {
+    const c = await running(null);
+    const job = c.ctl.store.job(c.jobId);
+    // The job runs on an instance of its own: a check about any other instance is not its to report.
+    c.ctl.store.putJob({ ...job, app_instance: { id: 'inst_own' } as never });
+    send(c.agent, 'app.health', { job_id: c.jobId, health: health('unhealthy', { reporter: 'agent', app_instance: 'inst_other' }) });
+    const own = health('healthy', { reporter: 'agent', app_instance: 'inst_own' });
+    let last = send(c.agent, 'app.health', { job_id: c.jobId, health: own });
+    await c.agent.acked(last);
+    expect(c.ctl.store.appHealth.all()).toEqual([own]);
+
+    // A job without an instance of its own may not name the one another running job holds.
+    c.ctl.store.putJob({ ...job, id: 'job_someoneelse1', status: 'running', app_instance: { id: 'inst_taken' } as never });
+    c.ctl.db.prepare('UPDATE jobs SET app_instance_json = NULL WHERE id = ?').run(c.jobId);
+    send(c.agent, 'app.health', { job_id: c.jobId, health: health('unhealthy', { reporter: 'agent', app_instance: 'inst_taken' }) });
+    const shared = health('healthy', { reporter: 'agent', app_instance: 'inst_shared' });
+    last = send(c.agent, 'app.health', { job_id: c.jobId, health: shared });
+    await c.agent.acked(last);
+    expect(
+      c.ctl.store.appHealth
+        .all()
+        .map((h) => h.app_instance)
+        .sort(),
+    ).toEqual(['inst_own', 'inst_shared']);
+    expect(c.logs.filter((l) => l.msg.includes('outside its own jobs')).length).toBe(2);
+  });
+
+  it('a record without an id is stored once however its module fails: a gap and a rejected record are never doubled by a resend', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    let failures = 0;
+    agentFrames(c.ctl.checkerHost).on('record', (_job, record) => {
+      if (record.type === 'input') return;
+      failures++;
+      throw new Error('the module is not ready');
+    });
+    const a = streamOf();
+    const records = [a.input(0), a.rejected({ kind: 'press', note: 'kept as it came' }), a.gap(0), a.input(1)];
+    await sendRecords(c.agent, c.jobId, records);
+    expect(failures).toBe(2);
+    expect(c.agent.closeCode).toBeNull();
+    expect(c.ctl.store.records.recordsOfJob(c.jobId).map((r) => [r.record_no, r.record.type])).toEqual([
+      [0, 'input'],
+      [1, 'rejected'],
+      [2, 'gap'],
+      [3, 'input'],
+    ]);
+    expect(c.logs.filter((l) => l.msg.includes('the module that takes records failed')).length).toBe(2);
+    await c.records.flush();
+    expect(sent(engine)).toEqual(records);
+  });
 });
 
 describe('the record forwarder', () => {

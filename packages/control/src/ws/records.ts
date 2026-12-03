@@ -11,11 +11,15 @@
 //   assignment.request answered with an offer: the assignment the steering module opens, or none
 //
 // A later module takes a frame by adding a handler (`agentFrames(host).on(...)`) in its `register` hook; it runs after
-// the frame is stored. A handler that throws makes the agent send the frame again, like any failed durable frame.
+// the frame is stored. A record is stored and counted as received in one step, so a record without an id (a gap, a
+// rejected record) that is sent again is never stored twice. For that reason a record handler that throws does not
+// make the agent send the record again: the error is logged and the record stays in the store, where the module
+// finds it. The handlers of the other frames store by id, so a throw there makes the agent resend as usual.
 import {
   type AppHealth,
   type Assignment,
   type AssignmentResult,
+  errorMessage,
   type JobOutcome,
   type Logger,
   type RunChecker,
@@ -84,6 +88,8 @@ export interface RecordFramesDeps {
   log: Logger;
   /** Told after a record is stored, so it is offered to the engine without waiting for the next round. */
   recordStored?: () => void;
+  /** Runs `fn` as one step of the database: all of it is kept, or none. Missing: `fn` just runs (unit tests). */
+  atomically?: (fn: () => void) => void;
 }
 
 export class RecordFrames {
@@ -108,10 +114,23 @@ export class RecordFrames {
     return this.checkerOfJob?.(job.job_id) ?? 'builtin';
   }
 
-  async record(agentId: string, jobId: string, record: StreamRecord): Promise<void> {
+  /**
+   * `received` marks the frame as received (the hub advances the agent's seq); it runs in one step with the append,
+   * so a crash or a failing handler between the two cannot make a resent record land twice.
+   */
+  async record(agentId: string, jobId: string, record: StreamRecord, received?: () => void): Promise<void> {
     const job = this.job(agentId, jobId);
     const owner: StreamOwner = { project_id: job.project_id, run_id: job.run_id, job_id: job.job_id, checker: this.checkerOf(job) };
-    const res = this.d.store.records.append(owner, record, this.d.now());
+    const at = this.d.now();
+    let appended: ReturnType<RawStore['records']['append']> | undefined;
+    const step = () => {
+      appended = this.d.store.records.append(owner, record, at);
+      received?.();
+    };
+    if (this.d.atomically) this.d.atomically(step);
+    else step();
+    const res = appended;
+    if (!res) throw new Error('the record was not stored');
     const stream = streamOf(record);
     if (record.type === 'rejected' && res.stored)
       this.d.log('warn', 'an agent sent a record that did not pass its schema: stored as rejected, as sent', {
@@ -129,7 +148,17 @@ export class RecordFrames {
         problems: res.problems.map((p) => `${p.rule}: ${p.problem}`),
       });
     if (res.stored && owner.checker === 'engine') this.d.recordStored?.();
-    await this.frames.get('record')?.(job, record, { stream, record_no: res.record_no, stored: res.stored });
+    try {
+      await this.frames.get('record')?.(job, record, { stream, record_no: res.record_no, stored: res.stored });
+    } catch (e) {
+      this.d.log('warn', 'the module that takes records failed on one; the record is stored', {
+        agent_id: agentId,
+        job_id: jobId,
+        stream,
+        record_no: res.record_no,
+        error: errorMessage(e),
+      });
+    }
   }
 
   async assignmentResult(agentId: string, jobId: string, result: AssignmentResult): Promise<void> {
