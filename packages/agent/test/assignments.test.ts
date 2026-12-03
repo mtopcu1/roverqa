@@ -120,11 +120,17 @@ afterAll(() => vision.stop());
  * nothing) is made first. `inputs` and `acts` are the ones made after it.
  */
 async function session(list: Assignment[], plan: { devices: SubStep[]; after: Buffer }[]) {
-  const assignments = port(list);
   const link = new FakeLink({ 'screen.identify': memoryMatcher().identify });
+  link.assignments = list;
+  /** The answers the session sent to control. */
+  const assignments = {
+    get results() {
+      return (link.of('assignment.result') as { result: unknown }[]).map((p) => AssignmentResult.parse(p.result));
+    },
+  };
   const first = { devices: [action('KeyboardPress', null, { key_name: 'Escape' })], after: SCREENS.list };
   const host = new SessionHost(
-    sessionContext({ mode: 'discovery', appInstance: 'inst_sample_1', assignments }),
+    sessionContext({ mode: 'discovery', appInstance: 'inst_sample_1' }),
     new Scripted([first, ...plan]),
     new VisionClient(visionEndpoint(vision.url)),
     link,
@@ -159,8 +165,8 @@ describe('an agent that does something other than its assignment', () => {
     expect(assignments.results).toEqual([
       { assignment_id: a.id, result: { type: 'skipped', reason_code: 'other', said: expect.any(String) } },
     ]);
-    // The old way of handing out targets is not asked beside the new one.
-    expect(link.rpcCalls.filter((c) => c.method.startsWith('steer.'))).toEqual([]);
+    // Asked of control through the one request: once at the first act, once after the answer.
+    expect(link.asked).toBe(2);
   });
 
   it('is not judged by its words: an instruction that names the target is still not for it', async () => {

@@ -45,6 +45,8 @@ export class BlobUploader {
   private waitingBytes = 0;
   /** Warned about the cap since the queue was last under it. */
   private overCap = false;
+  /** Callers waiting for the running passes to end (`attempted`). */
+  private waiters: (() => void)[] = [];
 
   constructor(
     bufferDir: string,
@@ -113,6 +115,24 @@ export class BlobUploader {
     return readdirSync(this.dir).filter((n) => BLOB_NAME.test(n)).length;
   }
 
+  /** True while a pass runs or one more is due right after it: a blob put by now may not be at control yet. */
+  get uploading(): boolean {
+    return this.draining !== null || this.again;
+  }
+
+  /**
+   * Resolves when no upload is running any more: every blob put so far is at control, was set aside, or is left for
+   * a later pass (control unreachable). Whoever names a blob in a frame waits for this first (blobs-first.ts).
+   */
+  attempted(): Promise<void> {
+    if (!this.uploading) return Promise.resolve();
+    return new Promise((resolve) => this.waiters.push(resolve));
+  }
+
+  private release(): void {
+    for (const resolve of this.waiters.splice(0)) resolve();
+  }
+
   /** Upload every waiting blob. A call during a pass schedules one more pass, so new blobs are never missed. */
   drain(): Promise<void> {
     if (this.draining) {
@@ -123,14 +143,22 @@ export class BlobUploader {
       this.draining = null;
     });
     this.draining = pass;
-    return pass.then(() => {
-      if (this.again && !this.lastError) {
+    return pass.then(
+      () => {
+        if (this.again && !this.lastError) {
+          this.again = false;
+          return this.drain();
+        }
         this.again = false;
-        return this.drain();
-      }
-      this.again = false;
-      if (this.lastError) this.scheduleRetry();
-    });
+        if (this.lastError) this.scheduleRetry();
+        this.release();
+      },
+      (e: unknown) => {
+        this.again = false;
+        this.release();
+        throw e;
+      },
+    );
   }
 
   private async drainOnce(): Promise<void> {

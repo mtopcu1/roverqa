@@ -27,7 +27,7 @@ export class Memory {
     private map: MapEngine,
     private settings: SettingsStore,
   ) {
-    this.steering = new Steering(db, clock, map, settings);
+    this.steering = new Steering(db, clock, map);
   }
 
   private now() {

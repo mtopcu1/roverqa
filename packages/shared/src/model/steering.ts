@@ -1,5 +1,5 @@
-// Exploration and steering (spec §21): element references, steering targets, element outcomes, broken edges,
-// and the arrival checklist. Shared by the agent protocol and the brain-facing MCP tools.
+// Exploration and steering (spec §21): element references, element outcomes, broken edges, the arrival checklist
+// and the assignments. Shared by the agent protocol and the brain-facing MCP tools.
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
 import { Target } from '../engine/results.js';
@@ -9,33 +9,6 @@ import { ElementType, InteractivityConfidence } from './map.js';
 /** An element as the agent names it: visible label, type and region (no content values). */
 export const ElementRef = named('ElementRef', z.object({ label: z.string().min(1), type: ElementType, region: z.string().nullable() }));
 export type ElementRef = z.infer<typeof ElementRef>;
-
-/** One scored open exit of the steering map: what an assignment points at (spec §21.2). */
-export const ShortlistTarget = named(
-  'ShortlistTarget',
-  z.object({
-    target_id: z.string().min(1),
-    screen_id: id('screen'),
-    screen_name: z.string(),
-    area: z.string(),
-    kind: z.enum(['element', 'scroll', 'hover', 'screen']),
-    element: ElementRef.nullable(),
-    /** kind scroll: the unseen scroll band (0-based tenths of the extent). */
-    region_band: z.number().int().min(0).max(9).nullable(),
-    score: z.number(),
-    /** One line for the brain: why this target. */
-    reason: z.string(),
-    /** Drawn score-weighted at random (the randomness share), not by top score. */
-    random: z.boolean(),
-    /**
-     * An action pair's follow-up owed after the element (an untried pair): press it again, undo, reload, cancel what it
-     * opened, go back. Doing the follow-up right after the element, or right after one's own act on it, executes it.
-     */
-    // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
-    then: z.enum(['again', 'undo', 'reload', 'cancel', 'back']).nullable().default(null),
-  }),
-);
-export type ShortlistTarget = z.infer<typeof ShortlistTarget>;
 
 /** Agent → control: what trying (or hovering) an element did (spec §21.3, §21.4). Idempotent upsert by id. */
 export const ElementOutcome = named(
@@ -111,50 +84,7 @@ export const ArrivalChecklist = named(
 );
 export type ArrivalChecklist = z.infer<typeof ArrivalChecklist>;
 
-// RPC shapes for steering (spec §21.2, §21.7). Exported here; control registers them in RPC_METHODS together with
-// their handlers (`claim.renew`, `steer.assign`, `steer.skip`).
-
-/** `claim.renew`: renew the lease on the assigned target while working on it. */
-export const ClaimRenewParams = z.object({ claim_id: id('claim') });
-export const ClaimRenewResult = z.object({ renewed: z.boolean(), expires_at: Timestamp.nullable() });
-
-/**
- * `steer.assign`: the job's next target. Control assigns one target per step: the job's open assignment while it is
- * neither executed nor skipped, else a new one (claims, home area and the discovery randomness applied). `executed`
- * closes the given assignment as done first.
- */
-export const SteerAssignParams = z.object({
-  job_id: id('job'),
-  screen_id: id('screen').nullable(),
-  executed: id('pick').nullable().default(null),
-});
-/** `steer.skip`: the agent does not execute the assignment, for a concrete reason; logged, and the next one assigned. */
-export const SteerSkipParams = z.object({
-  job_id: id('job'),
-  pick_id: id('pick'),
-  screen_id: id('screen').nullable(),
-  reason: z.string().min(1),
-});
-/** An assignment: `assigned` (the ranked choice), `random` (the randomness share's draw) or `free` (nothing to assign). */
-export const SteerAssignment = named(
-  'SteerAssignment',
-  z.object({
-    pick_id: id('pick'),
-    kind: z.enum(['assigned', 'random', 'free']),
-    /** Null for `free`. */
-    target: ShortlistTarget.nullable(),
-    /** Why there is no target (`free`), else null. */
-    free_reason: z.string().nullable(),
-    claim_id: id('claim').nullable(),
-    expires_at: Timestamp.nullable(),
-    /** The target is on another screen than the agent's current one. */
-    route_needed: z.boolean(),
-  }),
-);
-export type SteerAssignment = z.infer<typeof SteerAssignment>;
-
-// Assignments by element id (docs/reference/engine-contract.md). They stand beside the shapes above until the agents
-// of the old protocol are gone.
+// Assignments by element id (docs/reference/engine-contract.md): the one way a job gets a target.
 
 /** One target given to one job. The target names its element by id; the agent copies the id into its inputs. */
 export const Assignment = named('Assignment', z.object({ id: AssignmentId, job_id: JobId, target: Target }));

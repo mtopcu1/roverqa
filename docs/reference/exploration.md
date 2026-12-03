@@ -1,6 +1,6 @@
 # Exploration (agent side)
 
-Reference for people tuning agents, contributors and coding agents. How a Rover agent explores an app: control assigns it one target per step, it replays the known route there without thinking per step, executes the target (or skips it with a reason), and checks every action's effect itself. How control scores targets is in [steering.md](steering.md).
+Reference for people tuning agents, contributors and coding agents. How a Rover agent explores an app: it asks control for an assignment (one target at a time), replays the known route there without thinking per step, executes the target (or skips it with a reason), and checks every action's effect itself. How control scores targets is in [steering.md](steering.md).
 
 ## The loop
 
@@ -17,8 +17,8 @@ flowchart LR
 
 | Step | Who decides | What happens |
 |---|---|---|
-| assignment | control | One target (screen + element or region) with a one-line reason, in every `act()` result. Claims, the diversity brake and the randomness are applied in control. The agent holds the claim and renews it while working. |
-| `skip_target(reason)` | Claude | Skip the target with the concrete reason; control logs it as given and assigns the next. Rover then routes to the next target's screen. |
+| assignment | control | One target (an element of a screen) that the checker of the job says is left, in every `act()` result. The agent asks for it (`assignment.request`) and reports what it did (`assignment.result`). One job per target is applied in control. |
+| `skip_target(reason)` | Claude | Skip the target with the concrete reason; control logs it as given and the agent asks for the next. |
 | route | Claude asks, agent replays | `route_to(screen)` replays the known path to the target's screen from memory; after a skip the agent replays it to the next target without being asked (see [Routes](#routes)). |
 | `checklist()` | agent | Untried elements, untried input classes, Escape/Back, double-click, unscrolled parts. |
 | `act()` | Claude, checked by the agent | One interaction plus its immediate follow-up. The agent checks the effect (see [Act-outcome check](#act-outcome-check)). |
@@ -328,7 +328,7 @@ A replay of a checker's plan sends its inputs the same way, on a stream of its o
 | `action_kind.back` stays 0 | The brain ignores the hint: check `action_hints` > 0, and that the act was exactly "go back" |
 | Many `act_failed` on small links | Keep `vision_cost.crop_when_region_known` on: deep-locate runs only with it. Check the vision model is served and is an instruct model without thinking (`roverqa-agent doctor`). |
 | Brain keeps getting "Rejected: this act() has N goals" | The persona prompt asks for long goals; keep it to one interaction per act. |
-| The assignment is always `free` | Control is offline, or memory has no open targets yet; the agent falls back to free exploration. See [steering.md](steering.md#troubleshooting). |
+| The agent never has an assignment | Control is offline, the checker cannot say what is left, or nothing is left; the agent explores by itself. See [steering.md](steering.md#troubleshooting). |
 | `describe_reused` stays near 0 | Animated or blinking content (a caret, a spinner, a clock) changes pixels every shot; raise `identical_max_changed_pixels` a little (e.g. `50`) and compare. |
 | `setup_chain_hints` is high but `preference_toggles` stays at 0 | The brain ignores the hint (check the persona prompt), or the app's control labels aren't detected; compare the step's `elements`. |
 | Too many `Clipped or overlapping` anomalies on intended truncation (ellipsis, carousels) | Turn `vision_cost.ask_clipping_contrast` off and compare `describe_clipping` and dismissed findings. |

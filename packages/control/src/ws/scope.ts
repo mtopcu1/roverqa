@@ -209,14 +209,11 @@ export class AgentScope {
     // A union of { method, params } pairs, so each case below narrows params to its method's type.
     const call = { method, params } as RpcCall;
     switch (call.method) {
-      case 'steer.assign':
-      case 'steer.skip':
       case 'memory.vocabulary':
       case 'memory.recall':
       case 'claim.acquire':
         this.job(agentId, call.params.job_id);
         return;
-      case 'claim.renew':
       case 'claim.release': {
         const c = one<{ job_id: string }>(this.db, 'SELECT job_id FROM claims WHERE id = ?', call.params.claim_id);
         if (c) this.job(agentId, c.job_id);

@@ -146,7 +146,7 @@ export const MCP_TOOLS = {
   },
   skip_target: {
     description:
-      'Skip your assigned target, with the concrete reason (e.g. "the element is not on the screen", "it needs data that does not exist", "a dialog blocks it"). The skip is logged as you said it, the next target is assigned, Rover routes there and returns its checklist.',
+      'Skip your assigned target, with the concrete reason (e.g. "the element is not on the screen", "it needs data that does not exist", "a dialog blocks it"). The skip is logged as you said it and the next target is assigned; the answer has it with the checklist of the screen you are on.',
     input: z.object({
       reason: z.string().min(1).describe('One short sentence: the concrete reason this target cannot or should not be done.'),
     }),

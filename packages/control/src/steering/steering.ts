@@ -1,39 +1,32 @@
-// Steering (spec §21): element candidates and their outcome history, the scored open exits with the diversity brake
-// and the random share, assignments (one target per step: executed or skipped with a reason), target claims, the
-// session brief and run metrics.
+// Steering (spec §21): element candidates and their outcome history, the scored open exits with the diversity brake,
+// the session brief and run metrics.
 //
 // Everything here is computed from raw records (observations, element outcomes, steps, picks) plus the derived
 // map, so a map recompute never loses steering state.
 //
-// Assignments on known targets (`TargetAssignments`, at the end of this file) are apart from all of that: the agent
-// asks for an assignment, control asks the checker of the job for targets (checker/seam.ts) and opens one. Nothing
-// of the frontier above takes part, and a checker that cannot answer leaves the job unassigned and is shown as that.
+// Assignments (`TargetAssignments`, at the end of this file) are the one way a job gets a target: the agent asks for
+// an assignment, control asks the checker of the job for targets (checker/seam.ts) and opens one. The frontier above
+// takes part only as the built-in checker's answer behind that seam (checker/builtin/adapter.ts); a checker that
+// cannot answer leaves the job unassigned and is shown as that.
 import type {
   Assignment,
-  ClaimRenewParams,
-  ClaimRenewResult,
   ElementOutcome,
   Job,
   MemoryVocabularyResult,
   RouteEdgeBroken,
   RunSteeringMetrics,
   SessionBriefing,
-  ShortlistTarget,
-  SteerAssignment,
-  SteerAssignParams,
-  SteerSkipParams,
+  Target,
   Unknown,
 } from '@roverqa/shared';
 import { JobId, newRecordId } from '@roverqa/shared';
 import type { z } from 'zod';
 import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
-import type { SettingsStore } from '../settings.js';
 import { readProject } from '../store/projects.js';
-import { all, count, jobFromRow, json, one, type RowOf } from '../store/rows.js';
+import { all, jobFromRow, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
-import { ControlError, notFound } from '../util/errors.js';
-import { newId } from '../util/ids.js';
+import { notFound } from '../util/errors.js';
 import { agentFrames } from '../ws/records.js';
 import { CandidateCache, type SteeringMap } from './candidates.js';
 import {
@@ -45,20 +38,8 @@ import {
   type FrontierScreen,
   mergeAreas,
   scoreOpenExits,
-  seededRng,
-  shortlist,
 } from './frontier.js';
 
-type AssignParams = z.output<typeof SteerAssignParams>;
-type SkipParams = z.output<typeof SteerSkipParams>;
-/** The next target for a job (null: nothing to assign, with the reason), and the area the diversity brake filtered. */
-export interface NextCandidate {
-  target: ShortlistTarget | null;
-  brake_area: string | null;
-  free_reason: string | null;
-}
-/** Ranks the next target for a job on its current screen, never one of `had` (targets the job already had). */
-export type NextTarget = (job: Job, screenId: string | null, had: ReadonlySet<string>) => NextCandidate;
 type PickRow = Pick<RowOf<'picks'>, 'id' | 'job_id' | 'kind' | 'created_at'>;
 
 /** Findings the brief lists so the brain doesn't report duplicates. */
@@ -82,7 +63,6 @@ export class Steering {
     private db: Db,
     private clock: Clock,
     private map: SteeringMap,
-    private settings: SettingsStore,
     opts: SteeringOptions = {},
   ) {
     this.cfg = { ...DEFAULT_FRONTIER, ...opts.frontier };
@@ -288,183 +268,6 @@ export class Steering {
     };
   }
 
-  // ------------------------------------------------------------------------------------------- assignments
-
-  /**
-   * `steer.assign`: the job's target for this step. `executed` closes that assignment first. The job's open
-   * assignment is answered again while it is neither executed nor skipped; else the next target is assigned: by
-   * `next` (control's own frontier by default; the engine's heatmap when the engine serves the map), never one this job
-   * already had or another job of the run skipped (a skip is evidence about the target, not the agent). A mission is never assigned targets (the mission decides where the agent goes): it gets `free`.
-   */
-  assign(p: AssignParams, next: NextTarget = (job, screenId, had) => this.frontierNext(job, screenId, had)): SteerAssignment {
-    const job = this.job(p.job_id);
-    if (!job.agent_id) throw new ControlError('conflict', `job ${p.job_id} has no agent`);
-    if (p.executed)
-      this.db
-        .prepare("UPDATE picks SET outcome = 'executed', outcome_at = ? WHERE id = ? AND job_id = ? AND outcome IS NULL")
-        .run(this.now(), p.executed, job.id);
-    const open = one<RowOf<'picks'>>(
-      this.db,
-      'SELECT * FROM picks WHERE job_id = ? AND outcome IS NULL ORDER BY rowid DESC LIMIT 1',
-      job.id,
-    );
-    if (open && open.kind !== 'free') return this.assignment(open, p.screen_id);
-    const had = new Set(
-      all<{ target_id: string }>(
-        this.db,
-        `SELECT target_id FROM picks WHERE target_id IS NOT NULL AND (job_id = ? OR (run_id = ? AND outcome = 'skipped'))`,
-        job.id,
-        job.run_id,
-      ).map((r) => r.target_id),
-    );
-    const c: NextCandidate =
-      job.mode?.kind === 'mission'
-        ? { target: null, brake_area: null, free_reason: 'A mission decides where you go: no targets are assigned.' }
-        : next(job, p.screen_id, had);
-    // Nothing to assign, as before: answer the open free assignment again instead of logging another one.
-    if (!c.target && open) return this.assignment(open, p.screen_id);
-    return this.assignment(this.recordAssignment(job, c), p.screen_id);
-  }
-
-  /** `steer.skip`: log the skip with its reason, then assign the next target. */
-  skip(p: SkipParams, next?: NextTarget): SteerAssignment {
-    const r = this.db
-      .prepare("UPDATE picks SET outcome = 'skipped', outcome_reason = ?, outcome_at = ? WHERE id = ? AND job_id = ? AND outcome IS NULL")
-      .run(p.reason, this.now(), p.pick_id, p.job_id);
-    if (r.changes === 0 && !one(this.db, 'SELECT id FROM picks WHERE id = ? AND job_id = ?', p.pick_id, p.job_id))
-      throw notFound('pick', p.pick_id);
-    return this.assign({ job_id: p.job_id, screen_id: p.screen_id, executed: null }, next);
-  }
-
-  /** Control's own next target: the frontier's first open exit this job hasn't had (the random share applied there). */
-  private frontierNext(job: Job, screenId: string | null, had: ReadonlySet<string>): NextCandidate {
-    const n = count(this.db, 'SELECT COUNT(*) AS n FROM picks WHERE job_id = ?', job.id);
-    const input = this.frontierInput(job, screenId, seededRng(`${job.id}:${n}`), this.cfg.limit);
-    const res = shortlist(input);
-    const t = res.targets.find((x) => !had.has(x.target_id));
-    return {
-      target: t
-        ? {
-            target_id: t.target_id,
-            screen_id: t.screen_id,
-            screen_name: t.screen_name,
-            area: t.area,
-            kind: t.kind,
-            element: t.element as ShortlistTarget['element'],
-            region_band: t.region_band,
-            score: Math.round(t.score * 1000) / 1000,
-            reason: t.reason,
-            random: t.random,
-            // biome-ignore lint/suspicious/noThenProperty: lab field (a pair debt's follow-up); replaced by the rebuild's Target contract
-            then: null,
-          }
-        : null,
-      brake_area: res.brake?.area ?? null,
-      free_reason: t ? null : 'No open exits left in memory: explore freely and report what you find.',
-    };
-  }
-
-  /** Record an assignment and lease its target (one target at a time: the job's previous target lease is released). */
-  private recordAssignment(job: Job, c: NextCandidate): RowOf<'picks'> {
-    const t = c.target;
-    // A target from before a rebuild may name a retired screen: assign and claim it under today's id.
-    const screenId = t ? (this.map.ids.resolve(t.screen_id) ?? t.screen_id) : null;
-    const screen = screenId ? one<{ key_area: string }>(this.db, `SELECT key_area FROM screens WHERE id = ?`, screenId) : undefined;
-    const area = screen?.key_area ?? t?.area ?? null;
-    const key = t ? t.target_id.slice(t.screen_id.length + 1) : null;
-    const now = this.now();
-    const expires_at = new Date(this.clock.now().getTime() + this.settings.get().timeouts.claim_lease_ms).toISOString();
-    const row: RowOf<'picks'> = {
-      id: newId('pick', this.clock.now().getTime()),
-      project_id: job.project_id,
-      run_id: job.run_id,
-      job_id: job.id,
-      kind: t ? (t.random ? 'random' : 'assigned') : 'free',
-      target_id: t ? this.map.ids.resolveTarget(t.target_id, t.screen_id) : null,
-      screen_id: screenId,
-      area,
-      element_key: key,
-      description: t ? (t.element ? `${t.screen_name}: ${t.element.type} "${t.element.label}"` : `${t.screen_name}: ${t.kind}`) : null,
-      why: t?.reason ?? c.free_reason ?? 'nothing to assign',
-      claim_id: null,
-      created_at: now,
-      brake_area: c.brake_area,
-      target_json: t ? json({ ...t, screen_id: screenId }) : null,
-      outcome: null,
-      outcome_reason: null,
-      outcome_at: null,
-    };
-    this.db.transaction(() => {
-      this.db
-        .prepare('UPDATE claims SET released_at = ? WHERE job_id = ? AND screen_id IS NOT NULL AND released_at IS NULL')
-        .run(now, job.id);
-      if (screenId && area && screen) {
-        row.claim_id = newId('claim', this.clock.now().getTime());
-        this.db
-          .prepare(
-            `INSERT INTO claims (id, project_id, job_id, agent_id, area, screen_ids_json, created_at, expires_at, screen_id, element_key)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          )
-          .run(row.claim_id, job.project_id, job.id, job.agent_id, area, json([screenId]), now, expires_at, screenId, key);
-      }
-      this.db
-        .prepare(
-          `INSERT INTO picks (id, project_id, run_id, job_id, kind, target_id, screen_id, area, element_key, description, why, claim_id,
-             created_at, brake_area, target_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        )
-        .run(
-          row.id,
-          row.project_id,
-          row.run_id,
-          row.job_id,
-          row.kind,
-          row.target_id,
-          row.screen_id,
-          row.area,
-          row.element_key,
-          row.description,
-          row.why,
-          row.claim_id,
-          row.created_at,
-          row.brake_area,
-          row.target_json,
-        );
-    })();
-    return row;
-  }
-
-  /** The RPC answer for a recorded assignment. */
-  private assignment(row: RowOf<'picks'>, screenId: string | null): SteerAssignment {
-    const target = row.target_json ? (JSON.parse(row.target_json) as ShortlistTarget) : null;
-    const claim = row.claim_id
-      ? one<{ expires_at: string }>(this.db, 'SELECT expires_at FROM claims WHERE id = ? AND released_at IS NULL', row.claim_id)
-      : undefined;
-    return {
-      pick_id: row.id,
-      kind: row.kind as SteerAssignment['kind'],
-      target,
-      free_reason: target ? null : row.why,
-      claim_id: claim ? row.claim_id : null,
-      expires_at: claim?.expires_at ?? null,
-      route_needed: !!target && target.screen_id !== (this.map.ids.resolve(screenId) ?? screenId),
-    };
-  }
-
-  /** `claim.renew`: extend the lease while the agent still works on the target. Expired or released: not renewed. */
-  renewClaim(p: z.output<typeof ClaimRenewParams>): z.output<typeof ClaimRenewResult> {
-    const c = one<RowOf<'claims'>>(
-      this.db,
-      'SELECT * FROM claims WHERE id = ? AND released_at IS NULL AND expires_at > ?',
-      p.claim_id,
-      this.now(),
-    );
-    if (!c) return { renewed: false, expires_at: null };
-    const expires_at = new Date(this.clock.now().getTime() + this.settings.get().timeouts.claim_lease_ms).toISOString();
-    this.db.prepare('UPDATE claims SET expires_at = ? WHERE id = ?').run(expires_at, c.id);
-    return { renewed: true, expires_at };
-  }
-
   // ------------------------------------------------------------------------------------------- vocabulary and brief
 
   /** `memory.vocabulary`: the map's area and overlay names, for the describe prompt (spec §22). */
@@ -521,13 +324,9 @@ export class Steering {
       ...ACTIVE_JOB_STATUSES,
     );
     const other_agents = others.map((o) => {
-      const pick = one<Pick<RowOf<'picks'>, 'area' | 'description'>>(
-        this.db,
-        'SELECT area, description FROM picks WHERE job_id = ? ORDER BY created_at DESC LIMIT 1',
-        o.id,
-      );
+      const open = one<{ target_json: string }>(this.db, 'SELECT target_json FROM assignments WHERE job_id = ? AND result IS NULL', o.id);
       const last = [...this.areaSteps([o.id]).entries()].sort((a, b) => b[1] - a[1])[0];
-      return { agent: o.agent as string, area: pick?.area ?? last?.[0] ?? null, target: pick?.description ?? null };
+      return { agent: o.agent as string, area: last?.[0] ?? null, target: open ? (JSON.parse(open.target_json) as Target).label : null };
     });
     return { known_areas, gaps, open_suspects, other_agents, overlay_vocabulary: this.vocabulary(projectId).overlays };
   }
@@ -683,6 +482,8 @@ export class TargetAssignments {
     const { store } = this.d;
     const open = store.assignments.openOf(job.job_id);
     if (open) return open.assignment;
+    // A mission is never assigned targets: the mission decides where the agent goes.
+    if (store.job(job.job_id).mode?.kind === 'mission') return undefined;
     const of = this.d.checkers.forJob(job.job_id);
     // A checker that is not behind the seam is not asked, and nothing is said about its targets.
     if (!of.checker.known || !this.d.checkers.has(of.checker.value)) return undefined;

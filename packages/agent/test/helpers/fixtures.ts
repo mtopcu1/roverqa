@@ -1,5 +1,6 @@
 // Contract-valid test data built with the shared schemas (defaults filled by zod).
 import {
+  type Assignment,
   BrainConfig,
   JobAssignment,
   Persona,
@@ -222,7 +223,16 @@ export class FakeLink implements ControlLink {
   readonly blobs = new Map<string, Buffer>();
   readonly rpcCalls: { method: string; params: unknown }[] = [];
   offline = false;
+  /** The assignments control offers, in order; none left: no assignment. */
+  assignments: Assignment[] = [];
+  /** How often an assignment was asked for. */
+  asked = 0;
   constructor(public rpcs: Partial<Record<RpcMethod, (p: unknown) => unknown>> = {}) {}
+  async nextAssignment(_jobId: string): Promise<Assignment | null> {
+    this.asked++;
+    if (this.offline) throw new OfflineError();
+    return this.assignments.shift() ?? null;
+  }
   sendDurable<T extends DurableType>(type: T, payload: PayloadOf<T>): void {
     this.durable.push({ type, payload });
   }
