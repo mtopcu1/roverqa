@@ -213,6 +213,40 @@ describe.each(CHECKERS)(
   },
 );
 
+describe.each(CHECKERS)(
+  'a job that moved to another app instance before the start screen of its first try was judged, with the %s checker',
+  (checker) => {
+    it('class: the answer about the first try makes the first instance unhealthy, and its stream and leads are thrown away', async () => {
+      const s = await recorded(checker);
+      const { w } = s;
+      await pass(w);
+      expect(inboxItem(w, s.leadId)).toMatchObject({ status: 'checking' });
+      if (!s.explorer.agentId) throw new Error('the explorer has no id');
+      w.ctl.runs.onExecutorLost(s.explorer.agentId, s.assign.job.id, 'its host went offline');
+      await takeJob(s.explorer);
+      const second = await connect(w, 'second');
+      const again = await takeJob(second);
+      expect(again).toMatchObject({ job: { id: s.assign.job.id }, app: { instance_id: 'app-2' } });
+
+      // Only now the checker says that the screen the first try started on is not one the project knows.
+      w.ctl.store.records.setStartScreen(s.stream, { known: true, value: 'unrecognised', confidence: 0.8, source: 'ingest' });
+      await beginSession(w, second, again);
+      await endJob(w, second, again.job.id);
+      await pass(w);
+      const failures = w.ctl.db.prepare('SELECT app_instance, stream FROM app_health_failures').all() as {
+        app_instance: string;
+        stream: string;
+      }[];
+      expect(failures).toEqual([{ app_instance: expect.stringMatching(/:app-1$/), stream: s.stream }]);
+      const thrown = w.ctl.db.prepare('SELECT stream FROM discarded_streams').all() as { stream: string }[];
+      expect(thrown.map((r) => r.stream)).toEqual([s.stream]);
+      for (const id of [s.leadId, s.heldId]) expect(inboxItem(w, id)).toMatchObject(CLOSED);
+      expect(w.leads.checksOf(PROJECT, s.leadId).map((c) => c.state)).toEqual(['stopped']);
+      expect(protocolErrors(w)).toEqual([]);
+    });
+  },
+);
+
 describe('a lead the checker still sends after the health verdict of its app instance landed', () => {
   it('class: it is stored closed with the reason and is never checked', async () => {
     // The engine got the records and raised its lead, but control has not read its leads yet.

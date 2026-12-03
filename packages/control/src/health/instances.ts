@@ -286,7 +286,8 @@ export class InstanceHealth {
       const answer = s.start_screen;
       if (!answer?.known || answer.value !== 'unrecognised') continue;
       if (one(this.d.db, 'SELECT 1 FROM app_health_failures WHERE stream = ?', s.stream)) continue;
-      const key = appHealthKey(job);
+      // The answer is about the instance the stream was made on, which is not the job's own once the job moved.
+      const key = streamInstance(this.d.store, job, s.stream).key;
       const frame = this.startFrame(s.stream);
       const before = this.rows(job.id).at(-1);
       const same = frame !== null && before?.check_kind === 'start_screen' && before.accepted === 0 && before.start_frame === frame;

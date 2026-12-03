@@ -157,8 +157,9 @@ export class Findings {
 
   /**
    * A lead closed because its app instance failed a check is no lead, so it is in no finding either: it leaves its
-   * finding. A finding with no lead left, that still has the status of a verdict, is rejected with the reason; a
-   * finding somebody decided on keeps its status. A finding that other leads still hold goes on following theirs.
+   * finding. A finding that still has the status of a verdict then has the verdict judged last among the leads it
+   * has left, or is rejected with the reason when none of them has one (or none is left): a status that came from
+   * the discarded lead does not stay. A finding somebody decided on keeps its status.
    */
   private withdrawDiscarded(host: CheckerHost): void {
     const rows = all<{ project_id: string; lead_id: string; finding_id: string }>(
@@ -168,11 +169,21 @@ export class Findings {
     );
     for (const row of rows) {
       this.db.transaction(() => {
-        host.store.leads.setFinding(row.project_id, row.lead_id, null, this.now());
-        const left = host.store.leads.ofFinding(row.finding_id).length;
-        if (left) this.patch(row.finding_id, { occurrences: left }, { publish: false });
-        else if (isVerdictStatus(this.get(row.finding_id).status))
-          this.transition(row.finding_id, 'rejected', 'control', `its lead ${row.lead_id} came from an app instance that failed a check`);
+        const at = this.now();
+        host.store.leads.setFinding(row.project_id, row.lead_id, null, at);
+        const left = host.store.leads.ofFinding(row.finding_id);
+        if (left.length) this.patch(row.finding_id, { occurrences: left.length }, { publish: false });
+        const cur = this.get(row.finding_id);
+        if (!isVerdictStatus(cur.status)) return;
+        const judged = this.lastJudged(left);
+        const type = judged?.verdict.verdict.type;
+        const to: FindingStatus = type && isVerdictStatus(type) ? type : 'rejected';
+        const gone = `its lead ${row.lead_id} came from an app instance that failed a check`;
+        const note = judged && to !== 'rejected' ? `${gone}; ${this.verdictNote(judged)} stands` : gone;
+        if (to !== cur.status) this.db.prepare('UPDATE findings SET status = ?, updated_at = ? WHERE id = ?').run(to, at, row.finding_id);
+        this.db
+          .prepare("INSERT INTO finding_events (finding_id, at, from_status, to_status, actor, note) VALUES (?, ?, ?, ?, 'control', ?)")
+          .run(row.finding_id, at, cur.status, to, note);
       })();
       const f = this.get(row.finding_id);
       this.bus.publish(f.project_id, { type: 'finding.updated', finding: f });
