@@ -1,6 +1,6 @@
 // The map as a snapshot: a run the engine checks uses the engine's map as it was sent. Control shows it and routes
 // with it, and builds no map of its own beside it; a built-in run keeps control's own map, as before.
-import { type MapSnapshotV2, type Run, type ScreenObservation, type Step, unknown } from '@roverqa/shared';
+import { type MapSnapshotV2, newRecordId, type Run, type ScreenObservation, type Step, unknown } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { SnapshotMaps, snapshotRoute } from '../src/engine/map-store.js';
 import type { MapProvider } from '../src/map/provider.js';
@@ -8,6 +8,7 @@ import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 import { FakeRecordEngine, recordEngineConfig } from './helpers/fake-record-engine.js';
+import { assignment, target } from './helpers/records.js';
 
 const PROJECT = 'prj_taskboard';
 const FLEET = { fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }] };
@@ -189,6 +190,62 @@ describe('the map of an engine run is the engine’s snapshot', () => {
     // The call that answers in control's own transitions has none for a snapshot screen and makes none up.
     expect(() => c.ctl.mapProvider.route({ from_screen_id: null, to_screen_id: 'scr:form' } as never)).toThrow(/no known route/);
     expect(c.own).not.toContain('route');
+  });
+
+  it('getMap on an engine project is the stored snapshot: its screens, states, edges and start (W08)', async () => {
+    const engine = new FakeRecordEngine();
+    engine.maps.set(PROJECT, MAP);
+    const c = setup(engine);
+    await startRun(c);
+    await c.ctl.engineMap.syncSnapshots();
+    expect(c.ctl.store.mapSnapshots.get(PROJECT)).not.toBeNull();
+
+    const res = await c.call('GET', `/api/v1/projects/${PROJECT}/map`);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      derived_by: 'engine',
+      map_version: 1,
+      engine: { snapshot: MAP, fetched_at: '2026-12-01T10:00:00.000Z', waiting: null },
+    });
+    // The screens the agents were on are listed, by the names the engine gave them.
+    expect((res.body.engine.snapshot as MapSnapshotV2).screens.map((s) => s.name)).toEqual(['Task list', 'New task', 'Help']);
+    // Nothing in the shape of control's own map is made up beside it.
+    expect(res.body).toMatchObject({ screens: [], transitions: [], flows: [] });
+  });
+
+  it('a map action that cannot apply to the engine’s map is refused with the reason (W08)', async () => {
+    const engine = new FakeRecordEngine();
+    engine.maps.set(PROJECT, MAP);
+    const c = setup(engine);
+    await startRun(c);
+    await c.ctl.engineMap.syncSnapshots();
+    const refused = { status: 409, body: { error: { message: expect.stringMatching(/the engine checks this project/) } } };
+
+    expect(await c.call('POST', `/api/v1/projects/${PROJECT}/map/recompute`)).toMatchObject(refused);
+    expect(await c.call('GET', '/api/v1/screens/scr:list')).toMatchObject(refused);
+    await expect(c.ctl.mapProvider.mergeDuplicates(PROJECT, {})).rejects.toThrow(/the engine checks this project/);
+    expect(c.own).not.toContain('mergeDuplicates');
+    expect(c.own).not.toContain('screen');
+  });
+
+  it('coverage on an engine run is counted from the snapshot (W08)', async () => {
+    const engine = new FakeRecordEngine();
+    engine.maps.set(PROJECT, MAP);
+    const c = setup(engine);
+    const run = await startRun(c);
+    await c.ctl.engineMap.syncSnapshots();
+    const { job } = work(c, run);
+    // Nothing recorded yet: three screens known, none shown to be visited by this run.
+    expect(c.ctl.runMetrics.compute(run.id, false).coverage).toEqual({ screens_known: 3, screens_visited: 0, ratio: 0 });
+
+    // The job executed a target on the form screen: it was there, and it started where the app starts.
+    const on = { project_id: PROJECT, run_id: run.id };
+    const a = assignment(job.id, { target: target({ screen_id: 'scr:form', state_id: 'st:form' }) });
+    c.ctl.store.assignments.open(a, on, '2026-12-01T10:00:01.000Z');
+    c.ctl.store.assignments.close({ assignment_id: a.id, result: { type: 'executed', input_ids: [newRecordId('input')] } }, '2026-12-01T10:00:02.000Z');
+    expect(c.ctl.runMetrics.compute(run.id, false).coverage).toEqual({ screens_known: 3, screens_visited: 2, ratio: 2 / 3 });
+    // The report of the run counts the same screens.
+    expect(c.ctl.mapProvider.sessionCoverage(PROJECT, ['ses_snapshot0001'])).toEqual({ visited: 2, discovered: 0, flows: 0 });
   });
 
   it('an engine that cannot answer leaves the last snapshot in place and says it is waiting', async () => {
