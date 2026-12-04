@@ -84,12 +84,20 @@ export function agentFrames(host: object): AgentFrames {
   return frames;
 }
 
+/** What the record frames tell the forwarder of records (engine/facts.ts). */
+export interface RecordForwarderHooks {
+  /** A record was stored: what waits is offered to the engine without waiting for the next round. */
+  kick(): void;
+  /** An agent's check changed what is known of its app (`key`, engine/facts.ts `appHealthKey`). */
+  healthChanged(jobId: string, key: string): void;
+}
+
 export interface RecordFramesDeps {
   store: Pick<RawStore, 'job' | 'run' | 'putJob' | 'records' | 'assignments' | 'appHealth'>;
   now: () => string;
   log: Logger;
-  /** Told after a record is stored, so it is offered to the engine without waiting for the next round. */
-  recordStored?: () => void;
+  /** Where records of engine runs go (engine/facts.ts); missing: nothing is told (unit tests). */
+  forwarder?: RecordForwarderHooks | undefined;
   /** Runs `fn` as one step of the database: all of it is kept, or none. Missing: `fn` just runs (unit tests). */
   atomically?: (fn: () => void) => void;
 }
@@ -149,7 +157,7 @@ export class RecordFrames {
         record_no: res.record_no,
         problems: res.problems.map((p) => `${p.rule}: ${p.problem}`),
       });
-    if (res.stored && owner.checker === 'engine') this.d.recordStored?.();
+    if (res.stored && owner.checker === 'engine') this.d.forwarder?.kick();
     try {
       await this.frames.get('record')?.(job, record, { stream, record_no: res.record_no, stored: res.stored });
     } catch (e) {
@@ -174,7 +182,21 @@ export class RecordFrames {
     // Kept under the key of the job's own app, not under the name the agent gave: names repeat across projects and
     // agents, and a check must never stand in for the check of another app (engine/facts.ts `appHealthKey`).
     const key = appHealthKey(this.d.store.job(jobId));
-    this.d.store.appHealth.put({ ...health, app_instance: AppInstanceId.parse(key) }, this.d.now());
+    const was = this.d.store.appHealth.of(key)[0];
+    const kept = this.d.store.appHealth.put({ ...health, app_instance: AppInstanceId.parse(key) }, this.d.now());
+    const value = health.result.known ? health.result.value : 'unknown';
+    this.d.log('info', 'an agent reported the health of its app', {
+      agent_id: agentId,
+      job_id: jobId,
+      app_instance: key,
+      check: health.check,
+      result: value,
+      kept,
+    });
+    // What the instance's records say of it changed: the newest check says something else than the one before.
+    const now = this.d.store.appHealth.of(key)[0];
+    const changed = kept && (!was || JSON.stringify(was.result) !== JSON.stringify(now?.result));
+    if (changed) this.d.forwarder?.healthChanged(jobId, key);
     await this.frames.get('appHealth')?.(this.job(agentId, jobId), health);
   }
 

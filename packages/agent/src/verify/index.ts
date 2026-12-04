@@ -1,12 +1,13 @@
 // Entry point for verification jobs: a job that carries a plan (`JobAssignment.plan`) is replayed once by PlanReplay
 // and answered with records only. The agent knows no other verification job.
 import type { InfraError, JobAssignment, VerifyPlanV2 } from '@roverqa/shared';
-import { appInstanceOf } from '../app-reach.js';
+import { appInstanceOf, type ReachFn } from '../app-reach.js';
 import type { ResetFn } from '../app-reset.js';
 import type { BrowserPort } from '../hands/port.js';
 import type { ControlLink } from '../host/link.js';
 import type { VisionOutageGuard } from '../vision/outage.js';
 import { PlanReplay } from './plan.js';
+import { StartCheck } from './start-check.js';
 
 /** What a verification job takes from the job runner: no brain, no work dir. */
 export interface VerifyJobDeps {
@@ -18,6 +19,8 @@ export interface VerifyJobDeps {
   resetApp?: ResetFn | undefined;
   /** The agent's own app URL: it names the app instance of a job that was handed none. */
   appUrl: string;
+  /** Reach the app at job start (app-reach.ts); unset: no reach check. The blank-frame probe runs either way. */
+  reachApp?: ReachFn | undefined;
   env?: NodeJS.ProcessEnv | undefined;
   log?: ((msg: string) => void) | undefined;
 }
@@ -43,6 +46,7 @@ export async function runVerifyJob(
   const a = deps.assignment;
   const env = deps.env ?? process.env;
   if (!isVerifyJob(a)) throw new Error('not a verification job');
+  const appInstance = appInstanceOf(a.app, deps.appUrl);
   const r = await new PlanReplay({
     assignment: a,
     link: deps.link,
@@ -50,7 +54,16 @@ export async function runVerifyJob(
     makeHands: () => deps.makeHands(deps.vision),
     resetApp: deps.resetApp,
     ownApp: !a.app?.url && !!env.ROVERQA_APP_START,
-    appInstance: appInstanceOf(a.app, deps.appUrl),
+    appInstance,
+    // The same start check as a discovery job: a verification on an app that does not answer or shows nothing is none.
+    startCheck: new StartCheck({
+      link: deps.link,
+      jobId: a.job.id,
+      appInstance,
+      appUrl: deps.appUrl,
+      reachApp: deps.reachApp,
+      settleMs: a.timeouts.settle_ms,
+    }),
     isStopped,
     log: deps.log,
   }).run();

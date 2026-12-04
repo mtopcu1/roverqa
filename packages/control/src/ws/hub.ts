@@ -45,7 +45,7 @@ import type { Usage } from '../usage/usage.js';
 import type { Clock } from '../util/clock.js';
 import { ControlError } from '../util/errors.js';
 import { newId, ulid } from '../util/ids.js';
-import { agentFrames, RecordFrames } from './records.js';
+import { agentFrames, type RecordForwarderHooks, RecordFrames } from './records.js';
 import { dispatchRpc, type RpcHandlers, rpcHandlers } from './rpc.js';
 import { AgentScope } from './scope.js';
 import { closeConn, errorText, markClosed, type TransportConn, upgradeAt } from './transport.js';
@@ -74,8 +74,8 @@ export interface HubDeps {
   /** An agent's live progress on a repro job (not durable; the pipeline view keeps the latest per job). */
   reproProgress?: (p: ReproProgress) => void;
   log?: Logger;
-  /** A record was stored: what waits is offered to its checker now (engine/facts.ts). */
-  recordStored?: () => void;
+  /** Where records of engine runs go (engine/facts.ts): told of a stored record and of a changed app health. */
+  forwarder?: RecordForwarderHooks;
   /** Keeps secret values out of the persisted outbox: `persist` strips them, `resend` resolves them again. */
   outboxSecrets?: { persist(type: string, payload: unknown): unknown; resend(type: string, payload: unknown): unknown };
 }
@@ -116,7 +116,7 @@ export class AgentHub implements AgentLink {
       store: d.store,
       now: () => this.now(),
       log: (level, msg, extra) => this.log(level, msg, extra),
-      recordStored: () => d.recordStored?.(),
+      forwarder: d.forwarder,
       atomically: (fn) => d.db.transaction(fn)(),
     });
     this.scope = new AgentScope(d.db, () => d.clock.now().getTime());

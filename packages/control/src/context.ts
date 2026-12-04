@@ -354,7 +354,7 @@ export class Control {
       helloTimeoutMs: opts.helloTimeoutMs ?? HELLO_TIMEOUT_MS,
       log: this.log,
       reproProgress: (p) => this.pipeline.onProgress(p),
-      recordStored: () => this.recordForwarder.kick(),
+      forwarder: this.recordForwarder,
       outboxSecrets: {
         persist: (type, payload) => (type === 'job.assign' ? stripAssignmentSecrets(payload as JobAssignment) : payload),
         resend: (type, payload) => (type === 'job.assign' ? hydrateAssignmentSecrets(payload as JobAssignment, this.secrets) : payload),
@@ -441,6 +441,7 @@ export class Control {
     registerCheckerModules(this.checkerHost, [
       this.engine,
       this.recordForwarder,
+      this.appInstances,
       engineLeadsModule,
       this.engineMap,
       this.mapProvider,

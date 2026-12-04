@@ -329,6 +329,7 @@ The records of a run the engine checks are stored as the agent sent them and for
 
 - **Order.** Within a stream, records go by `record_no`, at most 500 per call.
 - **Outages.** Records wait through an engine outage and a control restart. A record the engine already has counts as a duplicate, so a batch sent twice is harmless.
+- **Health.** Every record carries the newest check of the app instance its stream was made on (`app_health`), or an unknown result when nobody checked it. An agent's check that arrives after every record of a stream went out is carried by that stream's last record, sent once more: the record is a duplicate, its `app_health` is the news. A host's check sends nothing by itself: the next record of the stream carries it.
 - **Other runs.** On a run the built-in checker checks, nothing is forwarded.
 
 ### Leads

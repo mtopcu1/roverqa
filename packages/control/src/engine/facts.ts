@@ -54,14 +54,14 @@ export function appHealthKey(job: { id: string; project_id: string; app_instance
 }
 
 /**
- * The health sent with the records of an app instance: its last unhealthy check when one of its checks says so,
- * else its newest check. An instance nobody checked is sent as that: an unknown result, never as healthy. `key` is
- * where the checks are kept (`appHealthKey`); the health goes out under `appInstance`, the name the records use.
+ * The health sent with the records of an app instance: its newest check, whatever it says. The store keeps the last
+ * check of each kind; the newest of them is the instance's state as last seen, so an instance that heals (a later
+ * check that says healthy) is heard as healed, and an older unhealthy check of another kind does not outrank it. An
+ * instance nobody checked is sent as that: an unknown result, never as healthy. `key` is where the checks are kept
+ * (`appHealthKey`); the health goes out under `appInstance`, the name the records use.
  */
 export function healthToSend(store: Pick<AppHealthStore, 'of'>, key: string, appInstance: string, at: string): AppHealth {
-  const checks = store.of(key);
-  const sick = checks.find((c) => c.result.known && c.result.value === 'unhealthy');
-  const newest = sick ?? checks[0];
+  const newest = store.of(key)[0];
   if (newest) return { ...newest, app_instance: AppInstanceId.parse(appInstance) };
   return {
     app_instance: AppInstanceId.parse(appInstance),
@@ -141,6 +141,27 @@ export class RecordForwarder {
     return this.flushing;
   }
 
+  /**
+   * A check of an app instance changed what is known of it after the records of a job's streams on it had all gone
+   * out. The engine hears health only with records, so the last record of each such stream goes out once more, with
+   * the newer health; the engine counts the record itself as a duplicate (docs/reference/engine-contract.md). Streams
+   * with records still waiting need nothing: their next batch carries the newer health.
+   */
+  healthChanged(jobId: string, key: string): void {
+    const job = this.d.store.job(jobId);
+    let again = false;
+    for (const s of this.d.store.records.streamsOfJob(job.id)) {
+      if (s.checker !== 'engine' || streamInstance(this.d.store, job, s.stream).key !== key) continue;
+      // A batch of the stream is on its way with the older health: its last record goes once more when it has landed.
+      if (this.inFlight.has(s.stream)) this.inFlight.set(s.stream, true);
+      else if (this.d.store.records.forwardAgain(s.stream)) again = true;
+    }
+    if (again) this.kick();
+  }
+
+  /** The streams with a batch at the engine right now; true when the health of one changed meanwhile. */
+  private readonly inFlight = new Map<string, boolean>();
+
   /** Start a round in the background; when one runs, one more follows it, so a record stored meanwhile is not left out. */
   kick(): void {
     if (this.flushing) {
@@ -181,9 +202,12 @@ export class RecordForwarder {
       const batch = records.pending(stream.stream, ENGINE_MAX_RECORDS_PER_BATCH);
       const last = batch.at(-1);
       if (!last) return null;
+      this.inFlight.set(stream.stream, false);
       try {
         const res = await this.d.engine.ingestRecords(this.outgoing(app, batch));
         records.markForwarded(stream.stream, last.record_no);
+        // The health changed while the batch was on its way: the next turn of the loop sends the last record again.
+        if (this.inFlight.get(stream.stream)) records.forwardAgain(stream.stream);
         for (const s of res.start_screens) records.setStartScreen(s.stream, s.start_screen);
         r.sent += res.accepted;
         r.duplicates += res.duplicates;
@@ -197,6 +221,8 @@ export class RecordForwarder {
           e instanceof EngineCallError ? { transient: e.transient, message: e.message } : { transient: false, message: errorMessage(e) };
         records.markForwardFailed(stream.stream, why.message, this.d.clock.now().toISOString());
         return why;
+      } finally {
+        this.inFlight.delete(stream.stream);
       }
     }
   }

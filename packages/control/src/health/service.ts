@@ -1,7 +1,7 @@
 // Runs the health checks: all of them every 60 s (start()) and on demand (POST /health/run), keeps the latest
 // result per check and publishes `health.updated` to the live feed.
 
-import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, InfraError, Job, Logger, VisionEndpoint } from '@roverqa/shared';
+import type { HealthCheck, HealthReport, HealthStatus, HealthSummary, Job, Logger, VisionEndpoint } from '@roverqa/shared';
 import { appHealthKey, errorMessage } from '@roverqa/shared';
 import { secretName } from '../credentials/refs.js';
 import type { EngineCheck } from '../engine/client.js';
@@ -31,7 +31,7 @@ import {
 import { checkCapabilities, checkContract, checkEngine, checkPerception, type EngineCheckDeps } from './checks-engine.js';
 import { checkApp, checkTarget } from './checks-target.js';
 import { checkWarmPool, hasWarmPoolRow, type WarmPoolDeps } from './checks-warm.js';
-import type { InstanceHealth } from './instances.js';
+import type { InstanceFailure, InstanceHealth } from './instances.js';
 
 /** What the health checks read: every check's deps, the engine row's included. */
 export type HealthDeps = CheckDeps &
@@ -42,7 +42,7 @@ export type HealthDeps = CheckDeps &
     /** What the hosts and agents report about the target apps (app-health.ts); without it every app row says nobody checked. */
     apps?: AppHealthBook;
     /** The health of app instances (instances.ts): the unhealthy ones show on their app's row. */
-    instances?: Pick<InstanceHealth, 'list' | 'hostReport'>;
+    instances?: Pick<InstanceHealth, 'list' | 'hostReport' | 'onFailure'>;
   };
 
 /** A target app row's **Test** waits this long for the hosts' answers. */
@@ -144,6 +144,8 @@ export class HealthService {
     d.secrets.onWrite = (name) => this.secretWritten(name);
     if (d.apps) d.apps.onChange = (keys) => this.appsReported(keys);
     if (d.apps && d.instances) d.apps.keep = (results) => d.instances?.hostReport(results);
+    // An instance failed a check (the agent's, or the engine's start-screen answer): the app's row shows it.
+    if (d.instances) d.instances.onFailure = (job, f) => this.noteAppFailure(job, f);
     // Jobs report what the brain saw: an auth failure turns the Claude token row red, a step clears it.
     bus.tap((_, e) => {
       const ended = e.type === 'job.updated' && (e.job.status === 'failed' || e.job.status === 'blocked');
@@ -153,8 +155,6 @@ export class HealthService {
         this.noteBrainLimit(outcome, e.job.id);
       else if (e.type === 'job.updated' && e.job.status === 'failed' && CLAUDE_CLI_MISSING.test(e.job.outcome_summary ?? ''))
         this.noteCliMissing(e.job.outcome_summary!, e.job.id);
-      else if (e.type === 'job.updated' && e.job.status === 'blocked' && e.job.infra_error?.service === 'app')
-        this.noteAppFailure(e.job, e.job.infra_error);
       else if (e.type === 'step.created') {
         if (this.brainFailure) this.clearBrainFailure();
         if (this.cliMissing) this.clearCliMissing();
@@ -171,12 +171,12 @@ export class HealthService {
       .catch((e) => this.log('warn', 'target app rows failed to update', { error: errorMessage(e) }));
   }
 
-  /** A job ended blocked because its agent could not reach the app: the app's row shows it. */
-  private noteAppFailure(job: Job, infra: InfraError): void {
+  /** The app instance of a job failed a check (health/instances.ts, the one place that decides it): the app's row shows it. */
+  private noteAppFailure(job: Job, f: InstanceFailure): void {
     let key: string;
     try {
       const p = this.store.project(job.project_id);
-      key = appHealthKey(p.target.app_mode, infra.endpoint ?? projectApps(p)[0]?.url ?? '');
+      key = appHealthKey(p.target.app_mode, job.app_instance?.url ?? projectApps(p)[0]?.url ?? '');
     } catch {
       return;
     }
@@ -184,10 +184,10 @@ export class HealthService {
     this.d.apps?.agentFailure(key, {
       name: agent?.name ?? null,
       jobId: job.id,
-      detail: infra.provider_message.slice(0, 300),
-      at: infra.at,
+      detail: f.detail.slice(0, 300),
+      at: f.at,
     });
-    this.log('warn', 'Target app: an agent could not reach the app at job start; its health row now shows it', {
+    this.log('warn', 'Target app: the app instance of a job failed a check; its health row now shows it', {
       job_id: job.id,
       app: key,
     });

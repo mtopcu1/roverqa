@@ -1,9 +1,12 @@
 // The health of app instances, in one place (docs/reference/hosts.md#app-health). The last check of each kind per
 // instance is kept in the database (store/app-health.ts), so it is still there after a restart. Three sources feed it:
 // the hosts (`reachable`), the agent's start check (`reachable` and `start_screen`, stored as they arrive by
-// ws/records.ts), and on engine runs the engine's answer about the screen a stream starts on.
+// ws/records.ts and handed here as the `app.health` frame, `agentCheck`), and on engine runs the engine's answer
+// about the screen a stream starts on.
 //
-// What follows from an unhealthy instance is decided here and nowhere else:
+// What follows from an unhealthy instance is decided here and nowhere else, and only from a check: the agent's
+// `app.health` that says unhealthy, or the engine's answer. What the agent writes on its `job.status` (its words, a
+// typed error) never decides it; a job that ends blocked without a failed check ends blocked, as said.
 // - the job is taken off it and goes back to the queue, to start again on a fresh instance;
 // - nothing the job sent from it becomes a lead, whenever the lead comes: a lead control already has is closed with
 //   the reason whatever its status (also one a check confirmed), its open check stops and the replay nobody has taken
@@ -11,6 +14,10 @@
 // - after FRESH_INSTANCES_TO_BLOCK fresh instances in a row failed too, the job ends blocked with the check that failed;
 // - two instances in a row that start on the same screen the project does not know mean the app changed, not the
 //   instance: the second one is healthy.
+//
+// A host's failed reach has one consequence: the instance is placed last when a job needs one (runs/app-instances.ts
+// `pick`) and shows on the Health page. It never takes a running job off the instance, and never ends one: the agent
+// on the instance checks the app it is on, and that check decides.
 import {
   type AppHealth,
   type AppHealthResult,
@@ -18,16 +25,19 @@ import {
   appInstances,
   appHealthKey as appKey,
   type InfraError,
+  isTerminalJobStatus,
   type Job,
   known,
   type Logger,
   type TerminalJobStatus,
 } from '@roverqa/shared';
+import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import { appHealthKey, streamInstance } from '../engine/facts.js';
 import type { RawStore } from '../store/raw.js';
 import { all, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
+import { agentFrames } from '../ws/records.js';
 
 /** Fresh instances that may fail in a row before the job ends blocked. */
 export const FRESH_INSTANCES_TO_BLOCK = 2;
@@ -40,9 +50,21 @@ export const HOST_REACH_SOURCE = 'host_reach';
 export const DISCARDED_LEAD_REASON = 'app_unhealthy';
 
 const CHECK_WORDS = { reachable: 'reachable', start_screen: 'start screen' } as const;
+/** What the agent's own check found, when it says unhealthy: the words a failure keeps and the job shows. */
+export const AGENT_CHECK_FAILED = {
+  reachable: 'the app did not answer the agent',
+  start_screen: 'the app showed a blank start screen',
+} as const;
 const ACTIVE_SQL = "('assigned', 'starting', 'running', 'paused')";
 
 type Check = AppHealth['check'];
+
+/** One failed check of a job's instance, as it is kept here. */
+export interface InstanceFailure {
+  check: Check;
+  detail: string;
+  at: string;
+}
 /** The check a stored failure names. */
 const checkOf = (kind: string): Check => (kind === 'start_screen' ? 'start_screen' : 'reachable');
 type FailureRow = RowOf<'app_health_failures'>;
@@ -94,6 +116,14 @@ const isUnhealthy = (c: AppHealth): boolean => c.result.known && c.result.value 
 
 export class InstanceHealth {
   constructor(private readonly d: InstanceHealthDeps) {}
+
+  /** Called when an instance fails a check (the Health page's app row, health/service.ts). */
+  onFailure?: (job: Job, failure: InstanceFailure) => void;
+
+  /** Control's wiring hook (checker/host.ts): the agents' `app.health` frames come here once they are stored. */
+  register(host: Pick<CheckerHost, 'checkers'>): void {
+    agentFrames(host).on('appHealth', (job, health) => this.agentCheck(this.d.store.job(job.job_id), health));
+  }
 
   private now(): string {
     return this.d.clock.now().toISOString();
@@ -181,6 +211,22 @@ export class InstanceHealth {
   }
 
   /**
+   * The agent's own check of the app its job runs on, as the `app.health` frame brings it (stored already, by
+   * ws/records.ts). One that says unhealthy is a failure of the instance the job is on: it is kept open here, and
+   * acted on when the agent ends the job (`ended`). The agent ends such a job right after the check, blocked; the
+   * failure is what decides, not how the agent ended it. A check that could not say (an unknown result) is no failure.
+   */
+  agentCheck(job: Job, health: AppHealth): void {
+    // A check of a job that ended already decides nothing more: the next job on the instance makes its own.
+    if (health.reporter !== 'agent' || !isUnhealthy(health) || isTerminalJobStatus(job.status)) return;
+    const key = appHealthKey(job);
+    // The reach failed and then the start screen too, or the same check said so twice: one failure per instance.
+    const open = this.rows(job.id).some((r) => r.app_instance === key && r.accepted === 0 && r.closed_at === null);
+    if (open) return;
+    this.insert(job, { key, check: health.check, detail: AGENT_CHECK_FAILED[health.check], stream: null, frame: null, accepted: false });
+  }
+
+  /**
    * The engine's answers about the screens the streams of running jobs start on. A start screen the project does
    * not know makes the instance unhealthy. Returns the jobs to stop for it: a stopped job's end (`ended`) sends it to
    * a fresh instance.
@@ -205,17 +251,17 @@ export class InstanceHealth {
   // ------------------------------------------------------------------------------------------------------ decisions
 
   /**
-   * A job's agent said how the job ended. Null: the job ends that way. Otherwise the job's instance failed a check,
-   * and what the job sent from it is discarded: the job starts again on a fresh instance, or ends blocked once
-   * enough fresh instances failed in a row.
+   * A job's agent said how the job ended. Null: the job ends that way. Otherwise the job's instance failed a check
+   * (the agent's own, `agentCheck`, or the engine's answer about a start screen), and what the job sent from it is
+   * discarded: the job starts again on a fresh instance, or ends blocked once enough fresh instances failed in a row.
+   * How the agent ended the job does not come into it.
    */
-  ended(job: Job, status: TerminalJobStatus, infra: InfraError | null): AppHealthDecision | null {
+  ended(job: Job, status: TerminalJobStatus): AppHealthDecision | null {
     return this.d.db.transaction((): AppHealthDecision | null => {
       // A stop is nobody's start check: only a failure found before it (review) is acted on.
       if (status !== 'cancelled') this.judgeStreams(job);
       // Every failure nobody acted on yet is acted on now: a job that moved may have one for each instance it was on.
       const opens = this.rows(job.id).filter((r) => r.accepted === 0 && r.closed_at === null);
-      if (!opens.length && status === 'blocked' && infra?.service === 'app') opens.push(this.agentFailure(job, infra));
       // The job is taken off for the failure of the instance it is on, when that is one of them.
       const open = opens.find((r) => r.app_instance === appHealthKey(job)) ?? opens[0];
       if (!open) return null;
@@ -240,18 +286,15 @@ export class InstanceHealth {
         return { type: 'again', why: `${instance} failed its ${words} check (${open.detail}); starting again on a fresh instance` };
       }
       const summary = `the app failed its ${words} check on ${this.limit()} fresh instances in a row: ${open.detail}`;
-      const refusal: InfraError =
-        infra?.service === 'app'
-          ? infra
-          : {
-              service: 'app',
-              kind: 'network',
-              http_status: null,
-              provider_message: open.detail.slice(0, 500),
-              endpoint: job.app_instance?.url ?? null,
-              retry_at: null,
-              at,
-            };
+      const refusal: InfraError = {
+        service: 'app',
+        kind: 'network',
+        http_status: null,
+        provider_message: open.detail.slice(0, 500),
+        endpoint: job.app_instance?.url ?? null,
+        retry_at: null,
+        at,
+      };
       return { type: 'blocked', summary, infra: refusal };
     })();
   }
@@ -267,20 +310,6 @@ export class InstanceHealth {
       job.id,
     );
     return (worst?.n ?? 0) > this.limit();
-  }
-
-  /** The agent's own check failed (it could not reach the app, or the app showed a blank frame). */
-  private agentFailure(job: Job, infra: InfraError): FailureRow {
-    const key = appHealthKey(job);
-    const check = this.failed(key).find((c) => c.reporter === 'agent')?.check ?? 'reachable';
-    return this.insert(job, {
-      key,
-      check,
-      detail: infra.provider_message || 'the app did not answer',
-      stream: null,
-      frame: null,
-      accepted: false,
-    });
   }
 
   /**
@@ -354,6 +383,7 @@ export class InstanceHealth {
       );
     const row = one<FailureRow>(this.d.db, 'SELECT * FROM app_health_failures WHERE job_id = ? AND n = ?', job.id, n);
     if (!row) throw new Error('the failure was not stored');
+    this.onFailure?.(job, { check: f.check, detail: f.detail, at });
     return row;
   }
 

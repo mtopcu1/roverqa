@@ -42,6 +42,7 @@ import type { VisionCaller } from '../vision/client.js';
 import { infraOf } from '../vision/infra.js';
 import { LOGIN_QUESTION } from '../vision/login.js';
 import { freshApp } from './fresh.js';
+import type { StartCheck } from './start-check.js';
 
 type Step = VerifyPlanV2['steps'][number];
 type Wanted = VerifyPlanV2['measurements_wanted'][number];
@@ -60,6 +61,8 @@ export interface PlanReplayDeps {
   ownApp: boolean;
   /** The app instance the replay runs on, as control names it. */
   appInstance: string;
+  /** The agent's check of the app at job start (start-check.ts); unset: none (unit tests of the replay alone). */
+  startCheck?: StartCheck | undefined;
   now?: (() => number) | undefined;
   sleep?: ((ms: number) => Promise<void>) | undefined;
   isStopped?: (() => boolean) | undefined;
@@ -195,6 +198,12 @@ export class PlanReplay {
   private async attempt(): Promise<AttemptEnd> {
     const a = this.d.assignment;
     const app = a.app ?? { instance_id: null, url: null, reset: { url: null, command: null } };
+    // Nothing answers at the app: the attempt does not start, and the job ends blocked with a typed app error.
+    try {
+      await this.d.startCheck?.reach();
+    } catch (e) {
+      return this.notStarted(this.fail(e));
+    }
     const fresh = await freshApp({ reset: app.reset, ...(this.d.resetApp ? { resetApp: this.d.resetApp } : {}), ownApp: this.d.ownApp });
     if (!fresh.ok) return this.notStarted(unknown('app_unhealthy', fresh.why));
     let h: Hands;
@@ -214,6 +223,12 @@ export class PlanReplay {
     }
     try {
       this.viewport = { w: h.viewport.width, h: h.viewport.height };
+      // The app shows a blank frame: no step is made on it, and the job ends blocked with a typed app error.
+      try {
+        await this.d.startCheck?.probe(async () => (await h.peek()).png, 'at the start');
+      } catch (e) {
+        return this.notStarted(this.fail(e));
+      }
       return await this.steps(h);
     } finally {
       await h.close(undefined, this.d.log);

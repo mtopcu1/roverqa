@@ -11,12 +11,12 @@ import {
   appInstanceKey,
   appInstances,
   DEFAULT_APP_INSTANCE_ID,
-  type InfraError,
   type Job,
   type JobAppInstance,
   type ProjectConfig,
   type TerminalJobStatus,
 } from '@roverqa/shared';
+import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import type { FetchFn } from '../health/checks.js';
 import { type AppHealthDecision, InstanceHealth, type JobToStop } from '../health/instances.js';
@@ -239,9 +239,14 @@ export class AppInstances {
     return stop;
   }
 
+  /** Control's wiring hook (checker/host.ts): the health of the instances takes the agents' `app.health` frames. */
+  register(host: Pick<CheckerHost, 'checkers'>): void {
+    this.health.register(host);
+  }
+
   /** An agent said how its job ended: what follows instead when the job's instance failed a health check, or null. */
-  ended(job: Job, status: TerminalJobStatus, infra: InfraError | null): AppHealthDecision | null {
-    return this.health.ended(job, status, infra);
+  ended(job: Job, status: TerminalJobStatus): AppHealthDecision | null {
+    return this.health.ended(job, status);
   }
 }
 
