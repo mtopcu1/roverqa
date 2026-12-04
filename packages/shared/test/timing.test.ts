@@ -6,9 +6,7 @@ import {
   FINDING_KINDS,
   findingKind,
   GRACE_CHECK_MS,
-  JobAssignment,
   ReproAttempt,
-  SuspectReport,
 } from '../src/index.js';
 
 describe('grace period and timing findings (contract)', () => {
@@ -28,7 +26,7 @@ describe('grace period and timing findings (contract)', () => {
     expect(findingKind({ kind: 'no_reaction' })).toBe('no_reaction');
   });
 
-  it('act verification, suspect report and repro attempt carry measured responses (all optional)', () => {
+  it('act verification and repro attempt carry measured responses (all optional)', () => {
     const response = {
       reaction: 'within_grace',
       response_ms: 1500,
@@ -56,7 +54,5 @@ describe('grace period and timing findings (contract)', () => {
       ReproAttempt.parse({ ...attempt, response: { response_ms: null, grace_ms: 3000, check_ms: 250 } }).response?.response_ms,
     ).toBeNull();
     expect(ReproAttempt.parse(attempt).response).toBeUndefined();
-    expect(SuspectReport.shape.kind.parse(undefined)).toBeUndefined();
-    expect(JobAssignment.shape.repro.unwrap().shape.response_check.parse(undefined)).toBeUndefined();
   });
 });

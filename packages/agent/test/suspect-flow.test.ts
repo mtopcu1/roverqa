@@ -1,7 +1,7 @@
-// SuspectFlow at its own seam: a scripted vision caller, a real StepRecorder and a real SuspectReporter on a fake
-// link. A report's one question is asked, the report is sent masked with the answer, and the vision calls of the
-// question are counted on the recorder.
-import type { SuspectReport } from '@roverqa/shared';
+// SuspectFlow at its own seam: a scripted vision caller, a real StepRecorder and a real SuspectReporter on a stream.
+// A report's one question is asked, the report goes on the stream masked with the answer as its measurement, and the
+// vision calls of the question are counted on the recorder.
+import { newRecordId, type StreamRecord } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { type Shot, StepRecorder } from '../src/host/steps.js';
 import { SuspectFlow, SuspectReporter } from '../src/host/suspects.js';
@@ -26,11 +26,11 @@ describe('SuspectFlow', () => {
   it('asks the one question of a report, sends it masked with the answer, and counts the check on the next step', async () => {
     const ctx = { ...sessionContext(), credentials: [{ name: 'pin', value: '42' }] };
     const steps = new StepRecorder(ctx);
-    const link = new FakeLink({ 'finding.dedupe_hint': () => ({ possible_duplicate: null }) });
+    const link = new FakeLink();
     const png = SCREENS.detail;
     const shot: Shot = { png, ref: imageRefFor(png, { masked: false }) };
     steps.saw(shot);
-    const { id: stepId } = steps.finish(steps.begin(null), {
+    steps.finish(steps.begin(null), {
       tool: 'look',
       instruction: null,
       brainThought: null,
@@ -41,11 +41,13 @@ describe('SuspectFlow', () => {
       atCapture: { screen_id: 'scr_test0001', name: 'Detail', is_new: false, method: 'exact_key', similarity: null },
       result: { status: 'ok', summary: null, error: null, verification: null },
     });
+    const records: StreamRecord[] = [];
+    const input = newRecordId('input');
     const flow = new SuspectFlow({
       vision,
       cost: { symptom_decision_on_full: true, ask_clipping_contrast: false },
       steps,
-      reporter: new SuspectReporter(ctx, link),
+      reporter: new SuspectReporter(ctx, { stream: newRecordId('stream'), lastInputId: () => input, send: (r) => void records.push(r) }),
       link,
       store: () => {},
       look: async () => {
@@ -53,7 +55,6 @@ describe('SuspectFlow', () => {
       },
       screenId: () => 'scr_test0001',
       maskText: (t) => t,
-      dedupeHint: async () => null,
     });
 
     const out = await flow.report({
@@ -66,10 +67,25 @@ describe('SuspectFlow', () => {
       symptom_kind: 'static',
     });
 
-    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(suspect).toMatchObject({ finding_id: out.finding_id, step_id: stepId, title: 'PIN {{cred:pin}} shown in clear' });
-    expect(suspect.gate?.symptom?.answer).toBe('yes');
+    expect(records).toHaveLength(1);
+    const r = records[0]!;
+    if (r.type !== 'report') throw new Error(`a ${r.type} record, not a report`);
+    expect(r.report).toMatchObject({
+      id: out.report_id,
+      at_input: input,
+      said: { what: 'the PIN {{cred:pin}} is shown', expected: 'no PIN on screen' },
+    });
+    expect(r.report.measurements).toHaveLength(1);
+    expect(r.report.measurements[0]).toMatchObject({
+      instrument: 'vision_question',
+      question: 'Is the PIN shown?',
+      frames: [shot.ref.sha256],
+      answer: { known: true, value: 'yes' },
+    });
     expect(flow.titles).toEqual(['PIN {{cred:pin}} shown in clear']);
     expect(steps.pendingCounters).toMatchObject({ check_calls: 1, check_input_tokens: 800 });
+    // Nothing else leaves the agent for it.
+    expect(link.durable).toEqual([]);
+    expect(link.rpcCalls).toEqual([]);
   });
 });

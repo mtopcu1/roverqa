@@ -2,16 +2,7 @@
 // the answers to its own checks as measurements. The agent decides nothing: a check that was unclear or could not run
 // is a measurement with an unknown answer, and the report is sent all the same.
 // Each case names the general class of behaviour it covers. The vision caller is scripted; no model is called.
-import {
-  type ActVerification,
-  InfraError,
-  type InputId,
-  type Measurement,
-  newRecordId,
-  type Report,
-  StreamRecord,
-  type SuspectReport,
-} from '@roverqa/shared';
+import { type ActVerification, InfraError, type InputId, type Measurement, newRecordId, type Report, StreamRecord } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
 import { type ActRecord, type Shot, StepRecorder } from '../src/host/steps.js';
@@ -97,7 +88,11 @@ function make(
     vision,
     cost: { symptom_decision_on_full: true, ask_clipping_contrast: false },
     steps,
-    reporter: new SuspectReporter(ctx, link),
+    reporter: new SuspectReporter(ctx, {
+      stream: newRecordId('stream'),
+      lastInputId: () => input,
+      send: (r) => void records.push(StreamRecord.parse(r)),
+    }),
     link,
     store: (s) => void stored.add(s.ref.sha256),
     look: async () => {
@@ -105,14 +100,11 @@ function make(
     },
     screenId: () => 'scr_test0001',
     maskText: (t) => t,
-    dedupeHint: async () => null,
-    reports: { stream: newRecordId('stream'), lastInputId: () => input, send: (r) => void records.push(StreamRecord.parse(r)) },
   });
   return { flow, vision, records, stored, shot, input, steps, link, stepId };
 }
 
 const frameOf = (png: Buffer): Shot => ({ png, ref: imageRefFor(png, { masked: false }) });
-const suspectsOf = (link: FakeLink): SuspectReport[] => (link.of('finding.suspect') as { suspect: SuspectReport }[]).map((p) => p.suspect);
 const verified = { outcome: 'local', verified: true, method: 'pixel', note: null, retried: false } satisfies ActVerification;
 
 /** An act that ended on the reported screen (SCREENS.detail), from another screen. */
@@ -169,32 +161,24 @@ describe('the agent decides nothing about its report', () => {
     }
   });
 
-  it('a report is sent at the step it was made whatever the answer: yes, no and unclear all leave one finding.suspect and one report record', async () => {
+  it('a report is sent whatever the answer: yes, no and unclear all leave one report record, and nothing beside it', async () => {
     for (const answer of ['yes', 'no', 'unclear'] as const) {
       // The last act was made at an earlier step than the one the report is made at.
-      const { flow, records, link, stepId, shot } = make([{ answer, explanation: 'Looked at the banner area.' }], {
+      const { flow, records, link, shot, input } = make([{ answer, explanation: 'Looked at the banner area.' }], {
         act: () => actOf('stp_earlier01'),
       });
       const out = await flow.report(REPORT);
-      const suspects = suspectsOf(link);
-      expect(suspects).toHaveLength(1);
-      expect(suspects[0]).toMatchObject({
-        finding_id: out.finding_id,
-        step_id: stepId,
-        gate: {
-          act: { step_id: 'stp_earlier01' },
-          symptom: { question: REPORT.symptom_check, answer, image: { sha256: shot.ref.sha256 } },
-        },
-      });
-      // The evidence is the reported step and its screen, never another step.
-      expect(suspects[0]!.evidence).toMatchObject([
-        { kind: 'screenshot', step_id: stepId, image: { sha256: shot.ref.sha256 } },
-        { kind: 'step', step_id: stepId },
-      ]);
-      expect(suspects[0]!.evidence).toHaveLength(2);
-      expect(reportsOf(records)).toHaveLength(1);
       expect(records).toHaveLength(1);
-      expect(out.status).toBe(answer === 'yes' ? 'suspect' : 'rejected_at_gate');
+      const [report] = reportsOf(records);
+      // The brain is told the record's id, and the report is made at the stream's last input, of the screen now.
+      expect(report).toMatchObject({ id: out.report_id, at_input: input, said: { what: REPORT.actual, expected: REPORT.expected } });
+      const m = only(report!.measurements);
+      expect(m).toMatchObject({ question: REPORT.symptom_check, frames: [shot.ref.sha256] });
+      expect(m.answer.known ? m.answer.value : 'unclear').toBe(answer);
+      // Nothing else leaves the agent for it: no frame of its own, no call to control.
+      expect(link.durable).toEqual([]);
+      expect(link.rpcCalls).toEqual([]);
+      expect(out.message).toMatch(answer === 'yes' ? /^Recorded with evidence/ : new RegExp(`^Sent with the answer "${answer}"`));
     }
   });
 
@@ -202,7 +186,7 @@ describe('the agent decides nothing about its report', () => {
     // The screen before the last act differs from the screen now, and the act needed a second click, so it has a
     // first-try frame. Neither is asked about, whatever the answer.
     for (const answer of ['yes', 'no'] as const) {
-      const { flow, vision, records, link, shot, steps, stepId } = make([{ answer, explanation: 'Looked at the banner area.' }], {
+      const { flow, vision, records, shot, steps } = make([{ answer, explanation: 'Looked at the banner area.' }], {
         act: (latest) =>
           actOf(latest, {
             firstTry: frameOf(SCREENS.listNoise),
@@ -224,34 +208,21 @@ describe('the agent decides nothing about its report', () => {
       expect(steps.pendingCounters).toMatchObject({ check_calls: 1 });
       const m = only(reportsOf(records)[0]!.measurements);
       expect(m).toMatchObject({ question: REPORT.symptom_check, frames: [shot.ref.sha256], answer: { known: true, value: answer } });
-      const [suspect] = suspectsOf(link);
-      expect(suspect).toMatchObject({ step_id: stepId, gate: { symptom: { answer, image: { sha256: shot.ref.sha256 } } } });
     }
   });
 
   it('a change symptom is asked once, of the screen before the last act and the screen now', async () => {
     for (const answer of ['yes', 'no'] as const) {
       const before = frameOf(SCREENS.list);
-      const { flow, vision, records, link, shot, stored, stepId } = make(
-        [{ answer, explanation: 'Image 1 shows 8 tasks, image 2 shows 8.' }],
-        {
-          act: (latest) => actOf(latest, { before }),
-        },
-      );
+      const { flow, vision, records, link, shot, stored } = make([{ answer, explanation: 'Image 1 shows 8 tasks, image 2 shows 8.' }], {
+        act: (latest) => actOf(latest, { before }),
+      });
       await flow.report({ ...REPORT, symptom_check: 'Is the task count the same in both images?', symptom_kind: 'change' });
       expect(vision.calls).toBe(1);
       const m = only(reportsOf(records)[0]!.measurements);
       expect(m).toMatchObject({ frames: [before.ref.sha256, shot.ref.sha256], answer: { known: true, value: answer } });
       for (const f of m.frames) expect(stored.has(f)).toBe(true);
-      const [suspect] = suspectsOf(link);
-      expect(suspect).toMatchObject({
-        step_id: stepId,
-        symptom_kind: 'change',
-        gate: {
-          act: { step_id: stepId },
-          symptom: { answer, kind: 'change', image: { sha256: shot.ref.sha256 }, before_image: { sha256: before.ref.sha256 } },
-        },
-      });
+      // The earlier frame is not the step's own screenshot: it is uploaded for the measurement that names it.
       expect(link.blobs.has(before.ref.sha256)).toBe(true);
     }
   });
@@ -296,7 +267,6 @@ describe('a slow first reaction the agent measured itself', () => {
     const quiet: Shot = { png: SCREENS.list, ref: imageRefFor(SCREENS.list, { masked: false }) };
     flow.raiseSlowResponse({
       stepId: 'stp_test0001',
-      verification: { outcome: 'local', verified: true, method: 'pixel', note: null, retried: false },
       instruction: 'click Save',
       screen: { key: 'detail', id: 'scr_test0001', name: 'Detail' },
       response: { reaction: 'within_grace', response_ms: 4200, grace_used: true, grace_ms: 3000, check_ms: 250, slow_response_ms: 1000 },
@@ -317,10 +287,7 @@ describe('a report of a session', () => {
   it("goes on the session's stream, at the last input the session made", async () => {
     const vision = await new MockVision().start();
     try {
-      const link = new FakeLink({
-        'screen.identify': memoryMatcher().identify,
-        'finding.dedupe_hint': () => ({ possible_duplicate: null }),
-      });
+      const link = new FakeLink({ 'screen.identify': memoryMatcher().identify });
       const host = new SessionHost(
         sessionContext({ mode: 'mission', appInstance: 'inst_sample_1' }),
         new FakeHands(SCREENS.list, []),

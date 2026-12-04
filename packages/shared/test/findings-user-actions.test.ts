@@ -3,13 +3,7 @@ import { canTransition, FINDING_STATUSES, FINDING_USER_ACTION_FROM, FINDING_USER
 
 describe('finding user actions', () => {
   it('every status-changing action is a transition the state machine allows', () => {
-    const to = {
-      retry_repro: 'repro_queued',
-      reject: 'rejected',
-      mark_known_limit: 'known_limit',
-      file_issue: 'filed',
-      unmerge: 'repro_queued',
-    } as const;
+    const to = { reject: 'rejected', mark_known_limit: 'known_limit', file_issue: 'filed' } as const;
     for (const [action, target] of Object.entries(to))
       for (const from of FINDING_USER_ACTION_FROM[action as keyof typeof to])
         expect(canTransition(from, target), `${action} from ${from}`).toBe(true);

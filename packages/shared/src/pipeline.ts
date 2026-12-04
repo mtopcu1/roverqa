@@ -15,34 +15,6 @@ import { JobKind } from './model/runs.js';
 export const LAYER_NUMBER = { direct: 1, recorded: 2, inferred: 3 } as const;
 
 /**
- * What the agent is doing inside a repro job (`repro.progress`): resetting the app, signing in after a reset
- * (`setup`), replaying recorded actions, AI-located steps, a brain-guided attempt, or the symptom check.
- */
-export const REPRO_PHASES = ['reset', 'setup', 'replay', 'ai_steps', 'brain', 'check'] as const;
-export const ReproPhase = named('ReproPhase', z.enum(REPRO_PHASES));
-export type ReproPhase = z.infer<typeof ReproPhase>;
-
-/** Live progress of a repro job, sent by the agent (not durable: a lost one is simply replaced by the next). */
-export const ReproProgress = named(
-  'ReproProgress',
-  z.object({
-    job_id: id('job'),
-    finding_id: id('finding'),
-    /** 0-based attempt and the attempts of the job. */
-    attempt: z.number().int().nonnegative(),
-    attempts: z.number().int().positive(),
-    phase: ReproPhase,
-    /** 0-based index into the plan's path (or its setup steps in phase `setup`); null outside a step. */
-    step: z.number().int().nonnegative().nullable(),
-    /** Steps of the path (or of the setup) being driven. */
-    steps: z.number().int().nonnegative(),
-    /** The screen the current step should end on (ReproStep.expected_screen_name). */
-    expected_screen: z.string().nullable(),
-  }),
-);
-export type ReproProgress = z.infer<typeof ReproProgress>;
-
-/**
  * Where a finding is in the pipeline.
  * - `triage`: control checks known limits and duplicates (no agent).
  * - `repro`: layer 1 (direct path, pure replay) or the full recorded path (`stage: full`, the safety net).
@@ -61,15 +33,6 @@ export const PipelineStage = named(
     attempt: z.object({ index: z.number().int().positive(), of: z.number().int().positive() }).nullable(),
     /** analysis replays: which candidate (1-based) of the layer's candidates, and what it claims. */
     hypothesis: z.object({ index: z.number().int().positive(), of: z.number().int().positive(), summary: z.string() }).nullable(),
-    /** The step the agent is replaying (1-based), from its live progress. */
-    step: z
-      .object({
-        index: z.number().int().positive(),
-        of: z.number().int().positive(),
-        expected_screen: z.string().nullable(),
-        phase: ReproPhase,
-      })
-      .nullable(),
   }),
 );
 export type PipelineStage = z.infer<typeof PipelineStage>;

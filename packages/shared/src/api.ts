@@ -28,7 +28,7 @@ import {
 import { HOST_JOIN_PATH, HOST_WS_PATH, HostJoinRequest, HostJoinResponse } from './host-protocol.js';
 import { ENGINE_VIEW_API_ROUTES } from './model/engine-views.js';
 import { FINDING_VERIFICATION_ROUTE } from './model/finding-verification.js';
-import { Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
+import { FINDING_USER_ACTIONS, Finding, FindingPaths, FindingStatus, FindingSummary, Severity } from './model/findings.js';
 import { GitHubAppDisconnect, GitHubAppManifest, GitHubAppManifestRequest, GitHubAppStatus, GitHubTestIssue } from './model/github-app.js';
 import { CreateHostRequest, Host, HostEnrollment, UpdateHostRequest } from './model/hosts.js';
 import { ENGINE_COST_ROUTES, LEAD_ROUTES } from './model/leads.js';
@@ -917,13 +917,8 @@ export const API_ROUTES = [
     body: named(
       'FindingActionRequest',
       z.object({
-        /**
-         * file_issue: file a confirmed finding now (confirmed → filed), e.g. when auto-filing is off or failed.
-         * analyze_repro: run the repro cause analysis again (confirmed or filed findings; replaces the hypothesis log).
-         * unmerge: take a finding merged into a cluster (status duplicate) out of it: it is verified on its own and never
-         * clustered with that finding again.
-         */
-        action: z.enum(['retry_repro', 'reject', 'mark_known_limit', 'file_issue', 'analyze_repro', 'unmerge']),
+        /** file_issue: file a confirmed finding now (confirmed → filed), e.g. when auto-filing is off or failed. */
+        action: z.enum(FINDING_USER_ACTIONS),
         note: z.string().nullable().default(null),
       }),
     ),
@@ -937,26 +932,6 @@ export const API_ROUTES = [
     tag: 'findings',
     params: P.project,
     response: named('ReproLogExport', z.object({ project_id: id('project'), exported_at: Timestamp, findings: z.array(ReproLogEntry) })),
-  },
-  {
-    method: 'post',
-    path: v1('/projects/{project_id}/findings/analyze-repro'),
-    operationId: 'backfillReproAnalysis',
-    summary:
-      'Start the repro cause analysis for every confirmed or filed finding that has none yet (after an upgrade). ' +
-      'Runs in the background with the same replay jobs and usage caps as new findings; 409 when the analysis is off.',
-    tag: 'findings',
-    params: P.project,
-    response: named(
-      'ReproBackfillResult',
-      z.object({
-        project_id: id('project'),
-        /** Findings whose analysis was started, oldest first. */
-        started: z.array(id('finding')),
-        /** Confirmed or filed findings left alone: already analysed or being analysed. */
-        skipped: z.number().int().nonnegative(),
-      }),
-    ),
   },
   {
     method: 'get',

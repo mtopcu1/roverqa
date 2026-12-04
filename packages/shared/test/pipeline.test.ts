@@ -1,13 +1,9 @@
-// Contract of the visible pipeline: schemas, the stage text every view shows, the progress message and the plan's
-// sign-in steps.
+// Contract of the visible pipeline: schemas and the stage text every view shows.
 import { describe, expect, it } from 'vitest';
 import {
-  AgentMessage,
   canTransition,
-  DURABLE_AGENT_MESSAGES,
   Finding,
   FindingPriorityRequest,
-  JobAssignment,
   LiveEvent,
   Pipeline,
   type PipelineStage,
@@ -25,7 +21,6 @@ const stage = (s: Partial<PipelineStage>): PipelineStage => ({
   action: null,
   attempt: null,
   hypothesis: null,
-  step: null,
   ...s,
 });
 
@@ -78,7 +73,7 @@ describe('pipeline: schemas', () => {
           severity: 'S3',
           status: 'repro_running',
           priority: 0,
-          stage: stage({ attempt: { index: 1, of: 3 }, step: { index: 3, of: 7, expected_screen: 'Reports', phase: 'replay' } }),
+          stage: stage({ attempt: { index: 1, of: 3 } }),
           state: 'running',
           position: null,
           job_id: 'job_tb01',
@@ -111,7 +106,7 @@ describe('pipeline: schemas', () => {
     expect(() => FindingPriorityRequest.parse({ position: 'first' })).toThrow();
   });
 
-  it('inconclusive: an attempt outcome with a reason, a finding status that can be retried', () => {
+  it('inconclusive: an attempt outcome with a reason, a finding status of before a person can reject', () => {
     const a = ReproAttempt.parse({
       id: 'rep_tb01',
       job_id: 'job_tb01',
@@ -123,38 +118,9 @@ describe('pipeline: schemas', () => {
       vision_check: null,
     });
     expect(a.outcome).toBe('inconclusive');
-    expect(canTransition('repro_running', 'inconclusive')).toBe(true);
-    expect(canTransition('inconclusive', 'repro_queued')).toBe(true);
+    expect(canTransition('inconclusive', 'rejected')).toBe(true);
+    expect(canTransition('inconclusive', 'repro_queued')).toBe(false);
     expect(Finding.shape.inconclusive_reason.parse(undefined)).toBeUndefined();
     expect(ReproAnalysis.shape.stage.parse('full')).toBe('full');
-  });
-
-  it('repro.progress is an agent message, not durable', () => {
-    const m = AgentMessage.parse({
-      v: 1,
-      id: 'm1',
-      ts,
-      type: 'repro.progress',
-      payload: {
-        job_id: 'job_tb01',
-        finding_id: 'fnd_tb0001',
-        attempt: 0,
-        attempts: 3,
-        phase: 'setup',
-        step: 1,
-        steps: 2,
-        expected_screen: 'Dashboard',
-      },
-    });
-    expect(m.type).toBe('repro.progress');
-    expect((DURABLE_AGENT_MESSAGES as readonly string[]).includes('repro.progress')).toBe(false);
-  });
-
-  it('the repro plan carries sign-in steps (optional for older controls)', () => {
-    const plan = JobAssignment.shape.repro.unwrap();
-    const step = { instruction: 'Type the email', transition_id: null, expected_screen_id: null, trigger: false };
-    const base = { finding_id: 'fnd_tb0001', path: [{ ...step, trigger: true }], symptom_check: 'Is it wrong?', crop_hint: null };
-    expect(plan.parse(base).setup).toBeUndefined();
-    expect(plan.parse({ ...base, setup: [step] }).setup).toHaveLength(1);
   });
 });

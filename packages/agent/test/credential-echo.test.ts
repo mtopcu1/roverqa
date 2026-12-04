@@ -1,14 +1,14 @@
 // An app that shows a credential back (a search page that repeats the query, a profile with an API key, an error
 // that echoes the input): the value must not leave the agent. The vision description, the observation and canonical
-// text sent to control, the identify call, the step, the suspect gate and every tool reply to the brain carry
+// text sent to control, the identify call, the step, the report record and every tool reply to the brain carry
 // `{{cred:name}}` instead (spec §10).
-import { ScreenDescription, type SuspectReport } from '@roverqa/shared';
+import { ScreenDescription } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { SessionHost } from '../src/host/session.js';
 import { maskAgentText, maskAppText, maskDescription } from '../src/masking/credentials.js';
 import { bridgeHandler, startToolBridge, type ToolBridge } from '../src/mcp/bridge.js';
 import { VisionClient } from '../src/vision/client.js';
-import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
+import { FakeHands, FakeLink, reportsOf, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
 import { CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
 
@@ -36,12 +36,9 @@ beforeAll(async () => {
     if (req.prompt.includes('STRUCTURE')) return JSON.stringify(ECHOING);
     return JSON.stringify({ answer: 'yes', explanation: `The banner says ${VALUE} is wrong.` });
   }).start();
-  link = new FakeLink({
-    'screen.identify': memoryMatcher().identify,
-    'finding.dedupe_hint': () => ({ possible_duplicate: null }),
-  });
+  link = new FakeLink({ 'screen.identify': memoryMatcher().identify });
   host = new SessionHost(
-    sessionContext(),
+    sessionContext({ appInstance: 'inst_test0001' }),
     new FakeHands(SCREENS.list, [{ after: SCREENS.detail, outcome: { summary: `typed ${VALUE} and searched` } }]),
     new VisionClient(visionEndpoint(vision.url)),
     link,
@@ -60,6 +57,7 @@ describe('a credential value the app shows back', () => {
     host.setBrainThought(`The page shows ${VALUE}, interesting.`);
     const look = await call('look', {});
     const act = await call('act', { instruction: `search for ${VALUE}` });
+    await call('scroll', { direction: 'down' });
     const suspect = await call('report_suspect', {
       title: 'Search echoes the password',
       severity: 'S2',
@@ -86,8 +84,9 @@ describe('a credential value the app shows back', () => {
     const steps = (link.of('step') as { step: { brain_thought: string | null; result: { summary: string | null } } }[]).map((s) => s.step);
     expect(steps[0]!.brain_thought).toContain(REF);
     expect(steps.some((s) => s.result.summary?.includes(REF))).toBe(true);
-    const { suspect: report } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(report.gate?.symptom?.answer).toBe('yes');
+    const [report] = reportsOf(link);
+    expect(report!.measurements[0]!.answer).toMatchObject({ known: true, value: 'yes' });
+    expect(JSON.stringify(report)).not.toContain(VALUE);
   });
 });
 

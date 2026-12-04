@@ -39,7 +39,6 @@ import { type ControlLink, fencedLink } from './host/link.js';
 import { brainSwitches, type SessionContext, SessionHost } from './host/session.js';
 import { startToolBridge, type ToolBridge } from './mcp/bridge.js';
 import { rateLimited, ToolFailures } from './mcp/tool-failures.js';
-import { runReproJob } from './repro/index.js';
 import { graceElapsed } from './timeouts.js';
 import { AGENT_VERSION } from './transport/client.js';
 import { newId, nowIso } from './util/ids.js';
@@ -183,7 +182,6 @@ export class JobRunner {
   private brain: BrainRunner | null = null;
   private stopped = false;
   /** The brain runners of a repro job's attempts: a stop reaches them too. */
-  private readonly inner = new Set<JobRunner>();
   /** Resolves with the grace (ms) once a stop's grace period is over. */
   private graceOver: (graceMs: number) => void = () => {};
   private readonly afterGrace = new Promise<number>((r) => {
@@ -233,7 +231,6 @@ export class JobRunner {
     const grace = boundedMs(graceMs, 0, MAX_STOP_GRACE_MS);
     this.stopped = true;
     this.host?.requestStop();
-    for (const r of this.inner) r.stop(grace);
     const t = setTimeout(() => {
       this.brain?.kill();
       this.graceOver(grace);
@@ -334,12 +331,6 @@ export class JobRunner {
     return hands;
   }
 
-  /** A repro attempt's brain runner: stopped with this job, and forgotten when it ends. */
-  private adopt(r: JobRunner): () => void {
-    this.inner.add(r);
-    return () => this.inner.delete(r);
-  }
-
   /**
    * A replay job (repro, verification) behind a fence: once the job has ended here, a late frame is dropped. A hung
    * browser or brain call never returns: after the stop grace the job ends here, failed, with the reason.
@@ -378,22 +369,21 @@ export class JobRunner {
         await this.fenced('verification', (l) => runVerifyJob({ ...this.d, vision: this.vision, link: l }, () => this.stopped)),
       );
     // The agent image does not include the Claude CLI: without it, end the job now with the fix, before a browser
-    // opens or the app resets. Every other kind of job needs it (the brain of an exploration, a repro's brain-guided
-    // attempt, a repro analysis). Control shows the same reason on Settings → Health.
+    // opens or the app resets. Every other kind of job needs it (the brain of an exploration). Control shows the same
+    // reason on Settings → Health.
     if (!findClaudeCli(this.d.claudeBin, env)) {
       const detail = claudeCliMissingDetail(this.d.claudeBin);
       this.log(`job failed: ${detail}`);
       link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
       return this.end({ status: 'failed', detail, sessions: 0, brain: null, steps: 0 });
     }
-    if (a.job.kind === 'repro' || a.repro) {
-      const repro = (l: ControlLink) =>
-        runReproJob(
-          { ...this.d, vision: this.vision, link: l },
-          () => this.stopped,
-          (r) => this.adopt(r),
-        );
-      return this.end(await this.fenced('repro', repro));
+    // A repro job that is no replay of a plan (a control of before, re-checking a finding of its own): this agent has no
+    // run for it. A report is checked as a lead, and the plan comes with the job.
+    if (a.job.kind === 'repro') {
+      const detail = 'this agent runs no repro job without a plan: a report is checked as a lead, and the plan comes with the job';
+      this.log(`job failed: ${detail}`);
+      link.sendDurable('job.status', { job_id: a.job.id, status: 'failed', detail });
+      return this.end({ status: 'failed', detail, sessions: 0, brain: null, steps: 0 });
     }
     link.sendDurable('job.accepted', { job_id: a.job.id });
     link.sendDurable('job.status', { job_id: a.job.id, status: 'starting', detail: null });

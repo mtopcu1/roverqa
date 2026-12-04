@@ -1,6 +1,6 @@
 // The one `claude -p` adapter: finds the CLI, builds the argument list, spawns one part, watches it (time limit,
 // silence), stops it (SIGTERM, then SIGKILL) and reads its stream-json output. The brain runner's continuation loop
-// (brain/runner.ts) and the one-shot question of a repro analysis (repro/analysis.ts) both run on it.
+// (brain/runner.ts) runs on it.
 import { spawn } from 'node:child_process';
 import { claudeCliMissingDetail, findClaudeCli } from './find-cli.js';
 import { type StreamEvent, StreamParser } from './stream.js';
