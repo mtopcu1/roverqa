@@ -944,6 +944,14 @@ export class SessionHost {
    * edge (a finding candidate for control), and the replay stops there.
    */
   async routeTo(screenId: string): Promise<McpToolOutput<'route_to'>> {
+    const walked = await this.steering.routeTo(screenId, {
+      act: (instruction, run) => this.act(instruction, 'route_to', null, run),
+      view: () => this.currentView(),
+      stopped: () => {
+        if (this.stopRequested) throw new StopRequested();
+      },
+    });
+    if (walked) return walked;
     const from = this.observer.screenId;
     if (from === screenId) return { outcome: 'arrived', steps_total: 0, failed_at_step: null, screen: await this.currentView() };
     let route: Awaited<ReturnType<typeof this.link.rpc<'memory.route'>>>;

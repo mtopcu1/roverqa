@@ -89,17 +89,13 @@ describe('the checker of a run', () => {
 });
 
 describe('what a job carries', () => {
-  it('keeps its home area and its outcome, and neither is there before it is written', () => {
+  it('keeps its outcome, and it is not there before it is written', () => {
     const e = mapEnv();
     seedParents(e);
     const job = fixtures().jobs[0]!;
     expect(e.store.job(job.id).outcome).toBeUndefined();
-    expect(e.store.jobHomeArea(job.id)).toBeNull();
-    e.store.setJobHomeArea(job.id, 'settings');
     e.store.putJob({ ...e.store.job(job.id), outcome: { type: 'blocked', reason: { known: false, reason: 'app_unhealthy' } } });
     expect(e.store.job(job.id).outcome).toEqual({ type: 'blocked', reason: { known: false, reason: 'app_unhealthy' } });
-    // Writing the job again does not touch the home area: it is not part of the job as the API shows it.
-    expect(e.store.jobHomeArea(job.id)).toBe('settings');
   });
 });
 

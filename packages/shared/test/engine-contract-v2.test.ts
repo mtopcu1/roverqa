@@ -248,9 +248,11 @@ describe('leads, verifying a lead, targets and the map', () => {
     expect(ok(VerdictAnswer, verdict)).toBe(false);
   });
 
-  it('targets are asked for a job, with a limit and maybe a home area', () => {
+  it('targets are asked for a job, with a limit', () => {
     expect(ok(TargetsRequest, { project_id: 'prj_0001', job_id: 'job_0001', limit: 5 })).toBe(true);
-    expect(ok(TargetsRequest, { project_id: 'prj_0001', job_id: 'job_0001', home_area: 'Settings', limit: 5 })).toBe(true);
+    expect(TargetsRequest.parse({ project_id: 'prj_0001', job_id: 'job_0001', home_area: 'Settings', limit: 5 })).not.toHaveProperty(
+      'home_area',
+    );
     expect(ok(TargetsRequest, { project_id: 'prj_0001', job_id: 'job_0001' })).toBe(false);
     expect(ok(TargetsRequest, { project_id: 'prj_0001', job_id: 'job_0001', limit: 0 })).toBe(false);
     expect(route('engineTargets').response).toBe(Targets);

@@ -25,7 +25,7 @@ import { notRoutable, type RouteOptions, recallAnswer } from '../memory/answers.
 import { openFindings } from '../memory/memory.js';
 import { all, one } from '../store/rows.js';
 import { ControlError, notFound } from '../util/errors.js';
-import { SnapshotMaps, type SnapshotRoute, snapshotRoute } from './map-store.js';
+import { SnapshotMaps } from './map-store.js';
 import { type EngineSnapshotView, snapshotAsOwnMap, snapshotView } from './map-views.js';
 
 type Log = (level: 'info' | 'warn' | 'error', msg: string, fields?: Record<string, unknown>) => void;
@@ -100,15 +100,6 @@ export class EngineMapProvider implements MapProvider {
   engineSnapshot(projectId: string): EngineSnapshotView | null {
     const maps = this.ofProject(projectId);
     return maps ? snapshotView(maps, projectId) : null;
-  }
-
-  /**
-   * The way to a screen over the engine's snapshot, in the snapshot's own edges; null when the project is not the
-   * engine's, has no snapshot yet, or the snapshot has no way there.
-   */
-  routeOnSnapshot(projectId: string, fromScreenId: string | null, toScreenId: string): SnapshotRoute | null {
-    const map = this.ofProject(projectId)?.get(projectId)?.snapshot;
-    return map ? snapshotRoute(map, fromScreenId, toScreenId) : null;
   }
 
   /** The project whose snapshot has the screen; null for a screen of no snapshot. */
@@ -222,7 +213,8 @@ export class EngineMapProvider implements MapProvider {
 
   route(asked: RpcParams<'memory.route'>, opts: RouteOptions = {}): RpcResult<'memory.route'> {
     // A screen of an engine snapshot: this answer names replayable transitions of control's own map, which a snapshot
-    // does not have, and none is made up. The way over the snapshot is `routeOnSnapshot`.
+    // does not have, and none is made up. The way over the snapshot comes with the offer of an assignment
+    // (steering/place.ts `wayTo`), from where the job stands.
     if (this.snapshotProjectOf(asked.to_screen_id)) return notRoutable(asked.to_screen_id);
     return this.fb.route(asked, opts);
   }

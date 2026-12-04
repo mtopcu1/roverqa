@@ -1,9 +1,10 @@
 // The map as a snapshot: a run the engine checks uses the engine's map as it was sent. Control shows it and routes
 // with it, and builds no map of its own beside it; a built-in run keeps control's own map, as before.
-import { type MapSnapshotV2, type Run, type ScreenObservation, type Step, unknown } from '@roverqa/shared';
+import { known, type MapSnapshotV2, type Run, type ScreenObservation, type Step, type Target, unknown } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { SnapshotMaps, snapshotRoute } from '../src/engine/map-store.js';
+import { SnapshotMaps } from '../src/engine/map-store.js';
 import type { MapProvider } from '../src/map/provider.js';
+import { edgesAway, wayTo } from '../src/steering/place.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
@@ -169,24 +170,45 @@ describe('the map of an engine run is the engine’s snapshot', () => {
     expect(c.own).not.toContain('rebuild');
   });
 
-  it('a route is the snapshot’s own edges: from where the agent is, else from where the app starts', async () => {
+  it('a way is the snapshot’s own edges from where the job stands, and only steps that have a label', async () => {
+    const at = (screen: string, state: string) => ({ id: `tgt:${state}`, screen_id: screen, state_id: state }) as unknown as Target;
+    const labels = (el: string) => (el === 'el:new' ? 'New task' : null);
+    const here = known(['st:list-filtered'], 1, 'last_assignment');
+
+    // On the screen of the target: nothing to walk.
+    expect(wayTo(MAP, here, at('scr:list', 'st:list'), labels)).toMatchObject({ known: true, value: [] });
+    // The edge with a labelled control is the way; the unlabelled press from the other state is not offered.
+    expect(wayTo(MAP, here, at('scr:form', 'st:form'), labels)).toMatchObject({
+      known: true,
+      value: [
+        {
+          kind: 'press',
+          label: 'New task',
+          from_state_id: 'st:list-filtered',
+          to_state_id: 'st:form',
+          to_screen_id: 'scr:form',
+          to_screen_name: 'New task',
+        },
+      ],
+    });
+    expect(wayTo(MAP, known(['st:list'], 1, 'app_start'), at('scr:form', 'st:form'), labels)).toMatchObject({
+      known: false,
+      reason: 'no_prior',
+    });
+    expect(wayTo(MAP, here, at('scr:help', 'st:help'), labels)).toMatchObject({ known: false, reason: 'no_prior' });
+    // Where the job stands is not known: neither is the way, for the same reason.
+    expect(wayTo(MAP, unknown('not_tracked'), at('scr:form', 'st:form'), labels)).toEqual(unknown('not_tracked'));
+
+    // Near targets first: same screen 0, one edge 1, no way Infinity.
+    const away = edgesAway(MAP, ['st:list'], [at('scr:list', 'st:list-filtered'), at('scr:form', 'st:form'), at('scr:help', 'st:help')]);
+    expect([...away.values()]).toEqual([0, 1, Number.POSITIVE_INFINITY]);
+
+    // The call that answers in control's own transitions has none for a snapshot screen and makes none up.
     const engine = new FakeRecordEngine();
     engine.maps.set(PROJECT, MAP);
     const c = setup(engine);
     await startRun(c);
     await c.ctl.engineMap.syncSnapshots();
-    const route = (from: string | null, to: string) => c.ctl.engineMap.routeOnSnapshot(PROJECT, from, to);
-
-    expect(route('scr:list', 'scr:form')).toEqual({ hops: [MAP.edges[2]], from_start: false });
-    expect(route('scr:form', 'scr:list')).toEqual({ hops: [MAP.edges[3]], from_start: false });
-    // No way from the help screen: the route starts where the app starts.
-    expect(route('scr:help', 'scr:form')).toEqual({ hops: [MAP.edges[2]], from_start: true });
-    expect(route(null, 'scr:list')).toEqual({ hops: [], from_start: true });
-    expect(route('scr:list', 'scr:help')).toBeNull();
-    expect(route('scr:list', 'scr:nowhere')).toBeNull();
-    // Where the start is not known, a route that needs it is not known either.
-    expect(snapshotRoute({ ...MAP, start: unknown('no_prior') }, null, 'scr:form')).toBeNull();
-    // The call that answers in control's own transitions has none for a snapshot screen and makes none up.
     expect(() => c.ctl.mapProvider.route({ from_screen_id: null, to_screen_id: 'scr:form' } as never)).toThrow(/no known route/);
     expect(c.own).not.toContain('route');
   });

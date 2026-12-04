@@ -1,5 +1,5 @@
 // Assignment on known targets: an agent asks for an assignment, control asks the checker of the job for targets with
-// the job's stored home area, opens one assignment and records its result. A checker that cannot answer leaves the
+// the id of the asking job, opens one assignment and records its result. A checker that cannot answer leaves the
 // job unassigned and is shown as that, never as "nothing left to try".
 import type {
   AgentMessage,
@@ -12,7 +12,7 @@ import type {
   Target,
   Targets,
 } from '@roverqa/shared';
-import { newRecordId } from '@roverqa/shared';
+import { known as knownValue, MapSnapshotV2, newRecordId } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type TargetAssignments, targetAssignments } from '../src/steering/steering.js';
 import { FakeAgent } from './fake-agent.js';
@@ -143,16 +143,12 @@ describe('assignment on known targets', () => {
     expect(c.ctl.store.assignments.ofJob(job.jobId)).toEqual([]);
   });
 
-  it('the checker is asked with the job’s stored home area, and without one when the job has none', async () => {
+  it('the checker is asked with the id of the asking job', async () => {
     const engine = new FakeRecordEngine();
     const c = await running(engine);
     const job = first(c.held);
     await ask(job);
-    expect(engine.targetRequests.at(-1)).toMatchObject({ project_id: PROJECT, job_id: job.jobId });
-    expect(engine.targetRequests.at(-1)).not.toHaveProperty('home_area');
-    c.ctl.store.setJobHomeArea(job.jobId, 'area:settings');
-    await ask(job);
-    expect(engine.targetRequests.at(-1)).toMatchObject({ job_id: job.jobId, home_area: 'area:settings' });
+    expect(engine.targetRequests.at(-1)).toEqual({ project_id: PROJECT, job_id: job.jobId, limit: expect.any(Number) });
   });
 
   it('a mission is never assigned targets: the mission decides where the agent goes, and the checker is not asked', async () => {
@@ -273,6 +269,80 @@ describe('assignment on known targets', () => {
     expect(await offerOther()).toBe('tgt:1');
     // The job that executed it does not get it again for the same reason.
     expect(await ask(a)).toBeNull();
+  });
+
+  it('the offer names the screen of the target and the way there from where the job stands, and near targets come first (W05)', async () => {
+    const el = (id: string) => ({ element_id: knownValue(id, 1, 'engine') });
+    const engine = new FakeRecordEngine();
+    // Three screens in a row: Open on A leads to B, Next on B leads to C.
+    engine.maps.set(
+      PROJECT,
+      MapSnapshotV2.parse({
+        screens: [
+          { id: 'scr:a', name: 'Board', states: [{ id: 'st:a' }] },
+          { id: 'scr:b', name: 'Reports', states: [{ id: 'st:b', name: 'empty' }] },
+          { id: 'scr:c', name: 'Archive', states: [{ id: 'st:c' }] },
+        ],
+        edges: [
+          { from: 'st:a', to: 'st:b', via: { kind: 'press', element: el('el:open') } },
+          { from: 'st:b', to: 'st:c', via: { kind: 'press', element: el('el:next') } },
+        ],
+        start: knownValue('scr:a', 1, 'engine'),
+      }),
+    );
+    const c = await running(engine);
+    await c.ctl.engineMap.syncSnapshots();
+    const job = first(c.held);
+    const at = (id: string, screen: string, element: string, label: string) =>
+      target({ id, screen_id: `scr:${screen}`, state_id: `st:${screen}`, element: el(element), label });
+    // The engine lists the far ones first and keeps its list.
+    engine.targets.set(
+      PROJECT,
+      left([
+        at('tgt:restore', 'c', 'el:restore', 'Restore'),
+        at('tgt:next', 'b', 'el:next', 'Next'),
+        at('tgt:open', 'a', 'el:open', 'Open reports'),
+      ]),
+    );
+
+    // No input yet: the job stands where the app starts, and gets what is on that screen.
+    const one = await ask(job);
+    expect(one).toMatchObject({
+      target: { id: 'tgt:open' },
+      where: { screen_name: 'Board', way: { known: true, value: [], source: 'map' } },
+    });
+    if (!one) throw new Error('no assignment');
+    // Where the target is is said with the offer and not stored.
+    expect(c.ctl.store.assignments.ofJob(job.jobId)[0]?.assignment).not.toHaveProperty('where');
+
+    // It pressed Open: the map says that leads to B, so what is on B comes next, two edges before what is on C.
+    const input = streamOf().input(0);
+    await report(job, one, { type: 'executed', input_ids: [inputId(input) as InputId] });
+    await delivered(c, job, input);
+    const two = await ask(job);
+    expect(two).toMatchObject({
+      target: { id: 'tgt:next' },
+      where: { screen_name: 'Reports', state_name: 'empty', way: { known: true, value: [], confidence: 1 } },
+    });
+    if (!two) throw new Error('no assignment');
+    await report(job, two, { type: 'skipped', reason_code: 'needs_data', said: 'there is no second page' });
+
+    // The target on C: one step away, over the control the checker called Next.
+    const three = await ask(job);
+    expect(three).toMatchObject({
+      target: { id: 'tgt:restore' },
+      where: {
+        screen_name: 'Archive',
+        way: {
+          known: true,
+          value: [
+            { kind: 'press', label: 'Next', from_state_id: 'st:b', to_state_id: 'st:c', to_screen_id: 'scr:c', to_screen_name: 'Archive' },
+          ],
+        },
+      },
+    });
+    // Asking again gives the same assignment, with the way from where the job stands then.
+    expect(await ask(job)).toEqual(three);
   });
 
   it('the follow rate is counted from the results of the assignments, whatever the labels and reasons say', async () => {

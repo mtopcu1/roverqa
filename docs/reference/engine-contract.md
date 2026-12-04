@@ -226,7 +226,7 @@ An engine that serves the map answers these as well (`ENGINE_MAP_ROUTES_V2` in `
 
 | Method | Path | Body → answer |
 |---|---|---|
-| POST | `/engine/v2/targets` | `TargetsRequest` (`project_id`, `job_id`, `limit` up to 100, optional `home_area`) → `Targets`: an empty list when nothing is left, unknown when the engine can't say |
+| POST | `/engine/v2/targets` | `TargetsRequest` (`project_id`, `job_id`, `limit` up to 100) → `Targets`: an empty list when nothing is left, unknown when the engine can't say |
 | GET | `/engine/v2/map` | `project_id` → `MapSnapshotV2`: screens, their states and the edges between states |
 
 > [!NOTE]

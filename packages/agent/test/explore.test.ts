@@ -413,7 +413,7 @@ describe('assignment flow', () => {
     const first = await host.call('act', { instruction: 'press Escape' });
     expect(first.rejected).toBeNull();
     expect(renderToolOutput('act', first)).toMatch(
-      /Your next assigned target: "Invite" \(other\) on its screen . nobody has tried it yet\. Go to its screen if you are not on it, then execute it with act\(\.\.\., for_assignment: true\), or skip_target\(reason_code, reason\)\./,
+      /Your next assigned target: "Invite" \(other\) on its screen \[screen-members\] . nobody has tried it yet\. Go to its screen if you are not on it, then execute it with act\(\.\.\., for_assignment: true\), or skip_target\(reason_code, reason\)\./,
     );
     // Nothing is refused: an act for something else runs, and so does one that names the target.
     const acts = hands.acts.length;

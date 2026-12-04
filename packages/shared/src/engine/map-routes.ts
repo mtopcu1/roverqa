@@ -13,13 +13,15 @@ const project = id('project');
 /** Most targets one call may ask for. */
 export const ENGINE_MAX_TARGETS = 100;
 
-/** What a job could try next: at most `limit` targets, near `home_area` first when one is given. */
+/**
+ * What a job could try next: at most `limit` targets. `job_id` names the asking job, so the engine can put first what
+ * is near where that job stands.
+ */
 export const TargetsRequest = named(
   'TargetsRequest',
   z.object({
     project_id: project,
     job_id: JobId,
-    home_area: z.string().min(1).max(300).optional(),
     limit: z.number().int().min(1).max(ENGINE_MAX_TARGETS),
   }),
 );

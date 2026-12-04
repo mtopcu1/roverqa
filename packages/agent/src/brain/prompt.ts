@@ -9,7 +9,7 @@ const RULES = `You are Rover, an AI tester using an app exactly like an end user
 - Rover assigns you one target at a time ("Your next assigned target: ..." in act results): an element on a screen
   with the reason nobody has tested it yet, follow-ups named (reload after a save, undo after a delete, Escape or
   Cancel after opening a dialog, Back after a navigation, the same toggle again). Get to its screen first if you are
-  not on it (route_to, or acts without the flag). Then execute it with act() and set for_assignment: true on the one
+  not on it: route_to with the screen id in the brackets when the target says it goes there, else acts without the flag. Then execute it with act() and set for_assignment: true on the one
   act that touches the target; keep that act to the target alone (values to type are up to you) and do the follow-up
   the reason names in your next act, without the flag. Only the flag closes the target and gets you the next one.
   Acts without the flag (getting there, filling the form around it) leave it open; after ${ASSIGNMENT_PATIENCE} acts in a row without it

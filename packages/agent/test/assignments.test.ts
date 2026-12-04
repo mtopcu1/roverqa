@@ -19,7 +19,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ActOptions, ActOutcome } from '../src/hands/port.js';
 import { SessionHost } from '../src/host/session.js';
-import { type AssignmentPort, Assignments } from '../src/host/steering.js';
+import { type AssignmentPort, Assignments, type WayWalker } from '../src/host/steering.js';
 import { VisionClient } from '../src/vision/client.js';
 import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
@@ -348,5 +348,89 @@ describe('the assignments of a job (Assignments)', () => {
     await as.take();
     expect(as.view()).toMatchObject({ kind: 'assigned', status: 'new', element: { label: 'Archive' } });
     expect(as.view()?.status).toBe('pending');
+  });
+});
+
+describe('the way to the screen of an assignment comes with its offer (W05)', () => {
+  const hop = {
+    kind: 'press',
+    label: 'Open reports',
+    from_state_id: 'state-0',
+    to_state_id: 'state-1',
+    to_screen_id: 'screen-1',
+    to_screen_name: 'Reports',
+  };
+  const withWay = (a: Assignment, way: unknown): Assignment =>
+    Assignment.parse({ ...a, where: { screen_name: 'Reports', state_name: 'empty', way } });
+  const SCREEN = { location: { screen_id: null } } as never;
+
+  function walker(answer: (instruction: string) => object = () => ({ status: 'ok', screen: SCREEN, verification: { verified: true } })) {
+    const acts: { instruction: string; run: Parameters<WayWalker['act']>[1] }[] = [];
+    const host: WayWalker = {
+      act: async (instruction, run) => {
+        acts.push({ instruction, run });
+        return answer(instruction) as never;
+      },
+      view: async () => SCREEN,
+      stopped: () => {},
+    };
+    return { acts, host };
+  }
+
+  it('the brain sees the screen, its name, the state and that route_to goes there', async () => {
+    const a = withWay(assignment('Export'), known([hop], 1, 'map'));
+    const assignments = new Assignments(port([a]), () => {});
+    await assignments.take();
+    expect(assignments.view()).toMatchObject({ screen_id: 'screen-1', screen_name: 'Reports' });
+    expect(assignments.view()?.reason).toMatch(/in state "empty".*route_to\("screen-1"\) goes there in 1 step/);
+  });
+
+  it('route_to asks for the offer again and walks its way: one act per step, in the label of the control', async () => {
+    const a = assignment('Export');
+    const p = port([
+      withWay(a, unknown('not_tracked')),
+      withWay(a, known([hop, { ...hop, label: 'Next page', to_screen_name: undefined }], 1, 'map')),
+    ]);
+    const assignments = new Assignments(p, () => {});
+    await assignments.take();
+    const w = walker();
+    expect(await assignments.routeTo('screen-1', w.host)).toMatchObject({ outcome: 'arrived', steps_total: 2, failed_at_step: null });
+    expect(p.asked).toBe(2);
+    expect(w.acts).toEqual([
+      {
+        instruction: 'click "Open reports"',
+        run: { expect: { kind: 'screen', screenId: 'screen-1', name: 'Reports' }, cause: { type: 'route', edge: 'state-0 > state-1' } },
+      },
+      {
+        instruction: 'click "Next page"',
+        run: {
+          expect: { kind: 'screen', screenId: 'screen-1', name: 'the next screen' },
+          cause: { type: 'route', edge: 'state-0 > state-1' },
+        },
+      },
+    ]);
+    // The assignment stays open: walking there is not executing it.
+    expect(p.results).toEqual([]);
+  });
+
+  it('a step that did not lead to its screen stops the walk, and a way control cannot say is no path', async () => {
+    const a = assignment('Export');
+    const p = port([withWay(a, known([hop, hop], 1, 'map')), withWay(a, known([hop, hop], 1, 'map')), withWay(a, unknown('no_prior'))]);
+    const assignments = new Assignments(p, () => {});
+    await assignments.take();
+    const w = walker(() => ({ status: 'ok', screen: SCREEN, verification: { verified: false } }));
+    expect(await assignments.routeTo('screen-1', w.host)).toMatchObject({ outcome: 'failed', steps_total: 2, failed_at_step: 0 });
+    expect(w.acts).toHaveLength(1);
+    expect(await assignments.routeTo('screen-1', w.host)).toMatchObject({ outcome: 'no_path', steps_total: 0 });
+    expect(w.acts).toHaveLength(1);
+  });
+
+  it('a screen that is not the assignment’s, and an offer without a way, are left to the session’s own routing', async () => {
+    const withoutWay = new Assignments(port([assignment('Export')]), () => {});
+    await withoutWay.take();
+    expect(await withoutWay.routeTo('screen-1', walker().host)).toBeNull();
+    const other = new Assignments(port([withWay(assignment('Export'), known([hop], 1, 'map'))]), () => {});
+    await other.take();
+    expect(await other.routeTo('screen-9', walker().host)).toBeNull();
   });
 });

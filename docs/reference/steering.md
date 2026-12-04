@@ -40,6 +40,9 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 | Rule | Default | Where |
 |---|---|---|
 | One open assignment per job: asking again gives the same one until it has a result; a target the job skipped is not given to it again | always | `TargetAssignments.next` |
+| The offer says where the target is (`where`): the names the map has for its screen and state. On an engine run it also carries the way there from where the job stands, as edges of the engine's snapshot whose control the checker has a label for. The way is worked out at each offer and not stored: asking again gives it from where the job stands then | always | `TargetAssignments.offered`, `steering/place.ts` |
+| On an engine run the free targets near the job come first: on its screen, then by edges of the map; the engine's order decides between equals. Control says where a job stands from its last executed assignment, else from where the app starts. The engine gets the asking `job_id` with every request and can take this over | engine runs | `TargetAssignments.nearFirst` |
+| In the agent: `route_to` with the screen id of the assignment walks the offered way, one act per step in the checker's label for the control, each checked against the name of the screen it leads to. Other screens are routed by `memory.route` as before | always | `Assignments.routeTo` (agent) |
 | One job per target: a target open on another job of the project is not given out | always | `TargetAssignments.next` |
 | A target a job executed is not given to that job again while the checker lists it for the same reason | always | `TargetAssignments.next` |
 | A target a job of the run executed is held from the other jobs until the checker has taken the inputs of that act (an input that never arrived holds it only while its job is active) | always | `TargetAssignments.next` |

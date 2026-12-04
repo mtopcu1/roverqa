@@ -7,12 +7,13 @@ import { BuiltinChecker } from '../src/checker/builtin/adapter.js';
 import type { CheckerAdapter } from '../src/checker/seam.js';
 import { leadChecks } from '../src/engine/verification.js';
 import { seedFixtures } from '../src/seed.js';
+import { targetAssignments } from '../src/steering/steering.js';
 import { ManualClock } from '../src/util/clock.js';
 import { checkerContract } from './helpers/checker-contract.js';
 import { testControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 import { FakeRecordEngine, recordEngineConfig } from './helpers/fake-record-engine.js';
-import { frame, inputId, streamOf } from './helpers/records.js';
+import { assignment, frame, inputId, streamOf, target } from './helpers/records.js';
 
 const PROJECT = 'prj_taskboard';
 const FLEET = { fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }] };
@@ -415,6 +416,19 @@ describe('the built-in checker', () => {
       confidence: 1,
       source: 'builtin',
     });
+  });
+
+  it('offers its targets with the name of their screen and no way: its map is routed by memory.route (W05)', async () => {
+    const x = start();
+    const owner = await builtinJob(x);
+    await seedFixtures(x.ctl, fixtures());
+    const [screen] = x.ctl.map.screens(PROJECT);
+    const job = x.ctl.store.job(owner.jobId);
+    const on = { job_id: job.id, project_id: PROJECT, run_id: job.run_id };
+    // A target of the built-in checker is on a screen of control's own map.
+    x.ctl.store.assignments.open(assignment(job.id, { target: target({ screen_id: screen?.id, state_id: screen?.id }) }), on, AT);
+    const offered = await targetAssignments(x.ctl.checkerHost)?.next(on);
+    expect(offered?.where).toEqual({ screen_name: screen?.name });
   });
 
   it('never reads the records of an engine run: its reports are not leads and its jobs get no targets', async () => {

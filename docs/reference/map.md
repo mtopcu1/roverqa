@@ -103,7 +103,7 @@ A project is with the engine while its newest run is. For such a project:
 | Map reads (`snapshot`, `version`, the start screen), dashboard map views | The engine's snapshot as last sent, kept in `map_snapshots` |
 | `screens` | Empty: the snapshot's screens are not in the shape of control's own, and none is made up |
 | `screen.identify`, steps, element outcomes, broken edges | Control's own map is not called and learns nothing. The engine learns from the records control forwards. |
-| `memory.route` to a screen of the snapshot | Not routable in control's own transitions. The way over the snapshot is `routeOnSnapshot`, in the snapshot's own edges. |
+| `memory.route` to a screen of the snapshot | Not routable in control's own transitions. The way over the snapshot travels with the assignment offer (`where.way`), in the snapshot's own edges. |
 | Corrections, uncertain pairs | Empty lists; creating a correction answers `conflict` |
 | Rebuild | The snapshot is read again, then `conflict`: `the engine checks this project and derives its map` |
 | A screen id of the snapshot | Resolves to itself. Control translates no id of the engine's. |

@@ -12,6 +12,7 @@ import type {
   Assignment,
   ElementOutcome,
   Job,
+  MapSnapshotV2,
   MemoryVocabularyResult,
   RouteEdgeBroken,
   RunSteeringMetrics,
@@ -39,6 +40,7 @@ import {
   mergeAreas,
   scoreOpenExits,
 } from './frontier.js';
+import { edgesAway, placeOf, wayTo } from './place.js';
 
 type PickRow = Pick<RowOf<'picks'>, 'id' | 'job_id' | 'kind' | 'created_at'>;
 
@@ -474,6 +476,9 @@ export type JobTargetState =
 type AssignedJob = { job_id: string; project_id: string; run_id: string | null };
 
 export class TargetAssignments {
+  /** Per project: the label of each element the checker listed as a target since control started. */
+  private readonly labels = new Map<string, Map<string, string>>();
+
   constructor(private readonly d: Pick<CheckerHost, 'checkers' | 'store' | 'db' | 'clock' | 'log'>) {}
 
   /**
@@ -484,19 +489,13 @@ export class TargetAssignments {
   async next(job: AssignedJob): Promise<Assignment | undefined> {
     const { store } = this.d;
     const open = store.assignments.openOf(job.job_id);
-    if (open) return open.assignment;
+    if (open) return this.offered(job, open.assignment);
     // A mission is never assigned targets: the mission decides where the agent goes.
     if (store.job(job.job_id).mode?.kind === 'mission') return undefined;
     const of = this.d.checkers.forJob(job.job_id);
     // A checker that is not behind the seam is not asked, and nothing is said about its targets.
     if (!of.checker.known || !this.d.checkers.has(of.checker.value)) return undefined;
-    const home = store.jobHomeArea(job.job_id);
-    const answer = await of.targets.targets({
-      project_id: job.project_id,
-      job_id: JobId.parse(job.job_id),
-      ...(home ? { home_area: home } : {}),
-      limit: TARGETS_ASKED,
-    });
+    const answer = await of.targets.targets({ project_id: job.project_id, job_id: JobId.parse(job.job_id), limit: TARGETS_ASKED });
     const now = this.d.clock.now().toISOString();
     const before = store.assignments.targetAnswer(job.job_id);
     store.assignments.putTargetAnswer({ id: job.job_id, project_id: job.project_id, run_id: job.run_id }, answer, now);
@@ -508,15 +507,96 @@ export class TargetAssignments {
         });
       return undefined;
     }
+    this.learnLabels(job.project_id, answer.value);
     // The agent asked twice while the checker answered: the first answer opened one.
     const meanwhile = store.assignments.openOf(job.job_id);
-    if (meanwhile) return meanwhile.assignment;
+    if (meanwhile) return this.offered(job, meanwhile.assignment);
     const taken = this.taken(job);
-    const target = answer.value.find((t) => !taken.ids.has(t.id) && !taken.offered.has(asOffered(t)));
+    const [target] = this.nearFirst(
+      job,
+      answer.value.filter((t) => !taken.ids.has(t.id) && !taken.offered.has(asOffered(t))),
+    );
     if (!target) return undefined;
     const assignment: Assignment = { id: newRecordId('assignment'), job_id: JobId.parse(job.job_id), target };
     store.assignments.open(assignment, { project_id: job.project_id, run_id: job.run_id }, now);
-    return assignment;
+    return this.offered(job, assignment);
+  }
+
+  /** The map of the job's checker when that is the engine's snapshot; null for every other job, and before one was sent. */
+  private snapshotOf(job: AssignedJob): MapSnapshotV2 | null {
+    const checker = this.d.checkers.forJob(job.job_id).checker;
+    if (!checker.known || checker.value !== 'engine') return null;
+    return this.d.store.mapSnapshots.get(job.project_id)?.snapshot ?? null;
+  }
+
+  /**
+   * The free targets with the ones near the job first: on the screen it stands on, then by the edges of the map to
+   * their screen. The checker's own order stays between equals, and is the order when control cannot say where the
+   * job stands. The engine is asked with the job's id; once it ranks by where that job stands, this changes nothing.
+   */
+  private nearFirst(job: AssignedJob, free: Target[]): Target[] {
+    const map = this.snapshotOf(job);
+    if (!map || free.length < 2) return free;
+    const place = placeOf(this.d.db, job.job_id, map);
+    if (!place.known) return free;
+    const away = edgesAway(map, place.value, free);
+    return free
+      .map((t, i) => ({ t, i, n: away.get(t.id) ?? Number.POSITIVE_INFINITY }))
+      .sort((a, b) => (a.n === b.n ? a.i - b.i : a.n - b.n))
+      .map((x) => x.t);
+  }
+
+  /**
+   * An assignment as it is offered: with the names of the screen and the state of its target, and on an engine run
+   * the way there from where the job stands now. Worked out at each offer and never stored: asking again for the open
+   * assignment gives the way from where the job stands then.
+   */
+  private offered(job: AssignedJob, assignment: Assignment): Assignment {
+    const { target } = assignment;
+    const map = this.snapshotOf(job);
+    if (!map) {
+      const own = one<{ name: string }>(
+        this.d.db,
+        'SELECT name FROM screens WHERE id = ? AND project_id = ?',
+        target.screen_id,
+        job.project_id,
+      );
+      return own ? { ...assignment, where: { screen_name: own.name } } : assignment;
+    }
+    const screen = map.screens.find((s) => s.id === target.screen_id);
+    const state = screen?.states.find((s) => s.id === target.state_id);
+    return {
+      ...assignment,
+      where: {
+        ...(screen ? { screen_name: screen.name } : {}),
+        ...(state?.name ? { state_name: state.name } : {}),
+        way: wayTo(map, placeOf(this.d.db, job.job_id, map), target, (element) => this.labelOf(job.project_id, element)),
+      },
+    };
+  }
+
+  /** The label the checker gave a control, from the targets it listed. The words of a step of a way are these. */
+  private learnLabels(projectId: string, targets: readonly Target[]): void {
+    let labels = this.labels.get(projectId);
+    if (!labels) {
+      labels = new Map();
+      this.labels.set(projectId, labels);
+    }
+    for (const t of targets) if (t.element.element_id.known) labels.set(t.element.element_id.value, t.label);
+  }
+
+  private labelOf(projectId: string, elementId: string): string | null {
+    const seen = this.labels.get(projectId)?.get(elementId);
+    if (seen) return seen;
+    // Not listed since control started: the label it had on the last assignment for it.
+    const stored = one<{ label: string }>(
+      this.d.db,
+      `SELECT json_extract(target_json, '$.label') AS label FROM assignments
+        WHERE project_id = ? AND json_extract(target_json, '$.element.element_id.value') = ? ORDER BY opened_at DESC, rowid DESC LIMIT 1`,
+      projectId,
+      elementId,
+    )?.label;
+    return stored ?? null;
   }
 
   /**

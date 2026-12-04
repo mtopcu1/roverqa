@@ -3,7 +3,8 @@
 import { z } from 'zod';
 import { id, named, Timestamp } from '../common.js';
 import { Target } from '../engine/results.js';
-import { AssignmentId, InputId, JobId } from '../ids.js';
+import { AssignmentId, InputId, JobId, ScreenId, StateId } from '../ids.js';
+import { InputKind, Known } from './known.js';
 import { ElementType, InteractivityConfidence } from './map.js';
 
 /** An element as the agent names it: visible label, type and region (no content values). */
@@ -86,8 +87,45 @@ export type ArrivalChecklist = z.infer<typeof ArrivalChecklist>;
 
 // Assignments by element id (docs/reference/engine-contract.md): the one way a job gets a target.
 
+/**
+ * One step of the way to a target, over an edge of the checker's map: the kind of input, the label of the control as
+ * the checker named it, and the screen it leads to. Every part is the checker's own; control makes up none.
+ */
+export const WayHop = named(
+  'WayHop',
+  z.object({
+    kind: InputKind,
+    label: z.string().min(1).max(300),
+    from_state_id: StateId,
+    to_state_id: StateId,
+    to_screen_id: ScreenId,
+    to_screen_name: z.string().min(1).max(300).optional(),
+  }),
+);
+export type WayHop = z.infer<typeof WayHop>;
+
+/**
+ * Where the target of an assignment is, written by control each time it offers the assignment and never stored:
+ * - `screen_name`, `state_name`: the names the map has for the screen and the state of the target.
+ * - `way`: the steps from where the job stands to the screen of the target. A known empty list: the job stands on
+ *   it. Unknown: the map has no way, or control cannot say where the job stands. Missing: this map is not routed
+ *   with the offer (the built-in map answers `memory.route`).
+ */
+export const AssignmentWhere = named(
+  'AssignmentWhere',
+  z.object({
+    screen_name: z.string().min(1).max(300).optional(),
+    state_name: z.string().min(1).max(300).optional(),
+    way: Known(z.array(WayHop)).optional(),
+  }),
+);
+export type AssignmentWhere = z.infer<typeof AssignmentWhere>;
+
 /** One target given to one job. The target names its element by id; the agent copies the id into its inputs. */
-export const Assignment = named('Assignment', z.object({ id: AssignmentId, job_id: JobId, target: Target }));
+export const Assignment = named(
+  'Assignment',
+  z.object({ id: AssignmentId, job_id: JobId, target: Target, where: AssignmentWhere.optional() }),
+);
 export type Assignment = z.infer<typeof Assignment>;
 
 /**

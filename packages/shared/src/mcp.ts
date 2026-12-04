@@ -55,7 +55,8 @@ export const AssignmentView = named(
   z.object({
     kind: z.enum(['assigned', 'random', 'free']),
     status: z.enum(['new', 'pending']),
-    screen_id: id('screen').nullable(),
+    /** The screen of the target as its checker names it: an id of control's own map, or the opaque id of another map. */
+    screen_id: z.string().min(1).max(300).nullable(),
     screen_name: z.string().nullable(),
     element: ElementRef.nullable(),
     /** Why this target (the map's reason, follow-ups named), or why there is none (free). */
@@ -116,8 +117,8 @@ export const MCP_TOOLS = {
   },
   route_to: {
     description:
-      'Go to a known screen by replaying the known path from memory, without thinking per step. Returns "arrived" or where it failed. A known path that fails is itself suspicious.',
-    input: z.object({ screen_id: id('screen') }),
+      'Go to a known screen by replaying the known path from memory, without thinking per step. Takes the screen id of your assignment too. Returns "arrived" or where it failed. A known path that fails is itself suspicious.',
+    input: z.object({ screen_id: z.string().min(1).max(300) }),
     output: z.object({
       outcome: z.enum(['arrived', 'failed', 'no_path']),
       steps_total: z.number().int().nonnegative(),
