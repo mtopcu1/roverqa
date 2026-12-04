@@ -15,6 +15,7 @@ import {
   VerifyPlanV2,
 } from '@roverqa/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { solidPng } from '../src/image/png.js';
 import { markOwnAppUsed } from '../src/verify/fresh.js';
 import { isVerifyJob, runVerifyJob } from '../src/verify/index.js';
 import { PlanReplay, type PlanReplayDeps } from '../src/verify/plan.js';
@@ -400,5 +401,90 @@ describe('a job that carries a plan of contract 2', () => {
     expect(endOf(records(link)).ended).toEqual({ type: 'completed' });
     expect(link.of('verify.attempt')).toEqual([]);
     expect((link.of('job.status') as { status: string }[]).map((s) => s.status)).toEqual(['running', 'completed']);
+  });
+});
+
+describe('the start check of a verification job', () => {
+  const statuses = (link: FakeLink) => link.of('job.status') as { status: string; infra_error?: { service: string } }[];
+  const healths = (link: FakeLink) => link.of('app.health') as { health: { check: string; result: { known: boolean; value?: string } } }[];
+  /** Where the health frames stand among the job's durable frames, and where its first record does. */
+  const order = (link: FakeLink) => ({
+    lastHealth: link.durable.map((d) => d.type).lastIndexOf('app.health'),
+    firstRecord: link.durable.map((d) => d.type).indexOf('stream.record'),
+  });
+  const verify = (hands: App, reachApp: (url: string) => Promise<void>) => {
+    const link = new FakeLink();
+    const run = runVerifyJob(
+      {
+        assignment: job(plan()),
+        link,
+        vision: new VisionOutageGuard(scripted(), () => {}),
+        makeHands: async () => hands,
+        resetApp: async () => {},
+        appUrl: 'http://app.test:3000',
+        reachApp,
+      },
+      () => false,
+    );
+    return { run, link };
+  };
+
+  it('class: a replay checks its app like a discovery job: the reach and the first frame are reported before its first record', async () => {
+    const hands = app();
+    const reached: string[] = [];
+    const { run, link } = verify(hands, async (url) => void reached.push(url));
+    const r = await run;
+    expect(r.status).toBe('completed');
+    expect(reached).toEqual(['http://app.test:3000']);
+    expect(healths(link).map((h) => [h.health.check, h.health.result.value])).toEqual([
+      ['reachable', 'healthy'],
+      ['start_screen', 'healthy'],
+    ]);
+    const at = order(link);
+    expect(at.firstRecord).toBeGreaterThan(at.lastHealth);
+    expect(endOf(records(link)).ended).toEqual({ type: 'completed' });
+  });
+
+  it('class: an app that shows a blank frame ends the replay blocked with a typed app error, with no step made on it', async () => {
+    const hands = app();
+    hands.current = solidPng(320, 180, [255, 255, 255], []);
+    const { run, link } = verify(hands, async () => {});
+    const r = await run;
+    expect(r).toMatchObject({ status: 'blocked', infra: { service: 'app' } });
+    expect(healths(link).map((h) => [h.health.check, h.health.result.value])).toEqual([
+      ['reachable', 'healthy'],
+      ['start_screen', 'unhealthy'],
+    ]);
+    expect(hands.performed).toEqual([]);
+    const end = endOf(records(link));
+    expect(end.ended).toMatchObject({ type: 'stopped_at', step: 0, reason: 'app_unhealthy' });
+    expect(statuses(link).at(-1)).toMatchObject({ status: 'blocked', infra_error: { service: 'app' } });
+  });
+
+  it('class: an app that does not answer ends the replay blocked before the browser opens', async () => {
+    const hands = app();
+    let opened = 0;
+    const link = new FakeLink();
+    const r = await runVerifyJob(
+      {
+        assignment: job(plan()),
+        link,
+        vision: new VisionOutageGuard(scripted(), () => {}),
+        makeHands: async () => {
+          opened++;
+          return hands;
+        },
+        resetApp: async () => {},
+        appUrl: 'http://app.test:3000',
+        reachApp: async () => {
+          throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+        },
+      },
+      () => false,
+    );
+    expect(r).toMatchObject({ status: 'blocked', infra: { service: 'app', kind: 'network' } });
+    expect(opened).toBe(0);
+    expect(healths(link).map((h) => [h.health.check, h.health.result.value])).toEqual([['reachable', 'unhealthy']]);
+    expect(endOf(records(link)).ended).toMatchObject({ type: 'stopped_at', step: 0, reason: 'app_unhealthy' });
   });
 });

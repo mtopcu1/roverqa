@@ -10,6 +10,8 @@ import { appPerAgent, serverControl, testControl } from './helpers/control.js';
 import { FakeRecordEngine, recordEngineConfig } from './helpers/fake-record-engine.js';
 import { APP, assignment, health, streamOf } from './helpers/records.js';
 
+const healthOf = (r: IngestRecord) => (r.app_health.result.known ? r.app_health.result.value : 'unknown');
+
 const PROJECT = 'prj_taskboard';
 const FLEET = { fleet: [{ persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } }] };
 
@@ -197,9 +199,31 @@ describe('records pass through control in order', () => {
     const key = appHealthKey(c.ctl.store.job(c.jobId));
     expect(c.ctl.store.appHealth.of(key)).toEqual([reach, blank].map((h) => ({ ...h, app_instance: key })));
     expect(c.ctl.store.appHealth.of(APP)).toEqual([]);
-    // A later healthy answer of another check does not hide the unhealthy one.
-    expect(engine.records[1]?.app_health).toEqual(blank);
-    expect(healthToSend({ of: () => [reach] }, key, APP, reach.at)).toEqual(reach);
+    // The newest check is the instance's state: the later healthy reach, not the earlier blank start screen.
+    expect(engine.records[1]?.app_health).toEqual(reach);
+    expect(healthToSend({ of: () => [reach, blank] }, key, APP, reach.at)).toEqual(reach);
+    expect(healthToSend({ of: () => [blank] }, key, APP, reach.at)).toEqual(blank);
+  });
+
+  it('a check that arrives after every record of a stream went out reaches the engine too: the last record goes once more, with it', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const a = streamOf();
+    await sendRecords(c.agent, c.jobId, [a.input(0), a.input(1)]);
+    await c.records.flush();
+    expect(engine.records).toHaveLength(2);
+    expect(c.records.waiting()).toBe(0);
+    const before = engine.batches.length;
+    const blank = health('unhealthy', { check: 'start_screen', reporter: 'agent', at: '2026-12-01T10:00:01.000Z' });
+    send(c.agent, 'app.health', { job_id: c.jobId, health: blank });
+    await c.agent.acked(send(c.agent, 'app.health', { job_id: c.jobId, health: blank }));
+    for (let i = 0; i < 20 && c.records.waiting() > 0; i++) await c.records.flush();
+    // The stream's last record, once more, with the check; the engine already has the record itself.
+    const again = engine.batches.slice(before);
+    expect(again.flatMap((b) => b.map((r) => [r.record_no, healthOf(r)]))).toEqual([[1, 'unhealthy']]);
+    expect(engine.records).toHaveLength(2);
+    // The same check again changes nothing: nothing is sent for it.
+    expect(c.records.waiting()).toBe(0);
   });
 
   it('two apps with the same name keep their own health: a healthy check of one never hides the unhealthy check of the other', async () => {
@@ -238,9 +262,10 @@ describe('the record frames of an agent are routed to their modules', () => {
     const frames = agentFrames(c.ctl.checkerHost);
     frames.on('record', (job, _record, at) => void seen.push(`record ${job.job_id} ${at.record_no} ${at.stored}`));
     frames.on('assignmentResult', (_job, result, of) => void seen.push(`result ${result.result.type} ${of.stored}`));
-    frames.on('appHealth', (_job, h) => void seen.push(`health ${h.check}`));
     frames.on('jobOutcome', (_job, outcome) => void seen.push(`outcome ${outcome.type}`));
     expect(() => frames.on('jobOutcome', () => {})).toThrow(/already has a handler/);
+    // The health frame has its owner already: the health of app instances (health/instances.ts).
+    expect(() => frames.on('appHealth', () => {})).toThrow(/already has a handler/);
 
     const opened = assignment(c.jobId);
     c.ctl.store.assignments.open(opened, { project_id: PROJECT, run_id: c.run.id }, '2026-12-01T10:00:00.000Z');
@@ -254,13 +279,7 @@ describe('the record frames of an agent are routed to their modules', () => {
     const last = send(c.agent, 'job.outcome', { job_id: c.jobId, outcome: { type: 'completed' } });
     await c.agent.acked(last);
 
-    expect(seen).toEqual([
-      `record ${c.jobId} 0 true`,
-      'result skipped true',
-      'result skipped false',
-      'health reachable',
-      'outcome completed',
-    ]);
+    expect(seen).toEqual([`record ${c.jobId} 0 true`, 'result skipped true', 'result skipped false', 'outcome completed']);
     expect(c.ctl.store.assignments.get(opened.id)?.result).toEqual(result.result);
     const key = appHealthKey(c.ctl.store.job(c.jobId));
     expect(c.ctl.store.appHealth.latest(key)).toEqual({ ...check, app_instance: key });

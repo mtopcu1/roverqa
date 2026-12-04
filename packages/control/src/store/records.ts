@@ -234,6 +234,20 @@ export class RecordStore {
       .run(through, stream);
   }
 
+  /**
+   * The stream's last record is offered to the engine once more, when the engine had every record of the stream
+   * (engine/facts.ts: a check of the stream's app instance came after them). False when records still wait, or the
+   * stream has none.
+   */
+  forwardAgain(stream: string): boolean {
+    const res = this.db
+      .prepare(
+        'UPDATE record_streams SET forwarded_no = forwarded_no - 1 WHERE stream = ? AND forwarded_no = next_record_no - 1 AND forwarded_no >= 0',
+      )
+      .run(stream);
+    return res.changes > 0;
+  }
+
   /** A try to forward the stream failed. Its records stay, to be sent again in the same order. */
   markForwardFailed(stream: string, error: string, at: string): void {
     this.db

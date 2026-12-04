@@ -207,11 +207,12 @@ Code: `packages/control/src/health/instances.ts`. Control keeps the last check o
 | `start_screen` | The agent's start check | The first frame is blank |
 | `start_screen` | Control, from the engine's answer on an engine run | The stream starts on a screen the project does not know |
 
-What control does with an unhealthy instance:
+What control does with an unhealthy instance. The check is what decides: the agent's `app.health` that says unhealthy, or the engine's answer. What the agent writes on its `job.status` (a typed app error, its words) decides nothing here; a job that ends `blocked` with no failed check ends `blocked`, as said.
 
 | Situation | What happens |
 |---|---|
 | A job's instance fails a check | The job goes back to the queue and starts again on a fresh instance. Its waiting reason names the instance and the check |
+| A host does not reach the instance | The instance shows on the Health row and is taken last when a job needs one. Nothing else: a running job stays on it, and its own agent's check decides |
 | Records the job sent from that instance | Discarded: nothing of them becomes a lead, and a lead that already reached the inbox is closed with reason `app_unhealthy` |
 | Two fresh instances in a row fail too (`FRESH_INSTANCES_TO_BLOCK`) | The job ends `blocked` with the check that failed. The other jobs of that run are not started again after a failed check |
 | Two instances in a row start on the same screen the project does not know | The app changed, not the instance: the second instance is healthy and the job goes on |
@@ -224,7 +225,7 @@ On **Settings → Health**, the row of the app lists each unhealthy instance und
 
 ### Agent at job start
 
-Before the fresh start of a job's first session, the agent loads the app's URL (15 s timeout). No answer, or a reset URL that doesn't answer, ends the job `blocked` with an [infrastructure error](infra-errors.md) of service `app`. Control adds it to the app's row. An app error never holds the run's queue.
+Before the fresh start of a job's first session, the agent loads the app's URL (15 s timeout) and reports the result as an `app.health` check (`reachable`); once the browser is open it probes the first frame (`start_screen`). A verification job (a plan replay) makes the same two checks before its first step. No answer, a reset URL that doesn't answer, or a blank first frame ends the job `blocked` with an [infrastructure error](infra-errors.md) of service `app`; what follows for the instance comes from the check (above). Control adds it to the app's row. An app error never holds the run's queue.
 
 ### Troubleshooting
 

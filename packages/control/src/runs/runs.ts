@@ -71,7 +71,7 @@ export interface InstanceAllocator {
   /** Fail jobs of lost agents that hold an instance. Returns the jobs to stop: their instance failed a health check. */
   sweep(): { jobId: string; reason: string }[];
   /** An agent said how its job ended: what follows instead on an unhealthy instance (health/instances.ts), or null. */
-  ended(job: Job, status: TerminalJobStatus, infra: InfraError | null): AppHealthDecision | null;
+  ended(job: Job, status: TerminalJobStatus): AppHealthDecision | null;
 }
 export type { DurableControlType };
 export type DurablePayload<T extends DurableControlType> = Extract<ControlMessage, { type: T }>['payload'];
@@ -775,7 +775,7 @@ export class Runs {
       // Keep control's own reason for a stop (a repro deadline) and add what the agent said.
       const note = job.status === 'stopping' && this.noteKind(job.id) === 'stop' ? job.outcome_summary : null;
       const summary = note ? `${note}${detail ? ` (${detail})` : ''}` : detail;
-      const app = this.instances?.ended(job, status, infra) ?? null;
+      const app = this.instances?.ended(job, status) ?? null;
       if (app?.type === 'again') this.requeue(job, agentId, app.why, 'online');
       else if (app) this.endJob(notEnded(job), 'blocked', app.summary, app.infra);
       else this.endJob(job, status, summary, infra);

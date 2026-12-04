@@ -1,5 +1,6 @@
 // App health in control (health/instances.ts). Classes covered, each named in its test:
 // - an instance that fails the start check: the job starts again on a fresh instance, and nothing it sent becomes a lead;
+// - the agent's check is the trigger: a job that ends blocked with a typed app error but no failed check ends as said;
 // - fresh instances that fail too: the job is started once more, then the run ends blocked with the check that failed;
 // - the same start screen the project does not know, twice in a row: accepted, the instance is healthy;
 // - health is kept in the database: it is there after a restart, and the Health row lists the unhealthy instances;
@@ -9,7 +10,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { appHealthKey } from '../src/engine/facts.js';
 import { appEntries } from '../src/health/app-health.js';
 import { checkApp } from '../src/health/checks-target.js';
-import { FRESH_INSTANCES_TO_BLOCK, InstanceHealth } from '../src/health/instances.js';
+import { AGENT_CHECK_FAILED, FRESH_INSTANCES_TO_BLOCK, InstanceHealth } from '../src/health/instances.js';
 import type { DurableControlType } from '../src/runs/runs.js';
 import { ManualClock } from '../src/util/clock.js';
 import { testControl } from './helpers/control.js';
@@ -82,20 +83,21 @@ const refusal = (said: string): InfraError => ({
   at: AT,
 });
 
-/** The agent's own check of the job's instance, stored as the hub stores it. */
+/** The agent's own check of the job's instance, as the `app.health` frame brings it: stored by the hub, then handed to instance health. */
 function agentCheck(c: Ctx, check: AppHealth['check'], value: 'healthy' | 'unhealthy') {
-  const key = appHealthKey(c.job());
-  c.ctl.store.appHealth.put(
-    {
-      app_instance: key as AppHealth['app_instance'],
-      check,
-      result: known(value, 1, 'blank_frame'),
-      at: c.clock.now().toISOString(),
-      reporter: 'agent',
-    },
-    c.clock.now().toISOString(),
-  );
+  const job = c.job();
+  const key = appHealthKey(job);
+  const health: AppHealth = {
+    app_instance: key as AppHealth['app_instance'],
+    check,
+    result: known(value, 1, 'blank_frame'),
+    at: c.clock.now().toISOString(),
+    reporter: 'agent',
+  };
+  c.ctl.store.appHealth.put(health, c.clock.now().toISOString());
+  c.ctl.appInstances.health.agentCheck(job, health);
 }
+const BLANK = AGENT_CHECK_FAILED.start_screen;
 
 /** A stream of the job as it runs now: two inputs from `first`, and a report whose check said yes. */
 function session(c: Ctx, first = 0) {
@@ -126,7 +128,7 @@ function session(c: Ctx, first = 0) {
   return s.stream;
 }
 
-/** The agent ends the job blocked: its start check failed. */
+/** The agent ends the job blocked: its start check failed. Its status carries the typed app error, as the real agent's does. */
 function blankStart(c: Ctx) {
   agentCheck(c, 'start_screen', 'unhealthy');
   const job = c.job();
@@ -143,9 +145,7 @@ describe('an app instance that fails the start check', () => {
     // Back in the queue, and started again on an instance no check failed on.
     expect(c.job()).toMatchObject({ status: 'assigned', app_instance: { id: 'app-2' } });
     expect(c.job().outcome).toBeUndefined();
-    expect(c.job().outcome_summary).toBe(
-      'app instance app-1 failed its start screen check (the app shows a blank page); starting again on a fresh instance',
-    );
+    expect(c.job().outcome_summary).toBe(`app instance app-1 failed its start screen check (${BLANK}); starting again on a fresh instance`);
     expect(c.ctl.store.run(c.run.id).ended_at).toBeNull();
     await c.ctl.sentLeads.sync();
     expect(c.ctl.store.leads.list(P)).toEqual([]);
@@ -178,7 +178,7 @@ describe('an app instance that fails the start check', () => {
       expect(c.job().status).toBe('assigned');
     }
     blankStart(c);
-    const summary = 'the app failed its start screen check on 2 fresh instances in a row: the app shows a blank page';
+    const summary = `the app failed its start screen check on 2 fresh instances in a row: ${BLANK}`;
     expect(c.job()).toMatchObject({
       status: 'blocked',
       outcome_summary: summary,
@@ -200,8 +200,48 @@ describe('an app instance that fails the start check', () => {
     const [first, second] = c.ctl.store.jobsOfRun(c.run.id);
     expect(first!.status).toBe('blocked');
     expect(second!.status).toBe('assigned');
+    c.ctl.appInstances.health.agentCheck(second!, {
+      app_instance: appHealthKey(second!) as AppHealth['app_instance'],
+      check: 'reachable',
+      result: known('unhealthy', 1, 'reach'),
+      at: AT,
+      reporter: 'agent',
+    });
     c.ctl.runs.onJobStatus('agt_a', second!.id, 'blocked', 'the app did not answer', refusal('the app did not answer'));
     expect(c.ctl.store.job(second!.id).status).toBe('blocked');
+  });
+
+  it('class: a typed app error on the status alone, with no check that failed, is no failure of the instance: the job ends blocked as said', () => {
+    const c = setup();
+    c.ctl.runs.tick();
+    const job = c.job();
+    c.ctl.runs.onJobStatus('agt_a', job.id, 'blocked', 'the app did not answer', refusal('the app did not answer'));
+    expect(c.job()).toMatchObject({ status: 'blocked', outcome_summary: 'the app did not answer', app_instance: { id: 'app-1' } });
+    expect(c.ctl.appInstances.health.failuresOf(job.id)).toEqual([]);
+    expect(c.ctl.appInstances.health.unhealthy(P, 'app-1')).toBe(false);
+  });
+
+  it('class: an unhealthy check with no typed error on the status still sends the job to a fresh instance; a healthy or unknown check never does', () => {
+    const c = setup();
+    c.ctl.runs.tick();
+    agentCheck(c, 'reachable', 'healthy');
+    expect(c.ctl.appInstances.health.failuresOf(c.job().id)).toEqual([]);
+    const key = appHealthKey(c.job());
+    c.ctl.appInstances.health.agentCheck(c.job(), {
+      app_instance: key as AppHealth['app_instance'],
+      check: 'start_screen',
+      result: { known: false, reason: 'not_read' },
+      at: AT,
+      reporter: 'agent',
+    });
+    expect(c.ctl.appInstances.health.failuresOf(c.job().id)).toEqual([]);
+    agentCheck(c, 'start_screen', 'unhealthy');
+    // The same instance failing twice before the job ends is one failure.
+    agentCheck(c, 'start_screen', 'unhealthy');
+    expect(c.ctl.appInstances.health.failuresOf(c.job().id)).toHaveLength(1);
+    c.ctl.runs.onJobStatus('agt_a', c.job().id, 'blocked', 'the start screen was blank');
+    expect(c.job()).toMatchObject({ status: 'assigned', app_instance: { id: 'app-2' } });
+    expect(c.job().outcome_summary).toBe(`app instance app-1 failed its start screen check (${BLANK}); starting again on a fresh instance`);
   });
 
   it('class: a job that ends blocked for another reason, or for the app while its run is being stopped, ends as said', () => {
@@ -290,7 +330,7 @@ describe('health per app instance', () => {
     expect(again.unhealthy(P, 'app-1')).toBe(true);
     expect(again.unhealthy(P, 'app-2')).toBe(false);
     expect(again.list()).toMatchObject([
-      { project_id: P, instance_id: 'app-1', check: { check: 'start_screen', reporter: 'agent' }, detail: 'the app shows a blank page' },
+      { project_id: P, instance_id: 'app-1', check: { check: 'start_screen', reporter: 'agent' }, detail: BLANK },
     ]);
     expect(again.failuresOf(c.job().id)).toHaveLength(1);
   });
@@ -308,7 +348,7 @@ describe('health per app instance', () => {
     expect(row.source).toEqual({ by: 'agent', name: null, at: AT });
     // The same, as fields the Health page lists: the instance, the check, who said so and when.
     expect(row.unhealthy).toEqual([
-      { project_id: P, instance_id: 'app-1', check: 'start_screen', detail: 'the app shows a blank page', reporter: 'agent', at: AT },
+      { project_id: P, instance_id: 'app-1', check: 'start_screen', detail: BLANK, reporter: 'agent', at: AT },
     ]);
     expect(c.fetched).toEqual([]);
   });

@@ -9,23 +9,13 @@ import {
   type InfraError,
   type JobAssignment,
   type JobOutcome,
-  known,
   MAX_STOP_GRACE_MS,
   MCP_TOOL_NAMES,
   RECORD_TEXT_MAX,
   type UsageRecord,
   unknown,
 } from '@roverqa/shared';
-import {
-  agentHealth,
-  appBlank,
-  appInstanceOf,
-  blankFrameProbe,
-  type HealthResult,
-  type ReachFn,
-  reachApp,
-  SignInWatch,
-} from './app-reach.js';
+import { appInstanceOf, type ReachFn, SignInWatch } from './app-reach.js';
 import { type FreshStart, freshStart, type ResetFn } from './app-reset.js';
 import { claudeEnv } from './brain/claude.js';
 import { claudeCliMissingDetail, findClaudeCli } from './brain/find-cli.js';
@@ -46,6 +36,7 @@ import { newId, nowIso } from './util/ids.js';
 import { JobSecrets } from './util/secrets.js';
 import { jobUsageScope, usageRecord } from './util/usage.js';
 import { isVerifyJob, runVerifyJob } from './verify/index.js';
+import { StartCheck } from './verify/start-check.js';
 import type { VisionCaller } from './vision/client.js';
 import { infraError, infraOf, unknownFromInfra } from './vision/infra.js';
 import { VisionOutageGuard } from './vision/outage.js';
@@ -271,22 +262,22 @@ export class JobRunner {
     return r;
   }
 
-  /** One health check of the job's app instance, as the agent made it. */
-  private health(check: 'reachable' | 'start_screen', result: HealthResult): void {
-    const health = agentHealth(appInstanceOf(this.d.assignment.app, this.d.appUrl), check, result);
-    this.d.link.sendDurable('app.health', { job_id: this.jobId, health });
+  /** The agent's check of the job's app at its start (verify/start-check.ts): the same one a plan replay makes. */
+  private startCheck(): StartCheck {
+    const a = this.d.assignment;
+    return new StartCheck({
+      link: this.d.link,
+      jobId: this.jobId,
+      appInstance: appInstanceOf(a.app, this.d.appUrl),
+      appUrl: this.d.appUrl,
+      reachApp: this.d.reachApp,
+      settleMs: a.timeouts.settle_ms,
+    });
   }
 
   /** Reach the app at job start. Nothing answers: reported unhealthy, and the job ends blocked (app-reach.ts). */
   private async reach(): Promise<void> {
-    if (!this.d.reachApp) return;
-    try {
-      const reached = await reachApp(this.d.appUrl, this.d.reachApp);
-      this.health('reachable', reached ? known('healthy', 1, 'reach') : unknown('not_read', 'the app URL could not be loaded'));
-    } catch (e) {
-      this.health('reachable', known('unhealthy', 1, 'reach'));
-      throw e;
-    }
+    await this.startCheck().reach();
   }
 
   /**
@@ -295,9 +286,7 @@ export class JobRunner {
    */
   private async probe(hands: BrowserPort, when: string): Promise<void> {
     if (this.d.skipAppReset) return;
-    const result = await blankFrameProbe(() => hands.screenshot(), this.d.assignment.timeouts.settle_ms);
-    this.health('start_screen', result);
-    if (result.known && result.value === 'unhealthy') throw appBlank(this.d.appUrl, when);
+    await this.startCheck().probe(() => hands.screenshot(), when);
   }
 
   /**

@@ -7,15 +7,15 @@
 //   health, so the checker can say "could not check", and that verdict is stored and shown on the lead as sent.
 //
 // The agent reports its check as an `app.health` frame and ends its job with `job.status` blocked and an app infra
-// error, as the real agent does; control decides what follows (src/health/instances.ts). Every try begins a session
+// error, as the real agent does; the check is what control acts on (src/health/instances.ts), and the failure keeps
+// the check's words, not the agent's. Every try begins a session
 // that the agent counts as the first of its job, so these classes also rest on a job keeping the sessions of its
 // earlier tries (job-starts-again.test.ts).
 import { SentLeads } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { FRESH_INSTANCES_TO_BLOCK } from '../../src/health/instances.js';
+import { AGENT_CHECK_FAILED, FRESH_INSTANCES_TO_BLOCK } from '../../src/health/instances.js';
 import {
   attempted,
-  BLANK,
   beginSession,
   closeAll,
   connect,
@@ -37,6 +37,8 @@ import {
 } from './scenario.js';
 
 afterEach(closeAll);
+
+const BLANK = AGENT_CHECK_FAILED.start_screen;
 
 describe('an app instance that renders blank after sign-in', () => {
   it('class: the job starts again on a fresh instance, nothing the unhealthy tries sent becomes a lead, and after enough fresh instances the job ends blocked with the check named', async () => {
