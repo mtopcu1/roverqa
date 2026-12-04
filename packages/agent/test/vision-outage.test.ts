@@ -4,7 +4,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { JobAssignment } from '@roverqa/shared';
+import { StreamRecord } from '@roverqa/shared';
 import { describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
 import { JobRunner } from '../src/job.js';
@@ -36,18 +36,17 @@ function job(plan: unknown[], v: VisionCaller) {
     sendDurable: (type, payload) => {
       sent.push({ type, payload: payload as Record<string, unknown> });
     },
-    rpc: (async (m: string, p: unknown) =>
-      m === 'screen.identify'
-        ? matcher.identify(p)
-        : m === 'finding.dedupe_hint'
-          ? { possible_duplicate: null }
-          : {}) as ControlLink['rpc'],
+    rpc: (async (m: string, p: unknown) => (m === 'screen.identify' ? matcher.identify(p) : {})) as ControlLink['rpc'],
     putBlob: async () => {},
   };
   const dir = mkdtempSync(path.join(tmpdir(), 'vision-outage-'));
   const a = assignment('http://127.0.0.1:9/v1', { mission: 'Look around', minutes: 5 });
   const runner = new JobRunner({
-    assignment: { ...a, secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: 'tok' }] },
+    assignment: {
+      ...a,
+      app: { instance_id: 'inst_test0001', url: null, reset: { url: null, command: null } },
+      secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: 'tok' }],
+    },
     link,
     agentId: 'agt_mock0001',
     platform: 'linux-container',
@@ -74,7 +73,7 @@ describe('vision outage', () => {
     expect(sent.filter((s) => s.type === 'job.status').at(-1)?.payload).toMatchObject({ status: 'failed' });
   }, 30_000);
 
-  it('still sends a suspect whose gate check failed', async () => {
+  it('still sends a report whose symptom question could not be asked, with the question unanswered', async () => {
     const suspect = {
       name: 'report_suspect',
       args: {
@@ -88,13 +87,29 @@ describe('vision outage', () => {
       },
     };
     const { runner, sent } = job(
-      [{ tools: [{ name: 'look' }, suspect, { name: 'done', args: { outcome: 'completed', summary: 'One bug.' } }], text: 'Done.' }],
+      [
+        {
+          tools: [
+            { name: 'look' },
+            { name: 'scroll', args: { direction: 'down' } },
+            suspect,
+            { name: 'done', args: { outcome: 'completed', summary: 'One bug.' } },
+          ],
+          text: 'Done.',
+        },
+      ],
       vision((p) => p.includes('yes/no question')),
     );
     await runner.run();
-    const s = sent.find((x) => x.type === 'finding.suspect')?.payload.suspect as { title: string; gate: { symptom: unknown } } | undefined;
-    expect(s?.title).toBe('Broken');
-    expect(s?.gate.symptom).toBeNull();
+    const reports = sent.flatMap((x) => {
+      if (x.type !== 'stream.record') return [];
+      const r = StreamRecord.parse(x.payload.record);
+      return r.type === 'report' ? [r.report] : [];
+    });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ said: { what: 'y', expected: 'x' } });
+    expect(reports[0]!.measurements).toHaveLength(1);
+    expect(reports[0]!.measurements[0]).toMatchObject({ instrument: 'vision_question', question: 'Is X shown?', answer: { known: false } });
   }, 30_000);
 });
 
@@ -139,71 +154,6 @@ describe('VisionOutageGuard on a stop', () => {
     expect(guard.down).toBeNull();
     expect(reasons).toEqual([]);
   });
-});
-
-describe('vision outage on a repro job', () => {
-  it('fails the job with the reason, and the browser gets the same guard', async () => {
-    const sent: { type: string; payload: Record<string, unknown> }[] = [];
-    const link: ControlLink = {
-      sendDurable: (type, payload) => {
-        sent.push({ type, payload: payload as Record<string, unknown> });
-      },
-      rpc: (async () => ({})) as ControlLink['rpc'],
-      putBlob: async () => {},
-    };
-    const a = assignment('http://127.0.0.1:9/v1');
-    const step = {
-      instruction: 'click Edit',
-      transition_id: null,
-      expected_screen_id: null,
-      trigger: true,
-      actions: [{ action_type: 'Tap', center: [140, 50], text: null, key: null, scroll: null, locate_prompt: 'Edit' }],
-      expected_phash: null,
-      from_screen: null,
-    };
-    const browserVision: VisionCaller[] = [];
-    const runner = new JobRunner({
-      assignment: {
-        ...a,
-        job: { ...a.job, kind: 'repro', run_id: null, mode: null, finding_id: 'fnd_test0001' },
-        // No grace waits after a step: each attempt goes straight to its vision checks.
-        timeouts: { ...a.timeouts, grace_ms: 0 },
-        repro: {
-          finding_id: 'fnd_test0001',
-          path: [step],
-          symptom_check: 'Is an error shown?',
-          crop_hint: null,
-          attempts: VISION_OUTAGE_LIMIT + 1,
-          purpose: 'confirm',
-          hypothesis_id: null,
-          reset: { url: null, command: null },
-          title: 't',
-          expected: 'e',
-          actual: 'a',
-          reported_steps: 's',
-        },
-      } as JobAssignment,
-      link,
-      agentId: 'agt_mock0001',
-      platform: 'linux-container',
-      appUrl: 'http://127.0.0.1:1/',
-      claudeBin: process.execPath,
-      mcpCommand: { command: 'unused', args: [] },
-      makeHands: async (v) => {
-        browserVision.push(v);
-        // A browser that can replay recorded actions (they do nothing): each attempt reaches its vision checks.
-        return Object.assign(new FakeHands(SCREENS.list, []), { perform: async () => {} });
-      },
-      resetApp: async () => {},
-      vision: vision(() => true),
-    });
-    const r = await runner.run();
-    expect(r.status).toBe('failed');
-    expect(r.detail).toMatch(/^vision endpoint \S+ failing: .*500/);
-    expect(sent.filter((s) => s.type === 'job.status').at(-1)?.payload).toMatchObject({ status: 'failed', detail: r.detail });
-    expect(browserVision.length).toBeGreaterThan(0);
-    for (const v of browserVision) expect(v).toBeInstanceOf(VisionOutageGuard);
-  }, 30_000);
 });
 
 describe('VisionOutageGuard.once', () => {

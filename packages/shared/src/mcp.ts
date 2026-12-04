@@ -3,6 +3,7 @@
 // output contains an ImageRef, Sha256 or blob field.
 import { z } from 'zod';
 import { id, named, Timestamp } from './common.js';
+import { ReportId } from './ids.js';
 import { ActVerification, FindingStatus, Severity, SymptomKind } from './model/findings.js';
 import { ScreenDescription, ScreenKind } from './model/map.js';
 import { ArrivalChecklist, ElementRef, SaidSkipReason } from './model/steering.js';
@@ -176,7 +177,7 @@ export const MCP_TOOLS = {
   },
   report_suspect: {
     description:
-      'Report something that looks broken, as a user would see it. Evidence is attached automatically. Rover re-checks it on a fresh app before anything is filed. Keep exploring afterwards.',
+      'Report something that looks broken, as a user would see it. Evidence is attached automatically. Rover checks it on a fresh app before anything is filed. Keep exploring afterwards.',
     input: z.object({
       title: z.string().min(1).describe('What happens, in the user\'s words, e.g. "Board goes blank when saving with an empty title".'),
       severity: Severity.describe(
@@ -196,9 +197,8 @@ export const MCP_TOOLS = {
       ),
     }),
     output: z.object({
-      finding_id: id('finding'),
-      status: FindingStatus,
-      possible_duplicate: z.object({ finding_id: id('finding'), title: z.string() }).nullable(),
+      /** The report as it travels on the session's stream; control makes a lead of it and checks it. Null: not sent. */
+      report_id: ReportId.nullable(),
       message: z.string(),
     }),
   },

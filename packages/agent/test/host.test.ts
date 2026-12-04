@@ -1,11 +1,11 @@
-import { ScreenObservation, Step, SuspectReport, UsageRecord, VisionCostPolicy } from '@roverqa/shared';
+import { ScreenObservation, Step, UsageRecord, VisionCostPolicy } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { MappedSubSteps } from '../src/hands/dump.js';
 import { SessionHost, StopRequested } from '../src/host/session.js';
 import { perceptualHash } from '../src/image/png.js';
 import { RpcFailure } from '../src/transport/client.js';
 import { VisionClient } from '../src/vision/client.js';
-import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
+import { FakeHands, FakeLink, reportsOf, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
 import { areaName, CANNED_DESCRIPTION, MockVision } from './helpers/mock-vision.js';
 
@@ -27,7 +27,7 @@ function make(
 ) {
   const hands = new FakeHands(start, script);
   const host = new SessionHost(
-    sessionContext({ cost: VisionCostPolicy.parse(cost) }),
+    sessionContext({ cost: VisionCostPolicy.parse(cost), appInstance: 'inst_test0001' }),
     hands,
     new VisionClient(visionEndpoint(vision.url)),
     link,
@@ -251,9 +251,11 @@ describe('session host: automatic recording', () => {
       );
   };
 
-  it('reports a suspect with evidence and a symptom check', async () => {
+  it('reports a suspect as one report record, with its question answered as a measurement', async () => {
     symptomVision();
     const { host, link } = make(SCREENS.list);
+    await host.call('look', {});
+    await host.call('scroll', { direction: 'down' });
     const r = await host.call('report_suspect', {
       title: 'Save shows {{cred:demo-user}} error',
       severity: 'S3',
@@ -263,19 +265,27 @@ describe('session host: automatic recording', () => {
       symptom_check: 'Is there an error banner?',
       symptom_kind: 'static',
     });
-    expect(r).toMatchObject({ status: 'suspect', possible_duplicate: null });
-    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(SuspectReport.parse(suspect)).toBeTruthy();
-    expect(suspect.finding_id).toBe(r.finding_id);
-    expect(suspect.evidence.map((e) => e.kind)).toEqual(['screenshot', 'step']);
-    expect(suspect.actual).toBe('error {{cred:demo-user}}');
-    // The gate ran: symptom check on the screen, no act yet.
-    expect(suspect.gate).toMatchObject({ act: null, symptom: { answer: 'yes', question: 'Is there an error banner?' } });
+    expect(r.message).toMatch(/^Recorded with evidence/);
+    const [report] = reportsOf(link);
+    expect(report!.id).toBe(r.report_id);
+    expect(report!.said).toEqual({ what: 'error {{cred:demo-user}}', expected: 'saved' });
+    // The question was asked of the screen as it is, and answered.
+    expect(report!.measurements).toHaveLength(1);
+    expect(report!.measurements[0]).toMatchObject({
+      instrument: 'vision_question',
+      question: 'Is there an error banner?',
+      answer: { known: true, value: 'yes' },
+    });
+    expect(report!.measurements[0]!.frames).toHaveLength(1);
+    // Nothing else left the agent for it: no call to control about the report.
+    expect(link.rpcCalls.map((c) => c.method).filter((m) => m.startsWith('finding.'))).toEqual([]);
   });
 
   it('tells the brain when the symptom check does not see the symptom', async () => {
     symptomVision();
     const { host, link } = make(SCREENS.list);
+    await host.call('look', {});
+    await host.call('scroll', { direction: 'down' });
     const r = await host.call('report_suspect', {
       title: 'Toast missing',
       severity: 'S4',
@@ -285,10 +295,12 @@ describe('session host: automatic recording', () => {
       symptom_check: 'Is there a toast?',
       symptom_kind: 'static',
     });
-    expect(r.status).toBe('rejected_at_gate');
+    expect(r.message).toMatch(/^Sent with the answer "no"/);
     expect(r.message).toContain('No toast.');
-    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(suspect.gate?.symptom?.answer).toBe('no');
+    // The report went all the same, with the answer as its measurement: control decides what it is.
+    const [report] = reportsOf(link);
+    expect(report!.id).toBe(r.report_id);
+    expect(report!.measurements[0]!.answer).toMatchObject({ known: true, value: 'no' });
   });
 
   it('done() only ends mission sessions', async () => {

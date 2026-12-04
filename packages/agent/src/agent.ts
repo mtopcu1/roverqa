@@ -152,7 +152,7 @@ export type AgentLink = ControlLink & { settled(): Promise<void> };
  * blobs put before it (transport/blobs-first.ts), so a record never reaches control before the screenshots it names.
  */
 export function controlLink(
-  client: Pick<ControlClient, 'sendDurable' | 'rpc' | 'sendLog' | 'sendProgress' | 'nextAssignment'>,
+  client: Pick<ControlClient, 'sendDurable' | 'rpc' | 'sendLog' | 'nextAssignment'>,
   blobs: Pick<BlobUploader, 'put' | 'attempted' | 'uploading'>,
   log?: (message: string) => void,
 ): AgentLink {
@@ -163,7 +163,6 @@ export function controlLink(
     putBlob: (sha, bytes, mime) => blobs.put(sha, bytes, mime),
     nextAssignment: (jobId) => client.nextAssignment(jobId),
     sendLog: (level, message, jobId) => client.sendLog(level, message, jobId),
-    sendProgress: (p) => client.sendProgress(p),
     settled: () => frames.settled(),
   };
 }

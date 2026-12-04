@@ -1,11 +1,12 @@
-// Findings lifecycle (spec §9 + §20 + §22):
-//   [gate] suspect → repro_queued → repro_running → reproduced (≥ 2 of 3 attempts) → confirmed (deduped) → filed
-// side exits: rejected_at_gate (the agent's act wasn't verified or the symptom vision check said no: never a
-// suspect); flaky (1 of 3 attempts reproduced), not_reproduced (attempts reached the trigger, none saw the symptom)
-// and inconclusive (no attempt reached the trigger: see `inconclusive_reason`), all retried later → dropped;
-// rejected (false positive); duplicate (same bug as an earlier finding: its occurrence count goes up instead);
-// known_limit (matches a by-design limit of the target, never filed). `unconfirmed` is the M1-W1 name for
-// not_reproduced and is kept for stored data only.
+// Findings lifecycle. A finding is made of leads (docs/reference/findings.md): a report the agent makes travels as a
+// record of its stream, the checker turns it into a lead and checks it, and the finding takes the verdict of its leads
+// one to one: reproduced, flaky (reproduced in some attempts), not_reproduced (the attempts reached the trigger, none
+// saw the symptom). From there: confirmed → filed → finished (the issue was closed), or known_limit through the issue's
+// label; rejected (a person says it is no bug); known_limit (a by-design limit, never filed).
+// The other statuses are those of findings stored by the path of before (a suspect frame the agent sent beside its
+// records, checked by repro jobs of its own): suspect, repro_queued, repro_running, inconclusive, unconfirmed (the
+// first name of not_reproduced), dropped, duplicate, rejected_at_gate. Nothing enters them any more; they are kept so
+// stored findings and their history still read, and a person can still reject such a finding.
 import { z } from 'zod';
 import { BlobRef, ImageRef, id, named, Rect, Timestamp } from '../common.js';
 import { InfraError } from './infra.js';
@@ -32,30 +33,30 @@ export const FINDING_STATUSES = [
 export const FindingStatus = named('FindingStatus', z.enum(FINDING_STATUSES));
 export type FindingStatus = z.infer<typeof FindingStatus>;
 
-/** Allowed status transitions. Control enforces these; the dashboard uses them to show valid actions. */
+/**
+ * Allowed status transitions. Control enforces these; the dashboard uses them to show valid actions. The verdict
+ * statuses move among themselves: a finding of leads takes the verdict judged last among its leads.
+ */
 export const FINDING_TRANSITIONS: Record<FindingStatus, readonly FindingStatus[]> = {
-  /** A suspect that matches a confirmed/filed finding (same screen + symptom) is a duplicate without a repro. */
-  suspect: ['repro_queued', 'known_limit', 'rejected', 'duplicate'],
-  repro_queued: ['repro_running', 'rejected'],
-  repro_running: ['reproduced', 'flaky', 'not_reproduced', 'inconclusive', 'unconfirmed', 'repro_queued'],
-  reproduced: ['confirmed', 'duplicate', 'rejected'],
-  confirmed: ['filed', 'duplicate'],
+  reproduced: ['confirmed', 'rejected', 'flaky', 'not_reproduced'],
+  flaky: ['rejected', 'reproduced', 'not_reproduced'],
+  not_reproduced: ['rejected', 'reproduced', 'flaky'],
+  confirmed: ['filed'],
   /** Issue sync: closed without `rover:intended` → finished; labelled `rover:intended` → known_limit. */
   filed: ['finished', 'known_limit'],
   /** The filed issue was closed (fixed or dismissed by a human). */
   finished: [],
-  /** Unmerge: a user took a wrongly clustered finding out of its cluster; it is verified on its own. */
-  duplicate: ['repro_queued'],
-  flaky: ['repro_queued', 'dropped', 'rejected'],
-  not_reproduced: ['repro_queued', 'dropped', 'rejected'],
-  /** No attempt got to the trigger (sign-in failed, replay broke before it): says nothing about the bug; retried. */
-  inconclusive: ['repro_queued', 'dropped', 'rejected'],
-  unconfirmed: ['repro_queued', 'dropped', 'rejected'],
-  dropped: ['repro_queued'],
-  rejected: ['repro_queued'],
-  known_limit: ['repro_queued'],
-  /** The user can override the gate and send it to repro anyway. */
-  rejected_at_gate: ['repro_queued', 'rejected'],
+  rejected: [],
+  known_limit: [],
+  /** Statuses of the path of before: a person can still reject such a finding, nothing else moves it. */
+  suspect: ['known_limit', 'rejected'],
+  repro_queued: [],
+  repro_running: [],
+  inconclusive: ['rejected'],
+  unconfirmed: ['rejected'],
+  rejected_at_gate: ['rejected'],
+  dropped: [],
+  duplicate: [],
 };
 
 export function canTransition(from: FindingStatus, to: FindingStatus): boolean {
@@ -63,35 +64,19 @@ export function canTransition(from: FindingStatus, to: FindingStatus): boolean {
 }
 
 /** What a user can do to a finding (`POST /findings/{id}/actions`). */
-export const FINDING_USER_ACTIONS = ['retry_repro', 'reject', 'mark_known_limit', 'file_issue', 'analyze_repro', 'unmerge'] as const;
+export const FINDING_USER_ACTIONS = ['reject', 'mark_known_limit', 'file_issue'] as const;
 export type FindingUserAction = (typeof FINDING_USER_ACTIONS)[number];
 
 /**
  * The statuses each user action is allowed from. One table for control's guards, the dashboard's buttons and the
- * fixture adapter. It is a subset of FINDING_TRANSITIONS: that table also holds control's own moves (an interrupted
- * repro back to the queue, issue sync), which a user must not trigger: a "retry" while the repro runs would cancel it,
- * and a filed finding becomes a known limit through its GitHub label.
+ * fixture adapter. It is a subset of FINDING_TRANSITIONS: that table also holds control's own moves (a verdict, issue
+ * sync), which a user must not trigger: a filed finding becomes a known limit through its GitHub label. Another check
+ * of a finding's lead is asked for on the lead (`POST /leads/{lead_id}/check`), not here.
  */
 export const FINDING_USER_ACTION_FROM: Record<FindingUserAction, readonly FindingStatus[]> = {
-  /** Every settled status that can go back to the queue. Not a duplicate: that is `unmerge`. */
-  retry_repro: [
-    'suspect',
-    'inconclusive',
-    'unconfirmed',
-    'flaky',
-    'not_reproduced',
-    'dropped',
-    'rejected',
-    'known_limit',
-    'rejected_at_gate',
-  ],
-  reject: ['suspect', 'repro_queued', 'reproduced', 'inconclusive', 'unconfirmed', 'flaky', 'not_reproduced', 'rejected_at_gate'],
+  reject: ['suspect', 'reproduced', 'inconclusive', 'unconfirmed', 'flaky', 'not_reproduced', 'rejected_at_gate'],
   mark_known_limit: ['suspect'],
   file_issue: ['confirmed'],
-  /** No status change: it runs the repro cause analysis again. */
-  analyze_repro: ['confirmed', 'filed'],
-  /** Only a finding merged into a cluster (it also needs `duplicate_of`). */
-  unmerge: ['duplicate'],
 };
 
 export function userActionAllowed(action: FindingUserAction, status: FindingStatus): boolean {

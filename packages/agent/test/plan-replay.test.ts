@@ -110,7 +110,6 @@ function job(p: VerifyPlanV2): JobAssignment & { plan: VerifyPlanV2 } {
     ...a,
     job: { ...a.job, kind: 'repro' as const, run_id: null, mode: null },
     app: { instance_id: APP_INSTANCE, url: null, reset: { url: null, command: 'true' } },
-    repro: null,
     plan: p,
   };
 }
@@ -166,10 +165,9 @@ describe("an attempt that cannot locate a step's target", () => {
     // The step after the one that stopped was not tried: one device action reached the app.
     expect(hands.performed).toHaveLength(1);
     expect(inputsOf(rs)).toHaveLength(1);
-    // No outcome anywhere: not on the attempt end, not as a frame of the old path, not in the job's own words.
+    // No outcome anywhere: not on the attempt end, not as a frame of its own, not in the job's own words.
     expect(end).not.toHaveProperty('outcome');
     expect(link.of('verify.attempt')).toEqual([]);
-    expect(link.of('finding.suspect')).toEqual([]);
     expect(JSON.stringify([rs, r, link.of('job.status')])).not.toMatch(/reproduc|confirmed|symptom/i);
     // The job did its work: it replayed as far as the plan could be followed, and said so.
     expect(r.status).toBe('completed');

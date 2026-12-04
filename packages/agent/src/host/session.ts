@@ -183,19 +183,12 @@ export class SessionHost {
       vision,
       cost: ctx.cost,
       steps: this.steps,
-      reporter: new SuspectReporter(ctx, link),
+      reporter: new SuspectReporter(ctx, this.inputs.reports),
       link,
       store: (shot) => this.store(shot),
       look: () => this.look(),
       screenId: () => this.observer.last?.location.screen_id ?? null,
       maskText: (text) => this.maskText(text),
-      dedupeHint: async (findingId) =>
-        (
-          await this.offlineSafe('finding.dedupe_hint', () => this.link.rpc('finding.dedupe_hint', { finding_id: findingId }), {
-            possible_duplicate: null,
-          })
-        ).possible_duplicate,
-      ...(this.inputs.reports ? { reports: this.inputs.reports } : {}),
     });
     this.steering = new Assignments(assignmentsOver(link, ctx.jobId), (e) => this.controlFailed('assignment.request', e));
     this.hands = credentialHands(hands, ctx.credentials);
@@ -226,7 +219,7 @@ export class SessionHost {
   private readonly inputs: SessionInputs;
   /** Performs an act, times the app's response, retries an act that changed nothing, and checks the outcome. */
   private readonly actPipeline: ActPipeline;
-  /** The brain's suspect reports through the gate, and the slow responses Rover raises itself. */
+  /** The brain's reports with their one question answered, and the slow responses Rover raises itself. */
   private readonly suspects: SuspectFlow;
   /** Describes and identifies screenshots, and knows the current screen. */
   private readonly observer: Observer;
@@ -614,7 +607,6 @@ export class SessionHost {
     if (r.response?.reaction === 'within_grace' && (r.response.response_ms ?? 0) > r.slowMs) {
       this.suspects.raiseSlowResponse({
         stepId: draft.id,
-        verification,
         instruction,
         screen: { key: this.screenKey(prevObs), id: prevObs?.location.screen_id ?? null, name: prevObs?.location.name ?? null },
         response: r.response,

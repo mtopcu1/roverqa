@@ -4,11 +4,10 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type JobAssignment, Step } from '@roverqa/shared';
+import { DURABLE_AGENT_MESSAGES, type JobAssignment, RECORD_AGENT_FRAMES, Step, StreamRecord } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { ControlLink } from '../src/host/link.js';
 import { brainErrorDetail, forwardsToControl, JobRunner, jobDeadline } from '../src/job.js';
-import { brainRepro } from '../src/repro/index.js';
 import { BlobUploader } from '../src/transport/blobs.js';
 import { ControlClient, type DurableControlFrame } from '../src/transport/client.js';
 import { DurableOutbox } from '../src/transport/outbox.js';
@@ -25,7 +24,8 @@ let vision: MockVision;
 beforeAll(async () => {
   vision = await new MockVision().start();
   control = await new MockControl({
-    rpc: { 'screen.identify': memoryMatcher().identify, 'finding.dedupe_hint': () => ({ possible_duplicate: null }) },
+    rpc: { 'screen.identify': memoryMatcher().identify },
+    acceptedFrames: [...DURABLE_AGENT_MESSAGES, ...RECORD_AGENT_FRAMES],
   }).start();
 });
 afterAll(async () => {
@@ -47,7 +47,7 @@ describe('job deadline', () => {
 });
 
 describe('job runner against a mock control', () => {
-  it('runs a job and reports session, observations, steps, finding, usage and status', async () => {
+  it('runs a job and reports session, observations, steps, the report record, usage and status', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-'));
     const outbox = new DurableOutbox(path.join(dir, 'outbox'));
     const blobs = new BlobUploader(dir, control.url, control.token);
@@ -82,12 +82,17 @@ describe('job runner against a mock control', () => {
     await client.connect();
     control.assignJob(assignment(vision.url, { mission: 'Open the first task' }));
     // The Claude token arrives from control in memory with the job (JobAssignment.secrets).
-    const a: JobAssignment = { ...(await assigned), secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: 'tok-from-control-1234' }] };
+    const a: JobAssignment = {
+      ...(await assigned),
+      app: { instance_id: 'inst_test0001', url: null, reset: { url: null, command: null } },
+      secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: 'tok-from-control-1234' }],
+    };
 
     const plan = [
       { tools: [{ name: 'look' }, { name: 'act', args: { instruction: 'open the first task' } }], text: 'Opened it.' },
       {
         tools: [
+          { name: 'scroll', args: { direction: 'down' } },
           {
             name: 'report_suspect',
             args: {
@@ -119,7 +124,7 @@ describe('job runner against a mock control', () => {
     });
     const envBefore = process.env.CLAUDE_CODE_OAUTH_TOKEN;
     const r = await runner.run();
-    expect(r).toMatchObject({ status: 'completed', sessions: 1, steps: 2, detail: 'completed: Opened the first task.' });
+    expect(r).toMatchObject({ status: 'completed', sessions: 1, steps: 3, detail: 'completed: Opened the first task.' });
     // Set for the claude child only: not in the agent's own env.
     const calls = readFileSync(path.join(dir, 'invocations.jsonl'), 'utf8')
       .trim()
@@ -135,12 +140,20 @@ describe('job runner against a mock control', () => {
     const types = [...control.stored.values()].map((f) => f.type);
     expect(types[0]).toBe('job.accepted');
     expect(types).toEqual(
-      expect.arrayContaining(['session.started', 'observation', 'step', 'finding.suspect', 'usage', 'account_limits', 'session.ended']),
+      expect.arrayContaining(['session.started', 'observation', 'step', 'stream.record', 'usage', 'account_limits', 'session.ended']),
     );
+    // The brain's report left the agent as one report record on the session's stream, and as nothing else.
+    const reports = control.durable('stream.record').flatMap((f) => {
+      const r = StreamRecord.parse((f.payload as { record: unknown }).record);
+      return r.type === 'report' ? [r.report] : [];
+    });
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ said: { what: 'y', expected: 'x' } });
     const steps = control.durable('step').map((f) => Step.parse(f.payload.step));
     expect(steps.map((s) => [s.seq, s.tool])).toEqual([
       [1, 'look'],
       [2, 'act'],
+      [3, 'scroll'],
     ]);
     expect(steps[1]!.brain_thought).toBe('I will call act.');
     for (const s of steps) expect(control.blobs.has(s.screenshot_after.sha256)).toBe(true);
@@ -316,7 +329,7 @@ describe('job runner against a mock control', () => {
       sendDurable: (type, payload) => {
         sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
       },
-      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : {}) as never,
       putBlob: async () => {},
     };
     const a = assignment(vision.url, { minutes: 5 });
@@ -365,7 +378,7 @@ describe('job runner against a mock control', () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'job-brain-stops-'));
     const link: ControlLink = {
       sendDurable: () => {},
-      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : {}) as never,
       putBlob: async () => {},
     };
     // One part with a step, then parts that exit 1 with no output until the runner gives up.
@@ -396,7 +409,7 @@ describe('job runner against a mock control', () => {
       sendDurable: (type, payload) => {
         sent.push({ type, payload: payload as { status?: string; detail?: string | null } });
       },
-      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : {}) as never,
       putBlob: async () => {},
     };
     const plan = [{ tools: [{ name: 'look' }] }, { resultError: 'Claude AI usage limit reached|1796097600' }];
@@ -431,7 +444,7 @@ describe('job runner against a mock control', () => {
       sendDurable: (type, payload) => {
         sent.push({ type, payload });
       },
-      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : {}) as never,
       putBlob: async () => {},
     };
     // Two assistant messages (look, act), then the part hangs: no result line, like a part killed at the deadline.
@@ -499,7 +512,7 @@ describe('job stop with a browser that never closes', () => {
       sendDurable: (type, payload) => {
         sent.push({ type, payload: payload as { status?: string } });
       },
-      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : {}) as never,
       putBlob: async () => {},
     };
     class StuckHands extends FakeHands {
@@ -593,52 +606,11 @@ describe('brainErrorDetail', () => {
   });
 });
 
-describe('brain-guided repro attempt', () => {
-  const plan = { title: 'Bug', reported_steps: 'open the first task', expected: 'x', actual: 'y' } as never;
-
-  async function attempt(outcome: 'completed' | 'gave_up' | 'blocked') {
-    const dir = mkdtempSync(path.join(tmpdir(), `brain-repro-${outcome}-`));
-    const link: ControlLink = {
-      sendDurable: () => {},
-      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
-      putBlob: async () => {},
-    };
-    const steps = [{ tools: [{ name: 'done', args: { outcome, summary: `brain says ${outcome}` } }] }];
-    const a = assignment(vision.url, { minutes: 5 });
-    const hands = new FakeHands(SCREENS.list, []);
-    const brain = brainRepro(
-      {
-        assignment: a,
-        link,
-        agentId: 'agt_mock0004',
-        platform: 'linux-container',
-        appUrl: 'http://127.0.0.1:1/',
-        claudeBin: FAKE_CLAUDE,
-        mcpCommand: { command: 'unused', args: [] },
-        makeHands: async () => hands,
-        vision: new VisionClient(a.vision.insight),
-        env: { ...process.env, FAKE_CLAUDE_DIR: dir, FAKE_CLAUDE_PLAN: JSON.stringify(steps) },
-      },
-      () => false,
-    );
-    return brain.run(hands, plan);
-  }
-
-  it('counts only a brain that says it reached the trigger', async () => {
-    expect((await attempt('completed')).ok).toBe(true);
-  });
-
-  it('a brain that gave up or was blocked never reached the symptom: its screen is not judged', async () => {
-    expect((await attempt('gave_up')).ok).toBe(false);
-    expect((await attempt('blocked')).ok).toBe(false);
-  });
-});
-
 describe('job secrets after a hard stop', () => {
   it('a job keeps its own secret values when an earlier job lets go of its secrets late', async () => {
     const link: ControlLink = {
       sendDurable: () => {},
-      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : { possible_duplicate: null }) as never,
+      rpc: async (m) => (m === 'screen.identify' ? memoryMatcher().identify({} as never) : {}) as never,
       putBlob: async () => {},
     };
     const deps = (a: JobAssignment, dir: string, plan: unknown[]) => ({
@@ -657,21 +629,18 @@ describe('job secrets after a hard stop', () => {
       secrets: [{ ref: 'secret:CLAUDE_CODE_OAUTH_TOKEN', value: token }],
     });
 
-    // Job A: a repro job's brain attempt whose claude hangs (a stuck brain call), still running when job C starts.
+    // Job A: a job whose claude hangs (a stuck brain call), still running when job C starts.
     const dirA = mkdtempSync(path.join(tmpdir(), 'secrets-a-'));
     const handsA = new FakeHands(SCREENS.list, []);
-    let innerA: JobRunner | null = null;
-    const attemptA = brainRepro(
-      { ...deps(withToken('tok-job-A'), dirA, [{ hang: true }]), makeHands: async () => handsA },
-      () => false,
-      (r) => {
-        innerA = r;
-        return () => {};
-      },
-    ).run(handsA, { title: 'Bug', reported_steps: 's', expected: 'x', actual: 'y' } as never);
+    const jobA = new JobRunner({
+      ...deps(withToken('tok-job-A'), dirA, [{ hang: true }]),
+      makeHands: async () => handsA,
+      resetApp: async () => {},
+    });
+    const runA = jobA.run();
     await waitUntil(() => existsSync(path.join(dirA, 'invocations.jsonl')));
 
-    // Job C starts; its browser opens only after job A's hung attempt has finally let go.
+    // Job C starts; its browser opens only after job A's hung brain has finally let go.
     const dirC = mkdtempSync(path.join(tmpdir(), 'secrets-c-'));
     let openBrowser = () => {};
     const browserOpen = new Promise<void>((r) => {
@@ -690,8 +659,8 @@ describe('job secrets after a hard stop', () => {
     });
     const runC = jobC.run();
     await waitUntil(() => asked);
-    innerA!.stop(50);
-    await attemptA;
+    jobA.stop(50);
+    await runA;
     openBrowser();
     expect((await runC).status).toBe('completed');
 

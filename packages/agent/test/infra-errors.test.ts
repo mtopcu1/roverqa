@@ -8,12 +8,11 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { InfraError, ReproAttempt } from '@roverqa/shared';
+import type { InfraError } from '@roverqa/shared';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { guardOpenAIClient, newVisionStats } from '../src/hands/vision-guard.js';
 import type { ControlLink } from '../src/host/link.js';
 import { JobRunner } from '../src/job.js';
-import { refusedAttempt } from '../src/repro/runner.js';
 import { type VisionCaller, VisionClient } from '../src/vision/client.js';
 import { InfraFailure, infraFromThrown, infraOf, kindOfHttp, providerMessage } from '../src/vision/infra.js';
 import { VISION_OUTAGE_LIMIT, VisionOutageGuard } from '../src/vision/outage.js';
@@ -213,28 +212,6 @@ describe("watching the browser's model calls", () => {
   });
 });
 
-describe('attempt outcomes', () => {
-  const repro = {
-    id: 'rep_0001',
-    job_id: 'job_0001',
-    started_at: AT,
-    ended_at: AT,
-    outcome: 'path_failed',
-    failed_at_step: 0,
-    vision_check: null,
-  } as ReproAttempt;
-
-  it('a repro attempt that broke on a refusal is infra_error, never a broken path', () => {
-    expect(refusedAttempt(repro, refusal('budget', 402))).toMatchObject({ outcome: 'infra_error', infra_error: { kind: 'budget' } });
-    expect(refusedAttempt(repro, null)).toBe(repro);
-  });
-
-  it('a repro verdict stands, whatever refused later', () => {
-    const done = { ...repro, outcome: 'reproduced' } as ReproAttempt;
-    expect(refusedAttempt(done, refusal('server', 503))).toBe(done);
-  });
-});
-
 describe('a mission whose vision service refuses', () => {
   let dir: string;
   beforeAll(() => {
@@ -248,12 +225,7 @@ describe('a mission whose vision service refuses', () => {
       sendDurable: (type, payload) => {
         sent.push({ type, payload: payload as Record<string, unknown> });
       },
-      rpc: (async (m: string, p: unknown) =>
-        m === 'screen.identify'
-          ? matcher.identify(p)
-          : m === 'finding.dedupe_hint'
-            ? { possible_duplicate: null }
-            : {}) as ControlLink['rpc'],
+      rpc: (async (m: string, p: unknown) => (m === 'screen.identify' ? matcher.identify(p) : {})) as ControlLink['rpc'],
       putBlob: async () => {},
     };
     const budget = refusal('budget', 402);

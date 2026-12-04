@@ -16,22 +16,19 @@
 // RPC: request/response for memory queries the MCP tools need live (identify, recall, route, claims). Not durable:
 // when offline, the agent degrades (e.g. identification is deferred; control matches on upload).
 import { z } from 'zod';
-import { ImageRef, id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp } from './common.js';
+import { id, LogLevel, named, RejectCode, SecretRef, Sha256, Timestamp } from './common.js';
 import { BrainConfig, Persona, Timeouts, VisionCostPolicy, VisionEndpoint } from './config.js';
 import { StreamRecord } from './engine/records.js';
 import { VerifyPlanV2 } from './engine/results.js';
 import { frameEnvelope } from './envelope.js';
 import { MCP_TOOLS, SessionBriefing } from './mcp.js';
 import { AppHealth } from './model/app-health.js';
-import { EvidenceItem, FindingKind, FindingTiming, ReproAttempt, ReproStep, Severity, SuspectGate, SymptomKind } from './model/findings.js';
 import { InfraError } from './model/infra.js';
 import { JobOutcome } from './model/job-outcome.js';
 import { ScreenObservation } from './model/map.js';
 import { AgentSession, Job, JobStatus, Step } from './model/runs.js';
 import { Assignment, AssignmentResult, ElementOutcome, RouteEdgeBroken } from './model/steering.js';
 import { AccountLimitSample, UsageRecord } from './model/usage.js';
-import { ReproProgress } from './pipeline.js';
-import { ReproAnalysisRequest, ReproAnalysisResult } from './repro-analysis.js';
 
 export const PROTOCOL_VERSION = 1;
 export const SUPPORTED_PROTOCOL_VERSIONS = [1] as const;
@@ -126,10 +123,6 @@ export const RPC_METHODS = {
     params: z.object({ claim_id: id('claim') }),
     result: MCP_TOOLS.release_claim.output,
   },
-  'finding.dedupe_hint': {
-    params: z.object({ finding_id: id('finding') }),
-    result: z.object({ possible_duplicate: z.object({ finding_id: id('finding'), title: z.string() }).nullable() }),
-  },
   /** Which of these blobs control doesn't have yet (upload only those). */
   'blob.missing': {
     params: z.object({ sha256: z.array(Sha256).max(500) }),
@@ -155,37 +148,6 @@ export type RpcError = z.infer<typeof RpcError>;
 
 export const AgentStatus = named('AgentStatus', z.enum(['idle', 'starting', 'busy', 'paused', 'stopping', 'updating']));
 export type AgentStatus = z.infer<typeof AgentStatus>;
-
-/** A suspect as the agent reports it. Agent-generated id; control dedupes and runs the findings flow. */
-export const SuspectReport = named(
-  'SuspectReport',
-  z.object({
-    finding_id: id('finding'),
-    project_id: id('project'),
-    job_id: id('job'),
-    session_id: id('session'),
-    step_id: id('step'),
-    screen_id: id('screen').nullable(),
-    /** Missing = `bug`. Timing kinds are raised from measurements (docs/findings.md#slow-response-and-no-reaction). */
-    kind: FindingKind.optional(),
-    title: z.string().min(1),
-    severity: Severity,
-    /** Timing kinds: what was acted on and the measured response. */
-    timing: FindingTiming.nullable().optional(),
-    expected: z.string(),
-    actual: z.string(),
-    reported_steps: z.string(),
-    /** Yes/no question for the repro vision check. */
-    symptom_check: z.string(),
-    /** static (one frame) or change (before vs after the trigger). Missing = static. */
-    symptom_kind: SymptomKind.optional(),
-    evidence: z.array(EvidenceItem).min(1),
-    reported_at: Timestamp,
-    /** What the agent verified before reporting (spec §22). Missing or failed → control stores rejected_at_gate. */
-    gate: SuspectGate.nullable().optional(),
-  }),
-);
-export type SuspectReport = z.infer<typeof SuspectReport>;
 
 export const HelloMessage = message(
   'hello',
@@ -259,14 +221,8 @@ export const AgentMessage = named(
     /** Observations are sent before the step that references them. */
     durableMessage('observation', z.object({ observation: ScreenObservation })),
     durableMessage('step', z.object({ step: Step })),
-    durableMessage('finding.suspect', z.object({ suspect: SuspectReport })),
     durableMessage('element.outcome', z.object({ outcome: ElementOutcome })),
     durableMessage('route.edge_broken', z.object({ edge: RouteEdgeBroken })),
-    durableMessage('repro.result', z.object({ finding_id: id('finding'), attempt: ReproAttempt })),
-    /** Answer to a repro-analysis job (JobAssignment.repro_analysis): the brain's candidates, best first. */
-    durableMessage('repro.analysis', ReproAnalysisResult),
-    /** Where a repro job is (attempt, step, phase), for the live follow-along. Not durable: the next one replaces it. */
-    message('repro.progress', ReproProgress),
     /**
      * The records (docs/reference/engine-contract.md#routes). Each is sent only to a
      * control that lists it in `welcome.accepted_frames`.
@@ -294,7 +250,7 @@ export type AgentMessage = z.infer<typeof AgentMessage>;
 
 /**
  * The app a job drives and how to reset it. The agent resets it before every session's first step (discovery and
- * mission) and before every repro attempt; a configured reset that fails stops the job instead of running on a
+ * mission) and before every replay attempt; a configured reset that fails stops the job instead of running on a
  * dirty app.
  */
 export const AppAssignment = named(
@@ -326,7 +282,7 @@ export const JobAssignment = named(
     briefing: SessionBriefing,
     /**
      * The app this job uses (its exclusive instance) and its reset. Missing (older control): the agent's own app URL,
-     * no reset at session start; repro jobs use `repro.reset`.
+     * no reset at session start.
      */
     app: AppAssignment.nullable().optional(),
     /** Values for the {{cred:name}} references this job may use. Kept in memory only, never logged. */
@@ -350,69 +306,6 @@ export const JobAssignment = named(
       data_seed: z.string().nullable(),
       build_id: z.string().nullable(),
     }),
-    /** Repro jobs only. */
-    repro: z
-      .object({
-        finding_id: id('finding'),
-        path: z.array(ReproStep).min(1),
-        symptom_check: z.string(),
-        /**
-         * change: ask `symptom_check` about the before image (right after the step marked `capture_before`, else
-         * right before the trigger) and the final screen together. Missing = static.
-         */
-        symptom_kind: SymptomKind.optional(),
-        /** Crop the check to this region when known (vision cost rule 3). */
-        crop_hint: ImageRef.shape.crop_of.unwrap().nullable(),
-        /** Attempts in this job, each on a fresh app (reset in between). */
-        attempts: z.number().int().positive().default(3),
-        /** How to get a fresh app between attempts (from the project's target config). `app.reset` wins when set. */
-        reset: z.object({ url: z.url().nullable(), command: z.string().nullable() }).default({ url: null, command: null }),
-        /** For the brain-guided fallback when deterministic replay breaks. */
-        title: z.string().default(''),
-        expected: z.string().default(''),
-        actual: z.string().default(''),
-        reported_steps: z.string().default(''),
-        /**
-         * `confirm`: the confirmation repro of a suspect. `shorten`: a candidate path of the repro cause analysis;
-         * no brain-guided fallback (it would reproduce from the reported steps and prove nothing about the path).
-         */
-        purpose: z.enum(['confirm', 'shorten']).default('confirm'),
-        /** shorten: the hypothesis-log entry this job replays. */
-        hypothesis_id: id('hypothesis').nullable().default(null),
-        /**
-         * The project's sign-in / setup: the reporting session's recorded preamble (sign-in with its credentials). The
-         * agent performs it after every reset before AI-located steps or a brain-guided attempt start from that fresh
-         * app, so a fallback never starts logged out. [] when the session needed none.
-         */
-        setup: z.array(ReproStep).optional(),
-        /**
-         * Measure the trigger's response on the fresh app: pixel checks every `check_ms` for up to `grace_ms` after
-         * the trigger's actions, instead of a fixed settle. `slow_response`: an attempt reproduces when the first
-         * change comes at or after `slow_response_ms` (or never); `no_reaction`: when nothing changes within
-         * `grace_ms`; `first_click`: when the first click changed nothing within `grace_ms` and the element is
-         * unchanged, click the same element (located again) once more and measure that too; reproduces when the first
-         * click changed nothing and the second produced the expected result. "No change" counts only with proof of
-         * the target (`ReproResponse.proof`); a reproduction measured while the host load is above `max_host_load`
-         * is inconclusive ("host busy"). null or missing = the usual settle and symptom question.
-         */
-        response_check: z
-          .object({
-            kind: z.enum(['slow_response', 'no_reaction', 'first_click']),
-            grace_ms: z.number().int().nonnegative(),
-            check_ms: z.number().int().positive(),
-            slow_response_ms: z.number().int().positive(),
-            /** Highest host load (1-minute load average per CPU) a reproduction may be measured at. Missing = no limit. */
-            max_host_load: z.number().positive().optional(),
-          })
-          .nullable()
-          .optional(),
-      })
-      .nullable(),
-    /**
-     * Repro-analysis jobs only (kind `repro`, `repro` null): ask the brain once, without tools, and answer with a
-     * `repro.analysis` message. Missing on other jobs.
-     */
-    repro_analysis: ReproAnalysisRequest.nullable().optional(),
     /**
      * Replay jobs of a lead only: the plan to run. The agent answers with the records of the attempt
      * (`stream.record`, the last one an attempt end). Missing on other jobs.
@@ -497,11 +390,8 @@ export const DURABLE_AGENT_MESSAGES = [
   'session.ended',
   'observation',
   'step',
-  'finding.suspect',
   'element.outcome',
   'route.edge_broken',
-  'repro.result',
-  'repro.analysis',
   'usage',
   'account_limits',
 ] as const satisfies readonly AgentMessageType[];

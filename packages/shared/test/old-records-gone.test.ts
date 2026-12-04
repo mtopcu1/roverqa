@@ -21,7 +21,6 @@ import {
   parseStrict,
   RECORD_AGENT_FRAMES,
   SUPPORTED_ENGINE_CONTRACT_VERSIONS,
-  SuspectReport,
 } from '../src/index.js';
 
 const exported = Object.keys(shared);
@@ -198,10 +197,9 @@ describe('the agent protocol has lost the frames of the old path', () => {
     expect([...OPTIONAL_AGENT_FRAMES]).toEqual([...RECORD_AGENT_FRAMES]);
   });
 
-  it('a job carries no replay assignment of version 1, and a suspect no lead made up for it', () => {
+  it('a job carries no replay assignment of version 1', () => {
     expect(Object.keys(JobAssignment.shape)).not.toContain('verify');
     expect(Object.keys(JobAssignment.shape)).toContain('plan');
-    expect(Object.keys(SuspectReport.shape)).not.toContain('lead');
   });
 
   it('the protocol file names no record of the old path', () => {

@@ -14,7 +14,6 @@ import {
   parseStrict,
   SecretRef,
   Settings,
-  SuspectReport,
   VisionEndpoint,
 } from '../src/index.js';
 
@@ -96,8 +95,8 @@ describe('config', () => {
     expect(v.thinking).toBe('disabled');
   });
 
-  it('finding lifecycle reaches filed only through a vision-verified confirmation', () => {
-    const path: FindingStatus[] = ['suspect', 'repro_queued', 'repro_running', 'reproduced', 'confirmed', 'filed'];
+  it('finding lifecycle reaches filed only through a reproduced lead that was confirmed', () => {
+    const path: FindingStatus[] = ['reproduced', 'confirmed', 'filed', 'finished'];
     for (let i = 0; i < path.length - 1; i++) expect(canTransition(path[i] as FindingStatus, path[i + 1] as FindingStatus)).toBe(true);
     const into = (s: FindingStatus) =>
       (Object.keys(FINDING_TRANSITIONS) as FindingStatus[]).filter((f) => FINDING_TRANSITIONS[f].includes(s));
@@ -105,47 +104,36 @@ describe('config', () => {
     expect(into('confirmed')).toEqual(['reproduced']);
   });
 
-  it('every status has a transition entry; gate rejections and repro verdicts are side exits', () => {
+  it('every status has a transition entry; the verdicts move among themselves, the statuses of before only to rejected', () => {
     for (const s of FINDING_STATUSES) expect(FINDING_TRANSITIONS[s], s).toBeDefined();
-    expect(FINDING_TRANSITIONS.repro_running).toEqual(expect.arrayContaining(['reproduced', 'flaky', 'not_reproduced']));
-    expect(canTransition('rejected_at_gate', 'repro_queued')).toBe(true);
-    expect(canTransition('rejected_at_gate', 'confirmed')).toBe(false);
+    for (const v of ['reproduced', 'flaky', 'not_reproduced'] as const)
+      expect(FINDING_TRANSITIONS[v]).toEqual(expect.arrayContaining(['reproduced', 'flaky', 'not_reproduced'].filter((x) => x !== v)));
     expect(canTransition('flaky', 'confirmed')).toBe(false);
-    expect(canTransition('suspect', 'duplicate')).toBe(true);
+    // Nothing enters the statuses of the path of before, and nothing but a person's rejection leaves them.
+    for (const s of [
+      'suspect',
+      'repro_queued',
+      'repro_running',
+      'inconclusive',
+      'unconfirmed',
+      'rejected_at_gate',
+      'dropped',
+      'duplicate',
+    ] as const) {
+      expect(into(s), s).toEqual([]);
+      expect(
+        FINDING_TRANSITIONS[s].filter((t) => t !== 'rejected' && t !== 'known_limit'),
+        s,
+      ).toEqual([]);
+    }
+    function into(s: FindingStatus) {
+      return (Object.keys(FINDING_TRANSITIONS) as FindingStatus[]).filter((f) => FINDING_TRANSITIONS[f].includes(s));
+    }
   });
 
   it('findings defaults: 3 repro attempts, 2 to confirm; issues labelled rover', () => {
     const p = FindingsPolicy.parse({});
     expect([p.repro_attempts, p.repro_confirm_min]).toEqual([3, 2]);
     expect(GitHubTarget.parse({ repo: 'o/r' }).labels).toEqual(['rover']);
-  });
-
-  it('a suspect report may carry the gate (act verification + symptom check), and older agents may omit it', () => {
-    const base = {
-      finding_id: 'fnd_test01',
-      project_id: 'prj_test01',
-      job_id: 'job_test01',
-      session_id: 'ses_test01',
-      step_id: 'stp_test01',
-      screen_id: null,
-      title: 't',
-      severity: 'S3',
-      expected: 'e',
-      actual: 'a',
-      reported_steps: 's',
-      symptom_check: 'q?',
-      evidence: [{ kind: 'step', step_id: 'stp_test01', caption: 'c' }],
-      reported_at: '2026-11-24T10:00:00.000Z',
-    };
-    expect(SuspectReport.parse(base).gate).toBeUndefined();
-    const image = { sha256: 'a'.repeat(64), mime: 'image/png', width: 10, height: 10, masked: false };
-    const gated = SuspectReport.parse({
-      ...base,
-      gate: {
-        act: { step_id: 'stp_test01', verification: { outcome: 'local', verified: true, method: 'pixel', retried: false, note: null } },
-        symptom: { question: 'q?', answer: 'yes', explanation: 'seen', image },
-      },
-    });
-    expect(gated.gate?.symptom?.answer).toBe('yes');
   });
 });

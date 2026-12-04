@@ -1,5 +1,5 @@
 // The one builder for the usage records the agent sends: ids, time, duration and cost rounding live here, so every
-// producer (a session's vision calls, a repro's checks, the brain, a repro analysis) passes only what differs.
+// producer (a session's vision calls, the brain, a replay's checks) passes only what differs.
 import type { JobAssignment, UsageRecord } from '@roverqa/shared';
 import { newId, nowIso } from './ids.js';
 

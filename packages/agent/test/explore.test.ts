@@ -1,24 +1,14 @@
 // The exploration loop in the session host (spec §21, §22) with fake hands and a mocked vision endpoint:
 // act-outcome check + deep-locate retry, multi-goal rejection, classification reports, hover pre-check,
 // the assignment in the act's answer, skip_target, checklist.
-import {
-  Assignment,
-  type AssignmentResult,
-  ElementOutcome,
-  known,
-  MCP_TOOLS,
-  newRecordId,
-  Step,
-  type SubStep,
-  type SuspectReport,
-} from '@roverqa/shared';
+import { Assignment, type AssignmentResult, ElementOutcome, known, MCP_TOOLS, newRecordId, Step, type SubStep } from '@roverqa/shared';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { verifyAct } from '../src/explore/verify.js';
 import { SessionHost } from '../src/host/session.js';
 import { solidPng } from '../src/image/png.js';
 import { renderToolOutput } from '../src/mcp/render.js';
 import { VisionClient } from '../src/vision/client.js';
-import { FakeHands, FakeLink, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
+import { FakeHands, FakeLink, reportsOf, SCREENS, sessionContext, visionEndpoint } from './helpers/fixtures.js';
 import { memoryMatcher } from './helpers/mock-control.js';
 import { areaName, CANNED_DESCRIPTION, MockVision, type VisionRequest } from './helpers/mock-vision.js';
 
@@ -61,7 +51,7 @@ function make(
   const hands = new FakeHands(start, script);
   const link = new FakeLink({ 'screen.identify': memoryMatcher().identify, ...rpcs });
   const host = new SessionHost(
-    sessionContext({ mode: 'discovery' }),
+    sessionContext({ mode: 'discovery', appInstance: 'inst_test0001' }),
     hands,
     new VisionClient(visionEndpoint(vision.url)),
     link,
@@ -94,7 +84,7 @@ describe('act-outcome check (spec §22)', () => {
       instruction: 'click the Archive button',
       screenName: expect.any(String),
     });
-    expect(link.of('finding.suspect')).toHaveLength(0);
+    expect(reportsOf(link)).toHaveLength(0);
     // A high-confidence element that did nothing is a dead-control CANDIDATE for the findings checks.
     expect(outcomes(link).at(-1)).toMatchObject({ probe: 'act', outcome: 'dead_control_candidate', element: { label: 'Archive' } });
   });
@@ -173,10 +163,8 @@ describe('act-outcome check (spec §22)', () => {
       symptom_kind: 'static',
     });
     expect(asked).toBe(1);
-    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(suspect.gate?.symptom?.answer).toBe('yes');
-    expect(suspect.gate?.symptom?.image.sha256).toBe(v.after.ref.sha256);
-    expect(suspect.gate?.act?.verification.first_try_substeps).toBe(1);
+    const [report] = reportsOf(link);
+    expect(report!.measurements.map((m) => [m.answer.known && m.answer.value, m.frames])).toEqual([['yes', [v.after.ref.sha256]]]);
   });
 
   it('default: one question on the full screenshot, sent whatever the answer, and its check is counted', async () => {
@@ -201,10 +189,9 @@ describe('act-outcome check (spec §22)', () => {
       symptom_kind: 'static',
     });
     expect(asked).toBe(1);
-    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(suspect.gate?.symptom?.answer).toBe('no');
-    expect(suspect.gate?.symptom?.image.crop_of).toBeUndefined();
-    expect(suspect.gate?.symptom?.before_image).toBeUndefined();
+    const [report] = reportsOf(link);
+    // One question of the full screen, answered no: no crop, no earlier frame.
+    expect(report!.measurements.map((m) => [m.answer.known && m.answer.value, m.frames.length])).toEqual([['no', 1]]);
     expect(host.pendingCounterSnapshot).toMatchObject({ check_calls: 1 });
     expect(host.pendingCounterSnapshot.check_crops).toBeUndefined();
     expect(host.pendingCounterSnapshot.check_input_tokens).toBeGreaterThan(0);
@@ -232,9 +219,9 @@ describe('act-outcome check (spec §22)', () => {
       symptom_kind: 'static',
     });
     expect(asked).toBe(2);
-    const { suspect } = (link.of('finding.suspect') as { suspect: SuspectReport }[])[0]!;
-    expect(suspect.gate?.symptom?.answer).toBe('yes');
-    expect(suspect.gate?.symptom?.image.sha256).toBe(v.after.ref.sha256);
+    const [report] = reportsOf(link);
+    expect(report!.measurements.at(-1)).toMatchObject({ answer: { known: true, value: 'yes' } });
+    expect(report!.measurements.at(-1)!.frames).toContain(v.after.ref.sha256);
     expect(host.pendingCounterSnapshot).toMatchObject({ check_calls: 2, check_crops: 1, check_crop_fallbacks: 1 });
   });
 

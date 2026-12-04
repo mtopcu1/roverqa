@@ -1,5 +1,5 @@
 // What the session host needs from control. The real one wraps ControlClient + BlobUploader; tests use a fake.
-import type { Assignment, ReproProgress, RpcMethod, RpcParams, RpcResult } from '@roverqa/shared';
+import type { Assignment, RpcMethod, RpcParams, RpcResult } from '@roverqa/shared';
 import type { DurableType, PayloadOf } from '../transport/outbox.js';
 
 export interface ControlLink {
@@ -14,13 +14,11 @@ export interface ControlLink {
   nextAssignment?(jobId: string): Promise<Assignment | null>;
   /** A line for control's log (not durable: dropped while offline). Optional so test links can leave it out. */
   sendLog?(level: 'info' | 'warn' | 'error', message: string, jobId: string | null): void;
-  /** Live repro progress (not durable: dropped while offline, replaced by the next). Optional like `sendLog`. */
-  sendProgress?(progress: ReproProgress): void;
 }
 
 /**
  * A job's link that can be shut: once the job has sent its terminal status, whatever a run that was left behind (a
- * hung repro that returns late) still sends is dropped and logged, and its control calls fail. Control never sees a
+ * hung replay that returns late) still sends is dropped and logged, and its control calls fail. Control never sees a
  * second terminal status or a late result for a job that already ended.
  */
 export function fencedLink(link: ControlLink, log: (msg: string) => void): { link: ControlLink; shut: () => void } {
@@ -38,13 +36,6 @@ export function fencedLink(link: ControlLink, log: (msg: string) => void): { lin
       ? { nextAssignment: (jobId: string) => (open ? (link.nextAssignment?.(jobId) ?? Promise.resolve(null)) : Promise.resolve(null)) }
       : {}),
     ...(link.sendLog ? { sendLog: link.sendLog.bind(link) } : {}),
-    ...(link.sendProgress
-      ? {
-          sendProgress: (p: ReproProgress) => {
-            if (open) link.sendProgress?.(p);
-          },
-        }
-      : {}),
   };
   return {
     link: fenced,

@@ -1,24 +1,18 @@
-// Contract of the repro cause analysis (docs/findings.md#shortest-repro-path): schemas, protocol, run metrics and the
-// fixture findings (one per layer) the dashboard builds against.
+// Contract of the repro cause analysis as stored on findings of before (docs/findings.md#shortest-repro-path): schemas,
+// run metrics and the fixture findings (one per layer) the dashboard builds against. Nothing writes one any more.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
-  AgentMessage,
-  DURABLE_AGENT_MESSAGES,
   directPath,
   Finding,
   FindingsPolicy,
   fullPath,
   fullPathAppendix,
-  JobAssignment,
   REPRO_LAYER_UI,
   REPRO_LAYERS,
   REPRO_STATE_UI,
   type ReproAnalysis,
-  ReproAnalysisRequest,
-  type ReproCandidate,
-  type ReproHypothesis,
   type ReproLogEntry,
   RunMetrics,
   reproLayerMetrics,
@@ -174,7 +168,7 @@ describe('repro cause analysis: findings without an analysis (backfill)', () => 
   });
 });
 
-describe('repro cause analysis: protocol and settings', () => {
+describe('repro cause analysis: settings', () => {
   it('the policy is on by default: 2 candidates, 3 hypotheses, layer 3 on', () => {
     expect(FindingsPolicy.parse({}).repro_layers).toEqual({ enabled: true, max_candidates: 2, max_hypotheses: 3, inferred: true });
   });
@@ -191,71 +185,6 @@ describe('repro cause analysis: protocol and settings', () => {
       scroll: null,
     });
     expect(SetupAction.safeParse({ kind: 'wait', instruction: 'wait', wait_ms: 600_001 }).success).toBe(false);
-  });
-
-  it('repro.analysis is a durable agent message', () => {
-    expect(DURABLE_AGENT_MESSAGES).toContain('repro.analysis');
-    const m = AgentMessage.parse({
-      v: 1,
-      id: 'm1',
-      ts,
-      seq: 7,
-      type: 'repro.analysis',
-      payload: {
-        finding_id: 'fnd_abc1',
-        job_id: 'job_abc1',
-        layer: 'inferred',
-        candidates: [
-          {
-            summary: 'needs a minute idle',
-            setup: [{ before_step_id: null, action: { kind: 'wait', instruction: 'Wait 60 s', wait_ms: 60_000 } }],
-          },
-        ],
-        error: null,
-      },
-    });
-    expect(m.type === 'repro.analysis' && m.payload.candidates[0]!.causes).toEqual([]);
-  });
-
-  it('repro plans default to the confirmation purpose; analysis requests validate', () => {
-    const repro = JobAssignment.shape.repro.unwrap().parse({
-      finding_id: 'fnd_abc1',
-      path: [{ instruction: 'click Save', transition_id: null, expected_screen_id: null, trigger: true }],
-      symptom_check: 'Is there an error?',
-      crop_hint: null,
-    });
-    expect(repro).toMatchObject({ purpose: 'confirm', hypothesis_id: null });
-    const req = ReproAnalysisRequest.parse({
-      finding_id: 'fnd_abc1',
-      layer: 'recorded',
-      finding: { title: 't', severity: 'S3', expected: 'e', actual: 'a', symptom_check: 'q', reported_steps: 's' },
-      steps: [
-        {
-          n: 1,
-          step_id: 'stp_abc1',
-          tool: 'act',
-          instruction: 'click Save',
-          thought: null,
-          replayable: true,
-          trigger: true,
-          started_at: ts,
-          gap_ms: null,
-          duration_ms: 900,
-          wait_before_ms: 0,
-          actions: [{ type: 'Tap', target: 'the Save button', text: null, key: null, scroll: null, offset_ms: 120, duration_ms: 80 }],
-          screen_before: { id: null, name: null },
-          screen_after: { id: null, name: null },
-          before: null,
-          after: null,
-          scroll_after: null,
-          outcome: 'local',
-          result: { status: 'ok', summary: null },
-        },
-      ],
-      environment: { viewport: { width: 1280, height: 720 }, locale: 'en-US', timezone: 'UTC', app_clock: null },
-      max: 2,
-    });
-    expect(req.tried).toEqual([]);
   });
 });
 
@@ -281,9 +210,7 @@ describe('direct path, full path and the appendix', () => {
 });
 
 describe('repro schemas', () => {
-  it('the stored analysis, the brain candidate and the log export share one shape for causes, setup and metrics', () => {
+  it('the stored analysis and the log export share one shape for metrics', () => {
     expectTypeOf<ReproLogEntry['metrics']>().toEqualTypeOf<ReproAnalysis['metrics']>();
-    expectTypeOf<ReproCandidate['causes']>().toEqualTypeOf<ReproHypothesis['causes']>();
-    expectTypeOf<ReproCandidate['setup']>().toEqualTypeOf<ReproHypothesis['setup']>();
   });
 });

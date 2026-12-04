@@ -48,7 +48,6 @@ beforeAll(async () => {
     'memory.find_screen': () => ({ matches: [] }),
     'claim.acquire': () => ({ claim_id: 'clm_test0001', granted: true, held_by_other: false, expires_at: '2026-11-24T10:10:00.000Z' }),
     'claim.release': () => ({ released: true }),
-    'finding.dedupe_hint': () => ({ possible_duplicate: null }),
     'memory.route': () => ({ path: [], from_start: false }),
   });
   host = new SessionHost(

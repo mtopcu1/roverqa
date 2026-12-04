@@ -5,10 +5,12 @@ import {
   JobAssignment,
   Persona,
   type Rect,
+  type Report,
   type RpcMethod,
   type RpcParams,
   type RpcResult,
   SessionBriefing,
+  StreamRecord,
   Timeouts,
   VisionCostPolicy,
   VisionEndpoint,
@@ -75,7 +77,6 @@ export function assignment(visionUrl: string, over: { minutes?: number; mission?
     }),
     credentials: [{ name: 'demo-user', value: 's3cret-pass' }],
     pinning: { frozen_clock: null, data_seed: 'seed-1', build_id: 'build-1' },
-    repro: null,
   });
 }
 
@@ -248,4 +249,12 @@ export class FakeLink implements ControlLink {
   of(type: string): unknown[] {
     return this.durable.filter((d) => d.type === type).map((d) => d.payload);
   }
+}
+
+/** The report records a link was handed, in order: the one way a report leaves the agent. */
+export function reportsOf(link: Pick<FakeLink, 'of'>): Report[] {
+  return (link.of('stream.record') as { record: unknown }[]).flatMap((p) => {
+    const r = StreamRecord.parse(p.record);
+    return r.type === 'report' ? [r.report] : [];
+  });
 }
