@@ -300,12 +300,12 @@ describe('the engine adapter', () => {
   it('an unknown the engine sends is handed on as sent, and nothing left to try stays an empty list', async () => {
     const engine = new FakeRecordEngine();
     const c = setup(engine);
-    const ask = () => c.ctl.checkers.of('engine').targets.targets({ project_id: PROJECT, job_id: JOB, home_area: 'settings', limit: 5 });
+    const ask = () => c.ctl.checkers.of('engine').targets.targets({ project_id: PROJECT, job_id: JOB, limit: 5 });
     expect(await ask()).toEqual({ known: true, value: [], confidence: 1, source: 'map' });
     const cannotSay = infraUnknown({ service: 'perception', kind: 'budget' }, 'out of budget');
     engine.targets.set(PROJECT, cannotSay);
     expect(await ask()).toEqual(cannotSay);
-    expect(engine.targetRequests.at(-1)).toEqual({ project_id: PROJECT, job_id: JOB, home_area: 'settings', limit: 5 });
+    expect(engine.targetRequests.at(-1)).toEqual({ project_id: PROJECT, job_id: JOB, limit: 5 });
   });
 
   it('calls carry the token and the agreed contract version, and a refused token is an auth unknown', async () => {

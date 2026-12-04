@@ -140,13 +140,6 @@ export class RawStore {
   setJobOutputTail(id: string, tail: string): void {
     this.db.prepare('UPDATE jobs SET output_tail = ? WHERE id = ?').run(tail, id);
   }
-  /** The area the job was first sent to; null when it has none (yet). Not part of the job as the API shows it. */
-  jobHomeArea(id: string): string | null {
-    return one<{ home_area: string | null }>(this.db, 'SELECT home_area FROM jobs WHERE id = ?', id)?.home_area ?? null;
-  }
-  setJobHomeArea(id: string, area: string): void {
-    this.db.prepare('UPDATE jobs SET home_area = ? WHERE id = ?').run(area, id);
-  }
   jobsOfRun(runId: string): Job[] {
     return all<RowOf<'jobs'>>(this.db, 'SELECT * FROM jobs WHERE run_id = ? ORDER BY created_at, id', runId).map(jobFromRow);
   }

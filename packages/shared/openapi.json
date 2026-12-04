@@ -8065,6 +8065,9 @@
           },
           "target": {
             "$ref": "#/components/schemas/Target"
+          },
+          "where": {
+            "$ref": "#/components/schemas/AssignmentWhere"
           }
         },
         "required": [
@@ -8115,16 +8118,7 @@
                     "const": "skipped"
                   },
                   "reason_code": {
-                    "type": "string",
-                    "enum": [
-                      "no_route",
-                      "not_visible",
-                      "blocked_by_layer",
-                      "not_a_control",
-                      "needs_data",
-                      "app_blank",
-                      "other"
-                    ]
+                    "$ref": "#/components/schemas/AssignmentSkipReason"
                   },
                   "said": {
                     "type": "string",
@@ -8146,6 +8140,19 @@
           "result"
         ],
         "additionalProperties": false
+      },
+      "AssignmentSkipReason": {
+        "type": "string",
+        "enum": [
+          "no_route",
+          "not_visible",
+          "blocked_by_layer",
+          "not_a_control",
+          "needs_data",
+          "app_blank",
+          "not_attempted",
+          "other"
+        ]
       },
       "AssignmentView": {
         "type": "object",
@@ -8169,7 +8176,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^scr_[0-9A-Za-z]{4,40}$"
+                "minLength": 1,
+                "maxLength": 300
               },
               {
                 "type": "null"
@@ -8204,6 +8212,73 @@
           "element",
           "reason"
         ],
+        "additionalProperties": false
+      },
+      "AssignmentWhere": {
+        "type": "object",
+        "properties": {
+          "screen_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "state_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "way": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "known": {
+                    "type": "boolean",
+                    "const": true
+                  },
+                  "value": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/WayHop"
+                    }
+                  },
+                  "confidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "source": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  },
+                  "reason": {
+                    "not": {}
+                  },
+                  "detail": {
+                    "not": {}
+                  },
+                  "infra": {
+                    "not": {}
+                  },
+                  "cause": {
+                    "not": {}
+                  }
+                },
+                "required": [
+                  "known",
+                  "value",
+                  "confidence",
+                  "source"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "$ref": "#/components/schemas/Unknown"
+              }
+            ]
+          }
+        },
         "additionalProperties": false
       },
       "AttemptEnd": {
@@ -26288,11 +26363,6 @@
           "job_id": {
             "$ref": "#/components/schemas/JobId"
           },
-          "home_area": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 300
-          },
           "limit": {
             "type": "integer",
             "minimum": 1,
@@ -29680,6 +29750,41 @@
           "booting",
           "warm_hit_rate",
           "claim_p95_ms"
+        ],
+        "additionalProperties": false
+      },
+      "WayHop": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/InputKind"
+          },
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "from_state_id": {
+            "$ref": "#/components/schemas/StateId"
+          },
+          "to_state_id": {
+            "$ref": "#/components/schemas/StateId"
+          },
+          "to_screen_id": {
+            "$ref": "#/components/schemas/ScreenId"
+          },
+          "to_screen_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          }
+        },
+        "required": [
+          "kind",
+          "label",
+          "from_state_id",
+          "to_state_id",
+          "to_screen_id"
         ],
         "additionalProperties": false
       }

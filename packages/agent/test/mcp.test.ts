@@ -32,7 +32,7 @@ const ARGS: Record<McpToolName, unknown> = {
   claim: { area: 'Tasks' },
   release_claim: { claim_id: 'clm_test0001' },
   done: { outcome: 'completed', summary: 'ok' },
-  skip_target: { reason: 'nothing assigned' },
+  skip_target: { reason_code: 'other', reason: 'nothing assigned' },
   checklist: {},
 };
 

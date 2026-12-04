@@ -4,55 +4,53 @@ import { engineUnknown } from '../checker/engine.js';
 import type { MapSnapshotStore } from '../store/map-snapshot.js';
 import type { Clock } from '../util/clock.js';
 
-type SnapshotEdge = MapSnapshotV2['edges'][number];
+export type SnapshotEdge = MapSnapshotV2['edges'][number];
 
-/** A way through the snapshot: the edges to follow, in order. `from_start`: it begins where the app starts. */
-export interface SnapshotRoute {
-  hops: SnapshotEdge[];
-  from_start: boolean;
+/** The states of a screen of the snapshot; none for a screen it does not list. */
+export function statesOfScreen(map: MapSnapshotV2, screenId: string): Set<string> {
+  return new Set(map.screens.find((s) => s.id === screenId)?.states.map((st) => st.id) ?? []);
 }
 
-/** The fewest edges from any of `from` to any of `to`; null when the snapshot has no way. */
-function fewestEdges(map: MapSnapshotV2, from: ReadonlySet<string>, to: ReadonlySet<string>): SnapshotEdge[] | null {
+/**
+ * Every state that can be reached from any of `from` over the snapshot's own edges, with the edge it is reached by
+ * on a way with the fewest edges (null for a state of `from`). `usable` leaves edges out. Nothing is added to the map
+ * and no id is made: every edge is one the checker sent.
+ */
+export function reachedFrom(
+  map: MapSnapshotV2,
+  from: Iterable<string>,
+  usable: (edge: SnapshotEdge) => boolean = () => true,
+): Map<string, SnapshotEdge | null> {
+  const out = new Map<string, SnapshotEdge[]>();
+  for (const e of map.edges) {
+    if (!usable(e)) continue;
+    const list = out.get(e.from);
+    if (list) list.push(e);
+    else out.set(e.from, [e]);
+  }
   const cameBy = new Map<string, SnapshotEdge | null>();
   const queue: string[] = [];
   for (const s of from) {
+    if (cameBy.has(s)) continue;
     cameBy.set(s, null);
     queue.push(s);
   }
   for (let i = 0; i < queue.length; i++) {
-    const at = queue[i];
-    if (at === undefined) break;
-    if (to.has(at)) {
-      const hops: SnapshotEdge[] = [];
-      for (let e = cameBy.get(at); e; e = cameBy.get(e.from)) hops.unshift(e);
-      return hops;
-    }
-    for (const e of map.edges) {
-      if (e.from !== at || cameBy.has(e.to)) continue;
+    for (const e of out.get(queue[i] as string) ?? []) {
+      if (cameBy.has(e.to)) continue;
       cameBy.set(e.to, e);
       queue.push(e.to);
     }
   }
-  return null;
+  return cameBy;
 }
 
-/**
- * The route to a screen over the snapshot's own edges: from the screen the agent is on when the snapshot has a way
- * from there, else from where the app starts. Null when the snapshot knows neither. Nothing is added to the map and
- * no id is made: every hop is an edge as the checker sent it.
- */
-export function snapshotRoute(map: MapSnapshotV2, fromScreenId: string | null, toScreenId: string): SnapshotRoute | null {
-  const statesOf = (screenId: string) => new Set(map.screens.find((s) => s.id === screenId)?.states.map((st) => st.id) ?? []);
-  const to = statesOf(toScreenId);
-  if (to.size === 0) return null;
-  if (fromScreenId !== null) {
-    const hops = fewestEdges(map, statesOf(fromScreenId), to);
-    if (hops) return { hops, from_start: false };
-  }
-  if (!map.start.known) return null;
-  const hops = fewestEdges(map, statesOf(map.start.value), to);
-  return hops ? { hops, from_start: true } : null;
+/** The edges that lead to a reached state, in order; null for a state that was not reached. */
+export function edgesTo(reached: ReadonlyMap<string, SnapshotEdge | null>, state: string): SnapshotEdge[] | null {
+  if (!reached.has(state)) return null;
+  const hops: SnapshotEdge[] = [];
+  for (let e = reached.get(state); e; e = reached.get(e.from)) hops.unshift(e);
+  return hops;
 }
 
 export interface SnapshotMapsDeps {

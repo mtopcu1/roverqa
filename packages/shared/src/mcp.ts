@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { id, named, Timestamp } from './common.js';
 import { ActVerification, FindingStatus, Severity, SymptomKind } from './model/findings.js';
 import { ScreenDescription, ScreenKind } from './model/map.js';
-import { ArrivalChecklist, ElementRef } from './model/steering.js';
+import { ArrivalChecklist, ElementRef, SaidSkipReason } from './model/steering.js';
 
 /** Where the agent is, as the brain sees it: "you're on Tasks › List (known, visited 14×)". */
 export const Location = named(
@@ -55,7 +55,8 @@ export const AssignmentView = named(
   z.object({
     kind: z.enum(['assigned', 'random', 'free']),
     status: z.enum(['new', 'pending']),
-    screen_id: id('screen').nullable(),
+    /** The screen of the target as its checker names it: an id of control's own map, or the opaque id of another map. */
+    screen_id: z.string().min(1).max(300).nullable(),
     screen_name: z.string().nullable(),
     element: ElementRef.nullable(),
     /** Why this target (the map's reason, follow-ups named), or why there is none (free). */
@@ -80,7 +81,9 @@ export const MCP_TOOLS = {
       for_assignment: z
         .boolean()
         .optional()
-        .describe('Set true on the act that carries out your assigned target. Only this flag closes the assignment.'),
+        .describe(
+          'Set true on the act that carries out your assigned target, and make that act touch only the target. Acts without it (the way there) leave the assignment open.',
+        ),
     }),
     output: z.object({
       /** `infra_error`: the vision service refused; nothing is known about the app, and the job is ending. */
@@ -114,8 +117,8 @@ export const MCP_TOOLS = {
   },
   route_to: {
     description:
-      'Go to a known screen by replaying the known path from memory, without thinking per step. Returns "arrived" or where it failed. A known path that fails is itself suspicious.',
-    input: z.object({ screen_id: id('screen') }),
+      'Go to a known screen by replaying the known path from memory, without thinking per step. Takes the screen id of your assignment too. Returns "arrived" or where it failed. A known path that fails is itself suspicious.',
+    input: z.object({ screen_id: z.string().min(1).max(300) }),
     output: z.object({
       outcome: z.enum(['arrived', 'failed', 'no_path']),
       steps_total: z.number().int().nonnegative(),
@@ -146,8 +149,11 @@ export const MCP_TOOLS = {
   },
   skip_target: {
     description:
-      'Skip your assigned target, with the concrete reason (e.g. "the element is not on the screen", "it needs data that does not exist", "a dialog blocks it"). The skip is logged as you said it and the next target is assigned; the answer has it with the checklist of the screen you are on.',
+      'Skip your assigned target, with the code of the reason and the concrete reason in a sentence (e.g. not_visible, "the Export button is not on the Reports screen"). The skip is logged as you said it and the next target is assigned; the answer has it with the checklist of the screen you are on.',
     input: z.object({
+      reason_code: SaidSkipReason.describe(
+        'Which kind of reason: no_route (you found no way to its screen), not_visible (you reached the screen and the element is not there), blocked_by_layer (something lies over it), not_a_control (it is not something to act on), needs_data (it needs data you do not have), app_blank (the app shows nothing), other (none of these).',
+      ),
       reason: z.string().min(1).describe('One short sentence: the concrete reason this target cannot or should not be done.'),
     }),
     output: z.object({

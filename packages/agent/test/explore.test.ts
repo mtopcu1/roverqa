@@ -413,7 +413,7 @@ describe('assignment flow', () => {
     const first = await host.call('act', { instruction: 'press Escape' });
     expect(first.rejected).toBeNull();
     expect(renderToolOutput('act', first)).toMatch(
-      /Your next assigned target: "Invite" \(other\) on its screen . nobody has tried it yet\. Execute it with act\(\.\.\., for_assignment: true\), or skip_target\(reason\)\./,
+      /Your next assigned target: "Invite" \(other\) on its screen \[screen-members\] . nobody has tried it yet\. Go to its screen if you are not on it, then execute it with act\(\.\.\., for_assignment: true\), or skip_target\(reason_code, reason\)\./,
     );
     // Nothing is refused: an act for something else runs, and so does one that names the target.
     const acts = hands.acts.length;
@@ -430,7 +430,7 @@ describe('assignment flow', () => {
     const { host, hands, link, ids } = offering([{ after: SCREENS.list }, { after: SCREENS.detail }]);
     await host.call('look', {});
     await host.call('act', { instruction: 'press Escape' });
-    const r = await host.call('skip_target', { reason: 'I would rather test the board' });
+    const r = await host.call('skip_target', { reason_code: 'other', reason: 'I would rather test the board' });
     expect(results(link)).toEqual([
       { assignment_id: ids[0], result: { type: 'skipped', reason_code: 'other', said: 'I would rather test the board' } },
     ]);

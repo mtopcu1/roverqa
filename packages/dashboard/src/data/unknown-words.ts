@@ -98,6 +98,7 @@ const SKIP = {
   not_a_control: 'not something to act on',
   needs_data: 'needed data the agent does not have',
   app_blank: 'the app showed nothing',
+  not_attempted: 'the agent did other things and never tried it',
   other: 'another reason',
 } satisfies Record<(typeof ASSIGNMENT_SKIP_REASONS)[number], string>;
 // A code from a newer agent that this list does not have is shown as it came.

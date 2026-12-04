@@ -5,7 +5,15 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type InputId, newRecordId, RPC_METHODS, type Targets } from '@roverqa/shared';
+import {
+  type InputId,
+  known,
+  MapSnapshotV2 as MapSnapshot,
+  type MapSnapshotV2,
+  newRecordId,
+  RPC_METHODS,
+  type Targets,
+} from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { controlLink } from '../src/agent.js';
 import { Assignments, assignmentsOver } from '../src/host/steering.js';
@@ -18,12 +26,14 @@ interface Row {
   job_id: string;
   target_id: string;
   result: string | null;
+  reason_code: string | null;
 }
 interface RunningControl {
   url: string;
   agentToken: string;
   apiToken: string;
   control: {
+    engineMap: { syncSnapshots(): Promise<void> };
     db: { prepare(sql: string): { all(...args: unknown[]): unknown[] } };
     store: { project(id: string): { target: object }; putProject(p: object): void };
   };
@@ -32,6 +42,7 @@ interface RunningControl {
 interface FakeEngine {
   token: string;
   targets: Map<string, Targets>;
+  maps: Map<string, MapSnapshotV2>;
   targetRequests: { job_id: string }[];
   fetch(url: string, init: RequestInit): Promise<Response>;
 }
@@ -60,8 +71,9 @@ async function until(what: () => boolean, ms = 5000): Promise<void> {
 }
 
 /** A control on an engine run with one job, and the agent's own client holding that job. */
-async function engineRun() {
+async function engineRun(map?: MapSnapshotV2) {
   const engine = new FakeRecordEngine();
+  if (map) engine.maps.set(PROJECT, map);
   const srv = await serverControl({
     config: recordEngineConfig(engine),
     env: { ROVERQA_TEST_ENGINE_TOKEN: engine.token },
@@ -75,6 +87,9 @@ async function engineRun() {
   });
   expect(res.status).toBe(201);
   expect(((await res.json()) as { checker: string }).checker).toBe('engine');
+
+  // The map of the run as the engine holds it now.
+  await srv.control.engineMap.syncSnapshots();
 
   const dir = mkdtempSync(path.join(tmpdir(), 'roverqa-agent-path-'));
   undo.push(() => rmSync(dir, { recursive: true, force: true }));
@@ -142,9 +157,91 @@ describe('an agent on an engine run gets its target from the checker’s targets
     ]);
 
     // A skip is a result too, in the brain's words.
-    await c.assignments.skip('the Export button is not on the screen');
+    await c.assignments.skip('the Export button is not on the screen', 'not_visible');
     await until(() => c.outbox.pendingCount === 0);
     expect(c.rows('assignments')[1]).toMatchObject({ target_id: 'tgt:export', result: 'skipped' });
+    expect(c.assignments.view()).toBeNull();
+  });
+
+  it('an executed target is not offered again while the engine still lists it (W06)', async () => {
+    const c = await engineRun();
+    // The engine keeps its list as it is: it has not read the input of the act yet.
+    c.engine.targets.set(PROJECT, left('tgt:save', 'tgt:export'));
+    await c.assignments.take();
+    await c.assignments.acted(true, [newRecordId('input')]);
+    await until(() => c.outbox.pendingCount === 0);
+    expect(c.rows('assignments')).toMatchObject([
+      { target_id: 'tgt:save', result: 'executed' },
+      { target_id: 'tgt:export', result: null },
+    ]);
+  });
+
+  it('an act on the way that is not for the assignment leaves it open, and a skip stores the code the brain gave (W06)', async () => {
+    const c = await engineRun();
+    c.engine.targets.set(PROJECT, left('tgt:save'));
+    await c.assignments.take();
+    // A navigation act without the flag: the assignment stays open, nothing is answered.
+    await c.assignments.acted(false, [newRecordId('input')]);
+    await until(() => c.outbox.pendingCount === 0);
+    expect(c.rows('assignments')).toMatchObject([{ target_id: 'tgt:save', result: null }]);
+    expect(c.assignments.view()).toMatchObject({ kind: 'assigned' });
+
+    await c.assignments.skip('the Save button is not on the screen', 'not_visible');
+    await until(() => c.outbox.pendingCount === 0);
+    expect(c.rows('assignments')).toMatchObject([{ target_id: 'tgt:save', result: 'skipped', reason_code: 'not_visible' }]);
+  });
+
+  it('an agent on screen A is offered the target on screen B with its screen and the way there (W05)', async () => {
+    // Two screens. The app starts on A; the Open control of A leads to B.
+    const map = MapSnapshot.parse({
+      screens: [
+        { id: 'scr:a', name: 'Board', states: [{ id: 'st:a' }] },
+        { id: 'scr:b', name: 'Reports', states: [{ id: 'st:b', name: 'empty' }] },
+      ],
+      edges: [{ from: 'st:a', to: 'st:b', via: { kind: 'press', element: { element_id: known('el:open', 1, 'engine') } } }],
+      start: known('scr:a', 1, 'engine'),
+    });
+    const c = await engineRun(map);
+    const open = target({
+      id: 'tgt:open',
+      screen_id: 'scr:a',
+      state_id: 'st:a',
+      label: 'Open reports',
+      element: { element_id: known('el:open', 1, 'engine') },
+    });
+    const onB = target({
+      id: 'tgt:export',
+      screen_id: 'scr:b',
+      state_id: 'st:b',
+      label: 'Export',
+      element: { element_id: known('el:export', 1, 'engine') },
+    });
+    // The engine lists the far one first, and keeps its list as it is for the whole test.
+    c.engine.targets.set(PROJECT, { known: true, value: [onB, open], confidence: 1, source: 'map' });
+
+    // The job has made no input: it stands where the app starts, on A. What is on its screen comes first.
+    await c.assignments.take();
+    expect(c.assignments.view()).toMatchObject({ screen_id: 'scr:a', screen_name: 'Board', element: { label: 'Open reports' } });
+    await c.assignments.skip('it needs a report that does not exist', 'needs_data');
+
+    // The engine holds an untried control on B while the agent stands on A: the offer names B.
+    const view = c.assignments.view();
+    expect(view).toMatchObject({ kind: 'assigned', screen_id: 'scr:b', screen_name: 'Reports', element: { label: 'Export' } });
+    // route_to gets a path: the map's own edge, in the words the checker has for its control.
+    const way = await c.assignments.wayTo('scr:b');
+    expect(way).toMatchObject({
+      known: true,
+      value: [{ kind: 'press', label: 'Open reports', to_screen_id: 'scr:b', to_screen_name: 'Reports' }],
+    });
+    // The input made for it carries the element id of the target.
+    expect(c.assignments.ids(true)?.elementId).toEqual(known('el:export', 1, 'engine'));
+    await c.assignments.acted(true, [newRecordId('input')]);
+    await until(() => c.outbox.pendingCount === 0);
+    // The engine still lists both: the executed one is not offered again, nor the skipped one.
+    expect(c.rows('assignments')).toMatchObject([
+      { target_id: 'tgt:open', result: 'skipped' },
+      { target_id: 'tgt:export', result: 'executed' },
+    ]);
     expect(c.assignments.view()).toBeNull();
   });
 

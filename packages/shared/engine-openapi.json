@@ -4782,11 +4782,6 @@
           "job_id": {
             "$ref": "#/components/schemas/JobId"
           },
-          "home_area": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 300
-          },
           "limit": {
             "type": "integer",
             "minimum": 1,
