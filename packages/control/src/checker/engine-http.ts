@@ -5,6 +5,7 @@ import {
   ENGINE_CONTRACT_HEADER,
   ENGINE_MAP_ROUTES_V2,
   ENGINE_ROUTES_V2,
+  EngineError,
   type EngineSettings,
   errorMessage,
   LeadPageV2,
@@ -16,7 +17,7 @@ import {
   VerifyPlanV2,
 } from '@roverqa/shared';
 import type { z } from 'zod';
-import { EngineCallError, type EngineCallErrorCode, type EngineFetch } from '../engine/client.js';
+import { codeOfStatus, EngineCallError, type EngineFetch } from '../engine/client.js';
 import type { EngineCalls } from './engine.js';
 
 export interface EngineHttpDeps {
@@ -39,11 +40,22 @@ function pathOf(operationId: OperationId, params: Record<string, string> = {}): 
   return route.path.replace(/\{(\w+)\}/g, (_, name: string) => encodeURIComponent(params[name] ?? ''));
 }
 
-function codeOf(status: number): EngineCallErrorCode {
-  if (status === 401 || status === 403) return 'unauthorized';
-  if (status === 404) return 'not_found';
-  if (status === 429 || status >= 500) return 'unavailable';
-  return 'bad_request';
+/**
+ * An answer that is not 2xx, as the error the checker reads: the code, message and details of the engine's error body
+ * when it sent one (EngineError), else the code its status stands for. What it means for a check is decided in one
+ * place, `engineUnknown` (checker/engine.ts).
+ */
+function errorOf(what: string, res: Response, text: string): EngineCallError {
+  let body: EngineError | null = null;
+  try {
+    const parsed = EngineError.safeParse(JSON.parse(text));
+    body = parsed.success ? parsed.data : null;
+  } catch {
+    body = null;
+  }
+  const code = body?.error.code ?? codeOfStatus(res.status);
+  const message = body ? `${what}: HTTP ${res.status} ${code}: ${body.error.message}` : `${what}: HTTP ${res.status}`;
+  return new EngineCallError(code, message, res.status, null, body?.error.details);
 }
 
 export class EngineHttp implements EngineCalls {
@@ -107,7 +119,7 @@ export class EngineHttp implements EngineCalls {
       if (signal.aborted) throw new EngineCallError('timeout', `${what}: no answer within ${timeoutMs} ms`);
       throw new EngineCallError('network', `${what}: ${errorMessage(e)}`);
     }
-    if (!res.ok) throw new EngineCallError(codeOf(res.status), `${what}: HTTP ${res.status}`, res.status);
+    if (!res.ok) throw errorOf(what, res, text);
     let json: unknown;
     try {
       json = JSON.parse(text);

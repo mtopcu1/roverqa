@@ -5,13 +5,15 @@
 // job has ended asks for the verdict. The verdict and the judgement of every attempt are stored as sent, and the
 // lead takes the status of the verdict one to one. Control judges nothing and builds no record of its own.
 //
-// A checker that cannot answer makes the check wait, with the reason, for as long as it takes: nothing is given up
-// and no other checker is asked in its place. A lead with a held gate is never checked.
+// A checker that cannot be reached makes the check wait, with the reason, for as long as it takes: nothing is given up
+// and no other checker is asked in its place. A checker that answers "this lead cannot be checked" has answered: the
+// check ends `could_not_check` with its reason and is not asked again. A lead with a held gate is never checked.
 import {
   errorMessage,
   isTerminalJobStatus,
   type Job,
   type JobStatus,
+  LeadId,
   type Verdict as SentVerdict,
   type Unknown,
   unknown,
@@ -204,9 +206,13 @@ export class LeadChecks {
     const now = this.openCheck(check.id);
     if (!now || this.stoppedAsHeld(now)) return;
     if (!planned.known) {
-      // With a replay behind it, the check waits for its verdict, and that reason is the one kept.
-      if (had.length === 0) this.wait(check.id, planned);
-      return;
+      // A checker that could not be reached is asked again on the next pass. With a replay behind it, the check waits
+      // for its verdict, and that reason is the one kept.
+      if (planned.reason === 'infra') {
+        if (had.length === 0) this.wait(check.id, planned);
+        return;
+      }
+      return this.cannotCheck(check, planned);
     }
     const plan = planned.value;
     if (had.some((p) => p.plan_id === plan.plan_id)) return;
@@ -239,6 +245,21 @@ export class LeadChecks {
     }
     const stored = store.leads.addPlan(check.id, plan, this.now());
     this.queue(check, stored);
+  }
+
+  /**
+   * The checker answered the plan request with "this lead cannot be checked" and why. That is its answer, not an
+   * outage: the check is judged `could_not_check` with the reason as sent, once, and nobody asks the checker about
+   * it again. The lead is open with the reason, and a person can ask for another check.
+   */
+  private cannotCheck(check: StoredLeadCheck, why: Unknown): void {
+    this.d.log('info', 'the checker cannot check a lead: the check ends with could not check', {
+      check_id: check.id,
+      lead_id: check.lead_id,
+      reason: reasonText(why),
+    });
+    // The id as stored is the checker's own, stored as sent: it is the one the verdict names.
+    this.judge(check.id, { lead_id: LeadId.parse(check.lead_id), verdict: { type: 'could_not_check', reason: why }, attempts: [] });
   }
 
   /**

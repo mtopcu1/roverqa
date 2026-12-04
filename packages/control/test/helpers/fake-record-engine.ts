@@ -9,6 +9,7 @@ import {
   type MapSnapshotV2,
   type Targets,
   TargetsRequest,
+  type UnknownReason,
   type VerdictAnswer,
   type VerifyPlanV2,
 } from '@roverqa/shared';
@@ -26,6 +27,10 @@ export class FakeRecordEngine {
   leads = new Map<string, LeadV2[]>();
   /** The plan the engine answers a verify request with, per lead. A lead without one is not known to the engine. */
   plans = new Map<string, VerifyPlanV2>();
+  /** Leads the engine cannot check: a verify request is refused (409) with this reason in the error's details. */
+  refusals = new Map<string, { reason: UnknownReason; detail?: string }>();
+  /** When set, every record route answers this status with an error body: an engine that is broken, not gone. */
+  failWith: number | null = null;
   /** The verdict per plan; a plan without one is not judged yet. */
   verdicts = new Map<string, VerdictAnswer>();
   /** The targets answer per project; default: nothing left. */
@@ -56,6 +61,7 @@ export class FakeRecordEngine {
     const headers = new Headers(init.headers);
     if (headers.get('authorization') !== `Bearer ${this.token}`)
       return json(401, { error: { code: 'unauthorized', message: 'bad token' } });
+    if (this.failWith !== null) return json(this.failWith, { error: { code: 'internal', message: `HTTP ${this.failWith} from the fake` } });
     const body: unknown = typeof init.body === 'string' ? JSON.parse(init.body) : undefined;
     const project = u.searchParams.get('project_id') ?? '';
     return this.answer(method, path, body, project, u.searchParams);
@@ -80,7 +86,10 @@ export class FakeRecordEngine {
     }
     const verify = /^\/leads\/([^/]+)\/verify$/.exec(path);
     if (method === 'POST' && verify) {
-      const plan = this.plans.get(decodeURIComponent(verify[1] ?? ''));
+      const leadId = decodeURIComponent(verify[1] ?? '');
+      const refused = this.refusals.get(leadId);
+      if (refused) return json(409, { error: { code: 'conflict', message: `the lead ${leadId} cannot be verified`, details: refused } });
+      const plan = this.plans.get(leadId);
       return plan ? json(201, plan) : json(404, { error: { code: 'not_found', message: 'no such lead' } });
     }
     const verdict = /^\/plans\/([^/]+)\/verdict$/.exec(path);

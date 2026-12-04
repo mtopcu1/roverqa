@@ -2,6 +2,9 @@
 // answer, the answer is unknown with the reason `infra`; nothing here knows another checker, so a run that started
 // with the engine can never be answered by the built-in one (I15). Callers ask again later: records wait in control,
 // lead checks wait, targets stay unknown, and `waiting()` says so for the run page.
+//
+// An engine that answers with a refusal did answer. "I do not hold this" (404) and "this cannot be done, because"
+// (409 with the reason in the error's details) are unknowns with that reason, never `infra`: nothing waits on them.
 import {
   errorMessage,
   infraUnknown,
@@ -11,12 +14,14 @@ import {
   type MapSnapshotV2,
   type Targets,
   type TargetsRequest,
-  type Unknown,
+  Unknown,
   type UnknownInfra,
   unknown,
+  unknownShape,
   type VerdictAnswer,
   type VerifyPlanV2,
 } from '@roverqa/shared';
+import { z } from 'zod';
 import { EngineCallError } from '../engine/client.js';
 import type { CheckerAdapter, CheckerLeads, CheckerMap, CheckerTargets } from './seam.js';
 
@@ -39,14 +44,30 @@ function infraKind(e: unknown): UnknownInfra['kind'] {
   return 'outage';
 }
 
-/** The engine answered, and its answer is "I do not hold this": a question to ask differently, not one to wait on. */
+/** The reason a refusal carries in the error's details: the same fields as an unknown, `known` left to this side. */
+const RefusalDetails = z.object({ reason: unknownShape.reason, detail: unknownShape.detail, infra: unknownShape.infra });
+
+/**
+ * The engine answered, and its answer is a refusal: "I do not hold this" (404), or "this cannot be done" (409) with
+ * the reason in its details. A question to ask differently, or an answer to keep, not one to wait on.
+ */
 function refused(e: unknown): e is EngineCallError {
-  return e instanceof EngineCallError && (e.code === 'not_found' || e.status === 404);
+  return e instanceof EngineCallError && (e.code === 'not_found' || e.status === 404 || e.code === 'conflict' || e.status === 409);
 }
 
-/** Why the engine gave no usable answer, as an unknown. */
+/** The unknown a refusal stands for: the reason as the engine sent it when it sent a readable one, else not applicable. */
+function refusal(e: EngineCallError): Unknown {
+  const message = errorMessage(e);
+  const details = e.code === 'conflict' || e.status === 409 ? RefusalDetails.safeParse(e.details) : null;
+  if (!details?.success) return unknown('not_applicable', message);
+  const { reason, detail, infra } = details.data;
+  const sent = Unknown.safeParse({ known: false, reason, detail: detail ?? message, ...(infra ? { infra } : {}) });
+  return sent.success ? sent.data : unknown('not_applicable', message);
+}
+
+/** Why the engine gave no usable answer, as an unknown. The one place an engine error becomes an unknown. */
 export function engineUnknown(e: unknown): Unknown {
-  if (refused(e)) return unknown('not_applicable', errorMessage(e));
+  if (refused(e)) return refusal(e);
   return infraUnknown({ service: ENGINE_SERVICE, kind: infraKind(e) }, errorMessage(e));
 }
 
@@ -81,7 +102,7 @@ export class EngineChecker implements CheckerAdapter {
       return answer;
     } catch (e) {
       const why = engineUnknown(e);
-      // An engine that says "not found" did answer: nothing waits on it.
+      // An engine that refused did answer: nothing waits on it.
       this.unanswered = refused(e) ? null : why;
       return why;
     }

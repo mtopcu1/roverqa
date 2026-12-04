@@ -215,7 +215,7 @@ The capability names of version 1 are unknown names now and are dropped when the
 | GET | `/engine/v1/usage` | `project_id`, `from`, `to` → `EngineUsage`: perception CPU time and frames read in the window (`usage` capability) |
 | POST | `/engine/v2/records` | `IngestRecordsRequest` (1 to 500 records, in order) → `IngestRecordsResponse`. A re-sent record counts as a duplicate, so a retry is safe. |
 | GET | `/engine/v2/leads` | `project_id`, `cursor`, `limit` → `LeadPageV2` |
-| POST | `/engine/v2/leads/{lead_id}/verify` | `VerifyLeadRequest` → `VerifyPlanV2` (201). The attempts of the plan come back as records. |
+| POST | `/engine/v2/leads/{lead_id}/verify` | `VerifyLeadRequest` → `VerifyPlanV2` (201). The attempts of the plan come back as records. A lead the engine cannot check answers `409` with the reason in the error's `details` (`reason`, `detail`): control ends the check as `could_not_check` with that reason and does not ask again. |
 | GET | `/engine/v2/plans/{plan_id}/verdict` | → `VerdictAnswer`: the verdict, or unknown with the reason until the attempts are judged |
 
 A record is the same record when its stream and its `record_no` are the same. A batch is checked before it is sent: the order inside each stream, one owner and one end per stream, and no id twice.
@@ -349,7 +349,7 @@ Control keeps each project's ruleset settings (`packages/control/src/engine/rule
 
 Without an engine, the built-in checker verifies findings as before ([findings.md](findings.md)). On a run the engine checks:
 
-1. Control asks for the check of a lead (`POST /engine/v2/leads/{lead_id}/verify`) and gets a `VerifyPlanV2`.
+1. Control asks for the check of a lead (`POST /engine/v2/leads/{lead_id}/verify`) and gets a `VerifyPlanV2`. An engine that refuses (`409`, with the reason) has answered: the check ends `could_not_check` with that reason, and a person can ask again. An engine that is down or slow has not: the check waits and asks again.
 2. A replay job carries the plan to an agent (`job.assign` with `plan`).
 3. The agent sends the attempt as records; control forwards them like any others.
 4. Control reads the verdict (`GET /engine/v2/plans/{plan_id}/verdict`). Until the attempts are judged the answer is unknown, with the reason.

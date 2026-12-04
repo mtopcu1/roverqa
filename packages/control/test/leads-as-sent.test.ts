@@ -308,16 +308,13 @@ describe('the check of a lead', () => {
     const engine = new FakeRecordEngine();
     const c = await running(engine);
     const l = serve(engine, { id: 'lead:1', key: 'k:1' }, verdict('reproduced', ['violated', 'violated']));
-    // The engine has no plan for the lead yet: it says so, and the check waits with what it said.
-    const itsPlan = engine.plans.get(l.id);
-    engine.plans.delete(l.id);
-    await settle(c);
-    const [check] = c.store.checksOf(PROJECT, l.id);
-    expect(check).toMatchObject({ state: 'requested', verdict: null, waiting: { known: false } });
-    // Then it is gone. Pass after pass, the check stays asked for, with the reason, and nothing is put in its place.
+    // Stored as a page is stored, with its check still to come; then the engine is gone before the first step of the
+    // check. Pass after pass, the check stays asked for, with the reason, and nothing is put in its place.
+    c.store.put(l, { project_id: PROJECT, checker: 'engine', run_id: c.run.id, job_id: null }, '2026-12-01T10:00:00.000Z');
     engine.down = true;
     for (let i = 0; i < 10; i++) await c.checks.advance();
-    expect(c.store.check(check?.id ?? '')).toMatchObject({ state: 'requested', verdict: null, waiting: { known: false, reason: 'infra' } });
+    const [check] = c.store.checksOf(PROJECT, l.id);
+    expect(check).toMatchObject({ state: 'requested', verdict: null, waiting: { known: false, reason: 'infra' } });
     expect(c.store.plansOf(check?.id ?? '')).toEqual([]);
     expect(item(c, l.id).status).toBe('checking');
     // The leads cannot be read either, and the inbox says so; the ones it has stay.
@@ -326,7 +323,6 @@ describe('the check of a lead', () => {
     expect(inbox(c).groups).toHaveLength(1);
 
     engine.down = false;
-    if (itsPlan) engine.plans.set(l.id, itsPlan);
     await settle(c);
     expect(inbox(c).waiting).toEqual([]);
     const job = replayJob(c, `plan:${l.id}`);
@@ -340,6 +336,26 @@ describe('the check of a lead', () => {
     await settle(c);
     expect(item(c, l.id)).toMatchObject({ status: 'reproduced', checks: [{ state: 'judged', waiting: null }] });
     expect(c.store.plansOf(check?.id ?? '')).toHaveLength(1);
+  });
+
+  it('an engine that holds no plan for a lead (404) has answered: the check ends could not check, and nobody asks it again', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const l = serve(engine, { id: 'lead:1', key: 'k:1' });
+    engine.plans.delete(l.id);
+    await settle(c);
+    const [check] = c.store.checksOf(PROJECT, l.id);
+    expect(check).toMatchObject({
+      state: 'judged',
+      waiting: null,
+      verdict: { verdict: { type: 'could_not_check', reason: { reason: 'not_applicable' } } },
+    });
+    expect(c.store.plansOf(check?.id ?? '')).toEqual([]);
+    expect(item(c, l.id)).toMatchObject({ status: 'open', status_reason: expect.stringContaining('not_applicable') });
+    // The engine answered: the inbox does not wait on it, and later passes ask nothing more.
+    expect(inbox(c).waiting).toEqual([]);
+    for (let i = 0; i < 3; i++) await settle(c);
+    expect(verifyCalls(engine)).toEqual([verifyOf(l.id)]);
   });
 
   it('a verdict that is not known yet keeps the check open with the reason as sent, and a further plan of the checker is replayed', async () => {

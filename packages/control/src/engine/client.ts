@@ -78,6 +78,8 @@ export class EngineCallError extends Error {
     readonly status: number | null = null,
     /** Seconds the engine asked to wait (Retry-After), when it said. */
     readonly retryAfterS: number | null = null,
+    /** The `details` of the engine's error body, as sent; undefined when there was none. */
+    readonly details: unknown = undefined,
   ) {
     super(message);
     this.name = 'EngineCallError';
@@ -542,10 +544,11 @@ function errorFrom(res: Response, text: string, c: Call<unknown>): EngineCallErr
   // A version refusal says which versions each side speaks, so the error says what to upgrade.
   const both = versions?.length ? ` (${speaks(versions)})` : '';
   const msg = body ? `${body.error.message}${both}` : `HTTP ${res.status}`;
-  return new EngineCallError(code, `${c.method} ${c.path}: ${code}: ${msg}`, res.status, retryAfterS);
+  return new EngineCallError(code, `${c.method} ${c.path}: ${code}: ${msg}`, res.status, retryAfterS, body?.error.details);
 }
 
-function codeOfStatus(status: number): EngineCallErrorCode {
+/** The error code an engine answer without a readable body stands for. */
+export function codeOfStatus(status: number): EngineCallErrorCode {
   if (status === 401 || status === 403) return 'unauthorized';
   if (status === 404) return 'not_found';
   if (status === 409) return 'conflict';
