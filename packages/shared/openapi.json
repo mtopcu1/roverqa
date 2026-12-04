@@ -8115,16 +8115,7 @@
                     "const": "skipped"
                   },
                   "reason_code": {
-                    "type": "string",
-                    "enum": [
-                      "no_route",
-                      "not_visible",
-                      "blocked_by_layer",
-                      "not_a_control",
-                      "needs_data",
-                      "app_blank",
-                      "other"
-                    ]
+                    "$ref": "#/components/schemas/AssignmentSkipReason"
                   },
                   "said": {
                     "type": "string",
@@ -8146,6 +8137,19 @@
           "result"
         ],
         "additionalProperties": false
+      },
+      "AssignmentSkipReason": {
+        "type": "string",
+        "enum": [
+          "no_route",
+          "not_visible",
+          "blocked_by_layer",
+          "not_a_control",
+          "needs_data",
+          "app_blank",
+          "not_attempted",
+          "other"
+        ]
       },
       "AssignmentView": {
         "type": "object",

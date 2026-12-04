@@ -81,7 +81,7 @@ export function renderAssignment(a: AssignmentView): string {
   const what = a.element ? `"${a.element.label}" (${a.element.type.replace('_', ' ')})` : 'this screen';
   const head =
     a.status === 'new' ? `Your next assigned target${a.kind === 'random' ? ' (random draw)' : ''}` : 'Your assigned target (still open)';
-  return `${head}: ${what} on ${a.screen_name ?? 'an unknown screen'}${a.screen_id ? ` [${a.screen_id}]` : ''} — ${a.reason}. Execute it with act(..., for_assignment: true), or skip_target(reason).`;
+  return `${head}: ${what} on ${a.screen_name ?? 'an unknown screen'}${a.screen_id ? ` [${a.screen_id}]` : ''} — ${a.reason}. Go to its screen if you are not on it, then execute it with act(..., for_assignment: true), or skip_target(reason_code, reason).`;
 }
 
 export function renderToolOutput<N extends McpToolName>(name: N, out: McpToolOutput<N>): string {

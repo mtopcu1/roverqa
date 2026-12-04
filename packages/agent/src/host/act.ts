@@ -48,12 +48,14 @@ export interface CapturedShot extends Shot {
 
 /**
  * The element of an assignment on the inputs of one try of the act made for it. Only an input on a place of the screen
- * can be on an element. The try's one such input was on it; of several, the agent cannot tell which one was, and says so.
+ * can be on an element. Inputs on one place (a click into a field and the text typed there, a double click) were on
+ * it; of inputs on several places, the agent cannot tell which one was, and says so.
  */
 function onElement(drafts: InputDraft[], id: Known<ElementId> | undefined): InputDraft[] {
-  const placed = drafts.filter((d) => d.point != null).length;
-  if (id === undefined || placed === 0) return drafts;
-  const elementId = placed === 1 ? id : unknown('ambiguous', `the act made ${placed} inputs on places of the screen for one element`);
+  const places = new Set(drafts.flatMap((d) => (d.point != null ? [`${d.point[0]},${d.point[1]}`] : [])));
+  if (id === undefined || places.size === 0) return drafts;
+  const elementId =
+    places.size === 1 ? id : unknown('ambiguous', `the act made inputs on ${places.size} places of the screen for one element`);
   return drafts.map((d) => (d.point != null ? { ...d, elementId } : d));
 }
 

@@ -1,14 +1,24 @@
 // Assignment on known targets: an agent asks for an assignment, control asks the checker of the job for targets with
 // the job's stored home area, opens one assignment and records its result. A checker that cannot answer leaves the
 // job unassigned and is shown as that, never as "nothing left to try".
-import type { AgentMessage, Assignment, AssignmentResult, ControlMessage, Job, Target, Targets } from '@roverqa/shared';
+import type {
+  AgentMessage,
+  Assignment,
+  AssignmentResult,
+  ControlMessage,
+  InputId,
+  Job,
+  StreamRecord,
+  Target,
+  Targets,
+} from '@roverqa/shared';
 import { newRecordId } from '@roverqa/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { type TargetAssignments, targetAssignments } from '../src/steering/steering.js';
 import { FakeAgent } from './fake-agent.js';
 import { appPerAgent, serverControl } from './helpers/control.js';
 import { FakeRecordEngine, recordEngineConfig } from './helpers/fake-record-engine.js';
-import { assignment, target } from './helpers/records.js';
+import { assignment, inputId, streamOf, target } from './helpers/records.js';
 
 const PROJECT = 'prj_taskboard';
 const explorer = { persona_id: 'per_explorer', mode: { kind: 'discovery', end: { kind: 'manual' } } };
@@ -27,7 +37,7 @@ afterEach(async () => {
 });
 
 /** A running control on an engine run, with an agent that holds the one job of the run. */
-async function running(engine: FakeRecordEngine) {
+async function running(engine: FakeRecordEngine, jobs = 1) {
   const s = await serverControl({
     config: recordEngineConfig(engine),
     env: { ROVERQA_TEST_ENGINE_TOKEN: engine.token },
@@ -38,7 +48,7 @@ async function running(engine: FakeRecordEngine) {
   const res = await fetch(`${s.url}/api/v1/projects/${PROJECT}/runs`, {
     method: 'POST',
     headers: { authorization: `Bearer ${s.apiToken}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ fleet: [explorer] }),
+    body: JSON.stringify({ fleet: [{ ...explorer, count: jobs }] }),
   });
   expect(res.status).toBe(201);
   const run = (await res.json()) as { id: string; checker: string };
@@ -76,6 +86,15 @@ async function report(h: { agent: FakeAgent; jobId: string }, of: Assignment, re
   h.agent.outbox.push({ seq, type: 'assignment.result' as never, payload });
   h.agent.sendRaw('assignment.result', payload, seq);
   await h.agent.acked(seq);
+}
+
+/** The agent sends an input record, and the engine has taken it. */
+async function delivered(c: { ctl: Srv['control'] }, h: { agent: FakeAgent; jobId: string }, record: StreamRecord): Promise<void> {
+  const seq = h.agent.nextSeq++;
+  h.agent.outbox.push({ seq, type: 'stream.record' as never, payload: { job_id: h.jobId, record } });
+  h.agent.sendRaw('stream.record', { job_id: h.jobId, record }, seq);
+  await h.agent.acked(seq);
+  await c.ctl.recordForwarder?.flush();
 }
 
 const left = (value: Target[]): Targets => ({ known: true, value, confidence: 1, source: 'map' });
@@ -205,6 +224,55 @@ describe('assignment on known targets', () => {
     const two = await ask(job);
     expect(two?.target.id).toBe('tgt:2');
     expect(two?.id).not.toBe(one.id);
+  });
+
+  it('a job is not offered again the target it executed while the checker lists it for the same reason (W06)', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    const job = first(c.held);
+    // The engine keeps its list as it is: nobody edits it for the test.
+    engine.targets.set(PROJECT, known('tgt:1', 'tgt:2'));
+    const one = await ask(job);
+    if (!one) throw new Error('no assignment');
+    expect(one.target.id).toBe('tgt:1');
+    const stream = streamOf();
+    const [first0, second] = [stream.input(0), stream.input(1)];
+    await report(job, one, { type: 'executed', input_ids: [inputId(first0) as InputId] });
+    const two = await ask(job);
+    expect(two?.target.id).toBe('tgt:2');
+    if (!two) throw new Error('no assignment');
+    await report(job, two, { type: 'executed', input_ids: [inputId(second) as InputId] });
+    // The engine has both inputs and lists the targets as before: it could not read the acts as tries.
+    await delivered(c, job, first0);
+    await delivered(c, job, second);
+    expect(await ask(job)).toBeNull();
+    // Listed for another reason, it is another thing to do: the engine says it changed.
+    engine.targets.set(PROJECT, left([target({ id: 'tgt:1', why: { type: 'changed' } })]));
+    expect((await ask(job))?.target).toMatchObject({ id: 'tgt:1', why: { type: 'changed' } });
+  });
+
+  it('a target one job executed is held from the others until the engine has taken the input of that act (W06)', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine, 2);
+    const a = first(c.held);
+    // The other job of the run waits for an agent; what it would be offered is asked of control directly.
+    const other = c.ctl.store.jobsOfRun(c.run.id).find((j) => j.id !== a.jobId);
+    if (!other) throw new Error('two jobs wanted');
+    const offerOther = async () => (await c.targets.next({ job_id: other.id, project_id: PROJECT, run_id: c.run.id }))?.target.id ?? null;
+    engine.targets.set(PROJECT, known('tgt:1'));
+    const one = await ask(a);
+    if (!one) throw new Error('no assignment');
+    const stream = streamOf();
+    const input = stream.input(0);
+    await report(a, one, { type: 'executed', input_ids: [inputId(input) as InputId] });
+    // The input has not arrived yet: the engine lists the target because it has not read the act.
+    expect(await offerOther()).toBeNull();
+    await delivered(c, a, input);
+    expect(engine.records.map((r) => r.record)).toEqual([input]);
+    // The engine has the input and still lists the target: that is its answer now, and the other job gets it.
+    expect(await offerOther()).toBe('tgt:1');
+    // The job that executed it does not get it again for the same reason.
+    expect(await ask(a)).toBeNull();
   });
 
   it('the follow rate is counted from the results of the assignments, whatever the labels and reasons say', async () => {

@@ -41,6 +41,9 @@ The weights were tuned on a synthetic-app simulation (`packages/control/test/ste
 |---|---|---|
 | One open assignment per job: asking again gives the same one until it has a result; a target the job skipped is not given to it again | always | `TargetAssignments.next` |
 | One job per target: a target open on another job of the project is not given out | always | `TargetAssignments.next` |
+| A target a job executed is not given to that job again while the checker lists it for the same reason | always | `TargetAssignments.next` |
+| A target a job of the run executed is held from the other jobs until the checker has taken the inputs of that act (an input that never arrived holds it only while its job is active) | always | `TargetAssignments.next` |
+| An agent that makes this many acts in a row for something else gives its target back, skipped as `not_attempted` | 6 acts | `ASSIGNMENT_PATIENCE` |
 | Diversity brake (built-in checker): an area above this share of the agent's steps is not a target | 25 % after 20 steps | `DEFAULT_FRONTIER.brake_share`, `brake_min_steps` |
 | Area names: "Task" and "Tasks" (case, plural "s") count as one area for the brake and the run metrics | always | `areaKey`, `mergeAreas` |
 | Missions are never assigned targets: the mission decides where the agent goes | mission jobs | `TargetAssignments.next` |
@@ -57,7 +60,7 @@ On a run the engine checks, the targets left for a job come from the engine (`PO
 | Nothing left (a known empty list) | Stays unassigned, shown as "nothing left" |
 | Unknown (the checker cannot say) | Stays unassigned, shown as "unknown" with the checker's reason |
 
-Each assignment ends `executed` (the brain set `for_assignment` on an act and it landed) or `skipped` (with the brain's reason), or stays open when the job ends. Run metrics report `assignments.follow_rate` = executed / (executed + skipped) ([settings.md](settings.md#run-metrics)).
+Each assignment ends `executed` (the brain set `for_assignment` on an act and it landed) or `skipped` (with a reason code and the brain's reason), or stays open when the job ends. An act without the flag, such as the way to the target's screen, leaves the assignment open. The reason codes are `no_route`, `not_visible`, `blocked_by_layer`, `not_a_control`, `needs_data`, `app_blank` and `other`, chosen by the brain with `skip_target`, and `not_attempted`, written by the agent when the brain kept acting on other things. Run metrics report `assignments.follow_rate` = executed / (executed + skipped) ([settings.md](settings.md#run-metrics)).
 
 ## Run steering metrics
 
@@ -77,5 +80,5 @@ curl -s -H "authorization: Bearer <API_TOKEN>" "<CONTROL_URL>/api/v1/runs/<RUN_I
 | Symptom | Fix |
 |---|---|
 | A job is never assigned | Look at the job's target state on the run page. "Unknown" names why the checker cannot say; "nothing left" means every element was tried, or the describe calls don't list `elements`. An agent older than the control's assignment frames does not ask at all. |
-| The same assignment stays open after acts on its element | The acts did not carry `for_assignment: true`, or did not land. Only an act with the flag that lands executes the assignment; the brain can also call `skip_target(reason)`. |
-| Many skips | Read the skip reasons in the `assignments` table (`reason_code`, `result_json`): targets that are gone, need data, or sit behind a dialog point at a stale map or a ranking problem. |
+| The same assignment stays open after acts on its element | The acts did not carry `for_assignment: true`, or did not land. Only an act with the flag that lands executes the assignment; the brain can also call `skip_target(reason_code, reason)`. After 6 acts in a row without the flag the agent gives the target back (`not_attempted`). |
+| Many skips | Read the skip reasons in the `assignments` table (`reason_code`, `result_json`): targets that are gone, need data, or sit behind a dialog point at a stale map or a ranking problem; `no_route` and `not_attempted` say the agents do not reach their targets. |

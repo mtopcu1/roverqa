@@ -97,9 +97,13 @@ describe('element outcomes and broken edges', () => {
 });
 
 describe('steering shapes', () => {
-  it('MCP tools expose skip_target (a reason is required) and checklist; no shortlist tools', () => {
-    expect(MCP_TOOLS.skip_target.input.parse({ reason: 'not on the screen' }).reason).toBe('not on the screen');
-    expect(() => MCP_TOOLS.skip_target.input.parse({})).toThrow();
+  it('MCP tools expose skip_target (a reason code and a reason are required) and checklist; no shortlist tools', () => {
+    const said = { reason_code: 'not_visible', reason: 'not on the screen' };
+    expect(MCP_TOOLS.skip_target.input.parse(said)).toEqual(said);
+    expect(() => MCP_TOOLS.skip_target.input.parse({ reason: 'not on the screen' })).toThrow();
+    expect(() => MCP_TOOLS.skip_target.input.parse({ reason_code: 'not_visible' })).toThrow();
+    // The code the agent writes by itself is not one a brain can say.
+    expect(() => MCP_TOOLS.skip_target.input.parse({ reason_code: 'not_attempted', reason: 'x' })).toThrow();
     expect(Object.keys(MCP_TOOLS)).not.toContain('shortlist');
     expect(Object.keys(MCP_TOOLS)).not.toContain('pick_target');
     expect(

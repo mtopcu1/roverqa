@@ -91,6 +91,13 @@ export const Assignment = named('Assignment', z.object({ id: AssignmentId, job_i
 export type Assignment = z.infer<typeof Assignment>;
 
 /**
+ * How many acts in a row an agent may make for something else while its assignment is open. The way to a target and
+ * the form around it fit in well; an agent that goes past it is not on its way, and the target goes back
+ * (`not_attempted`).
+ */
+export const ASSIGNMENT_PATIENCE = 6;
+
+/**
  * Why an agent did not execute an assignment.
  * - `no_route`: it found no way to the screen of the target.
  * - `not_visible`: it reached the screen and the element was not there.
@@ -98,6 +105,8 @@ export type Assignment = z.infer<typeof Assignment>;
  * - `not_a_control`: the element is not something to act on.
  * - `needs_data`: acting on it needs data the agent does not have.
  * - `app_blank`: the app showed nothing.
+ * - `not_attempted`: the agent kept acting on other things and never tried it. Written by the agent itself, never
+ *   chosen by the brain.
  * - `other`: none of these; `said` tells.
  */
 export const ASSIGNMENT_SKIP_REASONS = [
@@ -107,8 +116,15 @@ export const ASSIGNMENT_SKIP_REASONS = [
   'not_a_control',
   'needs_data',
   'app_blank',
+  'not_attempted',
   'other',
 ] as const;
+export const AssignmentSkipReason = named('AssignmentSkipReason', z.enum(ASSIGNMENT_SKIP_REASONS));
+export type AssignmentSkipReason = z.infer<typeof AssignmentSkipReason>;
+
+/** The reasons a brain can give with skip_target: every code but the one the agent writes by itself. */
+export const SaidSkipReason = AssignmentSkipReason.exclude(['not_attempted']);
+export type SaidSkipReason = z.infer<typeof SaidSkipReason>;
 
 /** What came of an assignment: the inputs that executed it, or a skip with a reason code a machine can group on. */
 export const AssignmentResult = named(
@@ -119,7 +135,7 @@ export const AssignmentResult = named(
       z.object({ type: z.literal('executed'), input_ids: z.array(InputId).min(1) }),
       z.object({
         type: z.literal('skipped'),
-        reason_code: z.enum(ASSIGNMENT_SKIP_REASONS),
+        reason_code: AssignmentSkipReason,
         /** The agent's words. For people. */
         said: z.string().min(1).max(4000).optional(),
       }),

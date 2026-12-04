@@ -18,7 +18,7 @@ flowchart LR
 | Step | Who decides | What happens |
 |---|---|---|
 | assignment | control | One target (an element of a screen) that the checker of the job says is left, in every `act()` result. The agent asks for it (`assignment.request`) and reports what it did (`assignment.result`). One job per target is applied in control. |
-| `skip_target(reason)` | Claude | Skip the target with the concrete reason; control logs it as given and the agent asks for the next. |
+| `skip_target(reason_code, reason)` | Claude | Skip the target with the code of the reason and the concrete reason; control stores both as given and the agent asks for the next. |
 | route | Claude asks, agent replays | `route_to(screen)` replays the known path to the target's screen from memory; after a skip the agent replays it to the next target without being asked (see [Routes](#routes)). |
 | `checklist()` | agent | Untried elements, untried input classes, Escape/Back, double-click, unscrolled parts. |
 | `act()` | Claude, checked by the agent | One interaction plus its immediate follow-up. The agent checks the effect (see [Act-outcome check](#act-outcome-check)). |
