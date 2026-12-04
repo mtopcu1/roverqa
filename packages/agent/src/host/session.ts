@@ -301,7 +301,7 @@ export class SessionHost {
       case 'route_to':
         return this.routeTo((args as McpToolInput<'route_to'>).screen_id);
       case 'skip_target':
-        return this.skipTarget((args as McpToolInput<'skip_target'>).reason);
+        return this.skipTarget(args as McpToolInput<'skip_target'>);
       case 'checklist':
         return this.checklist();
       case 'recall':
@@ -1006,8 +1006,8 @@ export class SessionHost {
    * The brain's skip_target(reason): the skip goes to control as the brain said it, as the result of the assignment,
    * and the next assignment is asked for. The answer has it with the checklist of the screen the agent is on.
    */
-  async skipTarget(reason: string): Promise<McpToolOutput<'skip_target'>> {
-    await this.steering.skip(reason);
+  async skipTarget(said: McpToolInput<'skip_target'>): Promise<McpToolOutput<'skip_target'>> {
+    await this.steering.skip(said.reason, said.reason_code);
     const screen = await this.currentView();
     const checklist = await this.checklist();
     return { assignment: this.steering.view() ?? freeView(), route: null, screen, checklist };

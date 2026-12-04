@@ -42,6 +42,7 @@ describe('a blocked job always carries a reason from the shared list, and a skip
       'not_a_control',
       'needs_data',
       'app_blank',
+      'not_attempted',
       'other',
     ]);
   });

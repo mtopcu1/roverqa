@@ -4,9 +4,21 @@
 // an agent gets a target: control asks the checker of the job, whichever checker that is.
 //
 // Nothing is refused and no words are matched: an act is for the assignment only when the brain says so with the act
-// (`for_assignment`), and a skip is sent on as the brain said it. Screenshots and the arrival checklist stay with the
-// session host.
-import type { Assignment, AssignmentId, AssignmentResult, AssignmentView, ElementId, InputId, Known } from '@roverqa/shared';
+// (`for_assignment`), and a skip is sent on as the brain said it, with the reason code the brain chose. An act that is
+// not for the assignment (the way to its screen, a form to finish) leaves it open. Only an agent that keeps acting
+// without ever trying it gives the target back (shared `ASSIGNMENT_PATIENCE`), so that another job can get it. Screenshots
+// and the arrival checklist stay with the session host.
+import {
+  ASSIGNMENT_PATIENCE,
+  type Assignment,
+  type AssignmentId,
+  type AssignmentResult,
+  type AssignmentSkipReason,
+  type AssignmentView,
+  type ElementId,
+  type InputId,
+  type Known,
+} from '@roverqa/shared';
 import { field } from '../vision/infra.js';
 import type { ControlLink } from './link.js';
 
@@ -37,6 +49,8 @@ const WHY: Record<Assignment['target']['why']['type'], string> = {
 /** The assignments of one job, one at a time. Every assignment that was taken gets exactly one answer. */
 export class Assignments {
   private open: Assignment | null = null;
+  /** Acts with inputs made for something else since the open assignment was taken. */
+  private others = 0;
   /** Taken since the brain last saw it. */
   private fresh = false;
 
@@ -54,6 +68,7 @@ export class Assignments {
       return null;
     });
     this.fresh = this.open !== null;
+    this.others = 0;
   }
 
   /** The ids an act copies when it is made for the open assignment. Null: the act is not for an assignment. */
@@ -63,20 +78,26 @@ export class Assignments {
   }
 
   /**
-   * An act of the brain ran. Made for the assignment: executed with its inputs. Not for it: the agent did something
-   * else, and the assignment is skipped. An act that made no input did nothing: the assignment stays open.
+   * An act of the brain ran. Made for the assignment: executed with its inputs. Not for it: the assignment stays
+   * open, the agent may be on its way. After `ASSIGNMENT_PATIENCE` such acts in a row the agent is not trying it:
+   * skipped as `not_attempted`. An act that made no input did nothing and counts for neither.
    */
   async acted(declared: boolean, inputIds: readonly InputId[]): Promise<void> {
     if (this.open && inputIds.length > 0) {
       if (declared) this.answer({ type: 'executed', input_ids: [...inputIds] });
-      else this.answer({ type: 'skipped', reason_code: 'other', said: 'the agent made an act that was not for the assignment' });
+      else if (++this.others >= ASSIGNMENT_PATIENCE)
+        this.answer({
+          type: 'skipped',
+          reason_code: 'not_attempted',
+          said: `the agent made ${this.others} acts for something else and none for the assignment`,
+        });
     }
     await this.take();
   }
 
-  /** The brain skips the assignment in its own words. The code is `other`: the agent reads no reason out of words. */
-  async skip(said: string): Promise<void> {
-    if (this.open) this.answer({ type: 'skipped', reason_code: 'other', said: said.slice(0, 4000) });
+  /** The brain skips the assignment: the code it chose and its words, as it gave them. The agent reads no reason out of words. */
+  async skip(said: string, code: AssignmentSkipReason): Promise<void> {
+    if (this.open) this.answer({ type: 'skipped', reason_code: code, said: said.slice(0, 4000) });
     await this.take();
   }
 

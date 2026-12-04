@@ -24,7 +24,7 @@ import type { z } from 'zod';
 import type { CheckerHost } from '../checker/host.js';
 import type { Db } from '../db/migrate.js';
 import { readProject } from '../store/projects.js';
-import { all, jobFromRow, one, type RowOf } from '../store/rows.js';
+import { all, fromJson, jobFromRow, one, type RowOf } from '../store/rows.js';
 import type { Clock } from '../util/clock.js';
 import { notFound } from '../util/errors.js';
 import { agentFrames } from '../ws/records.js';
@@ -453,6 +453,9 @@ export class Steering {
 // ---------------------------------------------------------------------------------------------------------------------
 // Assignment on known targets
 
+/** A target as it was offered: its id and the reason it was listed for. */
+const asOffered = (t: Target): string => `${JSON.stringify(t.why)} ${t.id}`;
+
 /** Targets asked of the checker per request: enough to find one no other job holds. */
 export const TARGETS_ASKED = 20;
 
@@ -508,7 +511,8 @@ export class TargetAssignments {
     // The agent asked twice while the checker answered: the first answer opened one.
     const meanwhile = store.assignments.openOf(job.job_id);
     if (meanwhile) return meanwhile.assignment;
-    const target = answer.value.find((t) => !this.taken(job).has(t.id));
+    const taken = this.taken(job);
+    const target = answer.value.find((t) => !taken.ids.has(t.id) && !taken.offered.has(asOffered(t)));
     if (!target) return undefined;
     const assignment: Assignment = { id: newRecordId('assignment'), job_id: JobId.parse(job.job_id), target };
     store.assignments.open(assignment, { project_id: job.project_id, run_id: job.run_id }, now);
@@ -516,20 +520,42 @@ export class TargetAssignments {
   }
 
   /**
-   * Targets this job does not get: the ones open on another job of the project (one job per target), and the ones
-   * this job skipped (the checker learns what was tried from the records, not that a target was skipped).
+   * Targets this job does not get, by target id:
+   * - the ones open on another job of the project (one job per target);
+   * - the ones this job skipped (the checker learns what was tried from the records, not that a target was skipped);
+   * - the ones a job of this run executed while the checker has not taken the inputs of that act yet. The checker
+   *   still lists such a target because it has not read the records, not because something is left: control forwards
+   *   them and knows how far it got. An input that never arrived holds its target only while its job is active.
+   * And by target as offered (id and why): the ones this job executed itself. A checker that lists such a target
+   * again for the same reason could not read the act as a try; the same agent trying it again adds nothing.
    */
-  private taken(job: AssignedJob): Set<string> {
-    return new Set(
-      all<{ target_id: string }>(
-        this.d.db,
-        `SELECT target_id FROM assignments
-          WHERE project_id = ? AND ((result IS NULL AND job_id != ?) OR (job_id = ? AND result = 'skipped'))`,
-        job.project_id,
-        job.job_id,
-        job.job_id,
-      ).map((r) => r.target_id),
-    );
+  private taken(job: AssignedJob): { ids: Set<string>; offered: Set<string> } {
+    const { db } = this.d;
+    const held = all<{ target_id: string }>(
+      db,
+      `SELECT target_id FROM assignments
+        WHERE project_id = ? AND ((result IS NULL AND job_id != ?) OR (job_id = ? AND result = 'skipped'))
+       UNION
+       SELECT a.target_id FROM assignments a JOIN jobs j ON j.id = a.job_id, json_each(a.result_json, '$.result.input_ids') i
+        WHERE a.project_id = ? AND a.run_id IS ? AND a.result = 'executed'
+          AND COALESCE(
+                (SELECT s.checker = 'engine' AND r.record_no > s.forwarded_no
+                   FROM stream_records r JOIN record_streams s ON s.stream = r.stream
+                  WHERE r.type = 'input' AND r.record_id = i.value),
+                j.status IN (${ACTIVE_JOB_STATUSES.map(() => '?').join(',')}))`,
+      job.project_id,
+      job.job_id,
+      job.job_id,
+      job.project_id,
+      job.run_id,
+      ...ACTIVE_JOB_STATUSES,
+    ).map((r) => r.target_id);
+    const own = all<{ target_json: string }>(
+      db,
+      "SELECT target_json FROM assignments WHERE job_id = ? AND result = 'executed'",
+      job.job_id,
+    ).map((r) => asOffered(fromJson<Target>(r.target_json)));
+    return { ids: new Set(held), offered: new Set(own) };
   }
 
   /** Where the job stands, from what is stored: its open assignment, else the checker's last answer. */

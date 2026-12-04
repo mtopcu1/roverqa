@@ -18,6 +18,7 @@ interface Row {
   job_id: string;
   target_id: string;
   result: string | null;
+  reason_code: string | null;
 }
 interface RunningControl {
   url: string;
@@ -142,10 +143,38 @@ describe('an agent on an engine run gets its target from the checker’s targets
     ]);
 
     // A skip is a result too, in the brain's words.
-    await c.assignments.skip('the Export button is not on the screen');
+    await c.assignments.skip('the Export button is not on the screen', 'not_visible');
     await until(() => c.outbox.pendingCount === 0);
     expect(c.rows('assignments')[1]).toMatchObject({ target_id: 'tgt:export', result: 'skipped' });
     expect(c.assignments.view()).toBeNull();
+  });
+
+  it('an executed target is not offered again while the engine still lists it (W06)', async () => {
+    const c = await engineRun();
+    // The engine keeps its list as it is: it has not read the input of the act yet.
+    c.engine.targets.set(PROJECT, left('tgt:save', 'tgt:export'));
+    await c.assignments.take();
+    await c.assignments.acted(true, [newRecordId('input')]);
+    await until(() => c.outbox.pendingCount === 0);
+    expect(c.rows('assignments')).toMatchObject([
+      { target_id: 'tgt:save', result: 'executed' },
+      { target_id: 'tgt:export', result: null },
+    ]);
+  });
+
+  it('an act on the way that is not for the assignment leaves it open, and a skip stores the code the brain gave (W06)', async () => {
+    const c = await engineRun();
+    c.engine.targets.set(PROJECT, left('tgt:save'));
+    await c.assignments.take();
+    // A navigation act without the flag: the assignment stays open, nothing is answered.
+    await c.assignments.acted(false, [newRecordId('input')]);
+    await until(() => c.outbox.pendingCount === 0);
+    expect(c.rows('assignments')).toMatchObject([{ target_id: 'tgt:save', result: null }]);
+    expect(c.assignments.view()).toMatchObject({ kind: 'assigned' });
+
+    await c.assignments.skip('the Save button is not on the screen', 'not_visible');
+    await until(() => c.outbox.pendingCount === 0);
+    expect(c.rows('assignments')).toMatchObject([{ target_id: 'tgt:save', result: 'skipped', reason_code: 'not_visible' }]);
   });
 
   it('there is no other assignment path: no steering RPC in the contract, and none named in the agent or control', () => {

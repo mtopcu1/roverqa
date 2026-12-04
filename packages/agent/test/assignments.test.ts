@@ -4,6 +4,7 @@
 // An act is for the assignment only when the brain says so with the act. Nothing here reads the words of an instruction.
 // Each case names the general class of behaviour it covers. Fake hands and a mocked vision stand in for the browser.
 import {
+  ASSIGNMENT_PATIENCE,
   Assignment,
   AssignmentResult,
   type ElementId,
@@ -153,7 +154,7 @@ async function session(list: Assignment[], plan: { devices: SubStep[]; after: Bu
 const press = (said: string) => ({ devices: [action('Tap', said)], after: SCREENS.detail });
 
 describe('an agent that does something other than its assignment', () => {
-  it('answers skipped, and its inputs carry no assignment', async () => {
+  it('leaves the assignment open (it may be on its way), and its inputs carry no assignment', async () => {
     const a = assignment('Archive');
     const { host, assignments, inputs, acts, link } = await session([a], [press('Settings link')]);
     const out = await host.call('act', { instruction: 'click the Settings link' });
@@ -162,11 +163,10 @@ describe('an agent that does something other than its assignment', () => {
     expect(inputs()).toHaveLength(1);
     expect(inputs()[0]!.target).not.toHaveProperty('element_id');
     expect(acts()[0]).not.toHaveProperty('assignment_id');
-    expect(assignments.results).toEqual([
-      { assignment_id: a.id, result: { type: 'skipped', reason_code: 'other', said: expect.any(String) } },
-    ]);
-    // Asked of control through the one request: once at the first act, once after the answer.
-    expect(link.asked).toBe(2);
+    expect(assignments.results).toEqual([]);
+    expect(out.assignment).toMatchObject({ status: 'pending', element: { label: 'Archive' } });
+    // Asked of control once: the assignment is still the open one.
+    expect(link.asked).toBe(1);
   });
 
   it('is not judged by its words: an instruction that names the target is still not for it', async () => {
@@ -174,7 +174,15 @@ describe('an agent that does something other than its assignment', () => {
     const { host, assignments, inputs } = await session([a], [press('Archive button')]);
     await host.call('act', { instruction: 'click the Archive button' });
     expect(inputs()[0]!.target).not.toHaveProperty('element_id');
-    expect(assignments.results[0]).toMatchObject({ result: { type: 'skipped', reason_code: 'other' } });
+    expect(assignments.results).toEqual([]);
+  });
+
+  it('can still execute it after acts on the way', async () => {
+    const a = assignment('Archive');
+    const { host, assignments, inputs } = await session([a], [press('Settings link'), press('Archive button')]);
+    await host.call('act', { instruction: 'click the Settings link' });
+    await host.call('act', { instruction: 'click the Archive button', for_assignment: true });
+    expect(assignments.results).toEqual([{ assignment_id: a.id, result: { type: 'executed', input_ids: [inputs()[1]!.id] } }]);
   });
 });
 
@@ -203,13 +211,29 @@ describe('an agent that carries out its assignment', () => {
     const a = assignment('Title');
     const { host, assignments, inputs } = await session(
       [a],
-      [{ devices: [action('Input', 'Title field', { typed_text: 'abc' }), action('Tap', 'Save button')], after: SCREENS.detail }],
+      [
+        {
+          devices: [action('Input', 'Title field', { typed_text: 'abc' }), action('Tap', 'Save button', { center: [300, 200] })],
+          after: SCREENS.detail,
+        },
+      ],
     );
     await host.call('act', { instruction: 'type abc into Title and click Save', for_assignment: true });
     const made = inputs();
     expect(made).toHaveLength(2);
     for (const i of made) expect(i.target.element_id).toMatchObject({ known: false, reason: 'ambiguous' });
     expect(assignments.results[0]).toMatchObject({ result: { type: 'executed', input_ids: made.map((i) => i.id) } });
+  });
+
+  it('inputs on one place of the screen (a click into a field, then the text typed there) are on the one element', async () => {
+    const a = assignment('Title');
+    const { host, inputs } = await session(
+      [a],
+      [{ devices: [action('Tap', 'Title field'), action('Input', 'Title field', { typed_text: 'abc' })], after: SCREENS.detail }],
+    );
+    await host.call('act', { instruction: 'type abc into Title', for_assignment: true });
+    expect(inputs()).toHaveLength(2);
+    for (const i of inputs()) expect(i.target.element_id).toEqual(a.target.element.element_id);
   });
 
   it('an input that is on no place of the screen (a key) carries no element id', async () => {
@@ -234,18 +258,20 @@ describe('an agent that carries out its assignment', () => {
 });
 
 describe('a skip of the brain', () => {
-  it('is answered as skipped with its words, and the next assignment is taken', async () => {
+  it('is answered as skipped with its code and its words, and the next assignment is taken', async () => {
     const a = assignment('Archive');
     const next = assignment('Export');
-    const { host, assignments } = await session([a, next], [press('Settings link')]);
-    await host.call('act', { instruction: 'click the Settings link' });
-    expect(assignments.results).toHaveLength(1);
-    const out = await host.call('skip_target', { reason: 'the Export button is not on the screen' });
-    expect(out.assignment).toMatchObject({ kind: 'free' });
-    expect(assignments.results[1]).toEqual({
-      assignment_id: next.id,
-      result: { type: 'skipped', reason_code: 'other', said: 'the Export button is not on the screen' },
-    });
+    const { host, assignments } = await session([a, next], []);
+    const out = await host.call('skip_target', { reason_code: 'not_visible', reason: 'the Archive button is not on the screen' });
+    expect(out.assignment).toMatchObject({ kind: 'assigned', element: { label: 'Export' } });
+    expect(assignments.results).toEqual([
+      { assignment_id: a.id, result: { type: 'skipped', reason_code: 'not_visible', said: 'the Archive button is not on the screen' } },
+    ]);
+  });
+
+  it('cannot say the code the agent writes by itself', async () => {
+    const { host } = await session([assignment('Archive')], []);
+    await expect(host.call('skip_target', { reason_code: 'not_attempted', reason: 'x' } as never)).rejects.toThrow();
   });
 });
 
@@ -259,12 +285,29 @@ describe('the assignments of a job (Assignments)', () => {
     expect(p.asked).toBe(1);
     const input = newRecordId('input');
     await as.acted(true, [input]);
-    await as.acted(false, [newRecordId('input')]);
-    await as.acted(false, [newRecordId('input')]);
+    await as.skip('nothing there', 'app_blank');
+    await as.skip('nothing there', 'app_blank');
     expect(p.results.map((r) => [r.assignment_id, r.result.type])).toEqual([
       [a.id, 'executed'],
       [b.id, 'skipped'],
     ]);
+  });
+
+  it('an agent that keeps acting on other things gives the target back: skipped as not_attempted, once', async () => {
+    const [a, b] = [assignment('Archive'), assignment('Export')];
+    const p = port([a, b]);
+    const as = new Assignments(p, () => {});
+    await as.take();
+    for (let i = 1; i < ASSIGNMENT_PATIENCE; i++) await as.acted(false, [newRecordId('input')]);
+    expect(p.results).toEqual([]);
+    await as.acted(false, [newRecordId('input')]);
+    expect(p.results).toEqual([
+      { assignment_id: a.id, result: { type: 'skipped', reason_code: 'not_attempted', said: expect.any(String) } },
+    ]);
+    // The count starts again with the next assignment.
+    await as.acted(false, [newRecordId('input')]);
+    expect(p.results).toHaveLength(1);
+    expect(as.label).toBe('Export');
   });
 
   it('the ids to copy are given only for an act the brain said is for the assignment', async () => {
