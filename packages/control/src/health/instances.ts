@@ -25,6 +25,7 @@ import {
   appInstances,
   appHealthKey as appKey,
   type InfraError,
+  isTerminalJobStatus,
   type Job,
   known,
   type Logger,
@@ -57,6 +58,13 @@ export const AGENT_CHECK_FAILED = {
 const ACTIVE_SQL = "('assigned', 'starting', 'running', 'paused')";
 
 type Check = AppHealth['check'];
+
+/** One failed check of a job's instance, as it is kept here. */
+export interface InstanceFailure {
+  check: Check;
+  detail: string;
+  at: string;
+}
 /** The check a stored failure names. */
 const checkOf = (kind: string): Check => (kind === 'start_screen' ? 'start_screen' : 'reachable');
 type FailureRow = RowOf<'app_health_failures'>;
@@ -108,6 +116,9 @@ const isUnhealthy = (c: AppHealth): boolean => c.result.known && c.result.value 
 
 export class InstanceHealth {
   constructor(private readonly d: InstanceHealthDeps) {}
+
+  /** Called when an instance fails a check (the Health page's app row, health/service.ts). */
+  onFailure?: (job: Job, failure: InstanceFailure) => void;
 
   /** Control's wiring hook (checker/host.ts): the agents' `app.health` frames come here once they are stored. */
   register(host: Pick<CheckerHost, 'checkers'>): void {
@@ -206,7 +217,8 @@ export class InstanceHealth {
    * failure is what decides, not how the agent ended it. A check that could not say (an unknown result) is no failure.
    */
   agentCheck(job: Job, health: AppHealth): void {
-    if (health.reporter !== 'agent' || !isUnhealthy(health)) return;
+    // A check of a job that ended already decides nothing more: the next job on the instance makes its own.
+    if (health.reporter !== 'agent' || !isUnhealthy(health) || isTerminalJobStatus(job.status)) return;
     const key = appHealthKey(job);
     // The reach failed and then the start screen too, or the same check said so twice: one failure per instance.
     const open = this.rows(job.id).some((r) => r.app_instance === key && r.accepted === 0 && r.closed_at === null);
@@ -371,6 +383,7 @@ export class InstanceHealth {
       );
     const row = one<FailureRow>(this.d.db, 'SELECT * FROM app_health_failures WHERE job_id = ? AND n = ?', job.id, n);
     if (!row) throw new Error('the failure was not stored');
+    this.onFailure?.(job, { check: f.check, detail: f.detail, at });
     return row;
   }
 

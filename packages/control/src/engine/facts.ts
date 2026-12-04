@@ -152,10 +152,15 @@ export class RecordForwarder {
     let again = false;
     for (const s of this.d.store.records.streamsOfJob(job.id)) {
       if (s.checker !== 'engine' || streamInstance(this.d.store, job, s.stream).key !== key) continue;
-      if (this.d.store.records.forwardAgain(s.stream)) again = true;
+      // A batch of the stream is on its way with the older health: its last record goes once more when it has landed.
+      if (this.inFlight.has(s.stream)) this.inFlight.set(s.stream, true);
+      else if (this.d.store.records.forwardAgain(s.stream)) again = true;
     }
     if (again) this.kick();
   }
+
+  /** The streams with a batch at the engine right now; true when the health of one changed meanwhile. */
+  private readonly inFlight = new Map<string, boolean>();
 
   /** Start a round in the background; when one runs, one more follows it, so a record stored meanwhile is not left out. */
   kick(): void {
@@ -197,9 +202,12 @@ export class RecordForwarder {
       const batch = records.pending(stream.stream, ENGINE_MAX_RECORDS_PER_BATCH);
       const last = batch.at(-1);
       if (!last) return null;
+      this.inFlight.set(stream.stream, false);
       try {
         const res = await this.d.engine.ingestRecords(this.outgoing(app, batch));
         records.markForwarded(stream.stream, last.record_no);
+        // The health changed while the batch was on its way: the next turn of the loop sends the last record again.
+        if (this.inFlight.get(stream.stream)) records.forwardAgain(stream.stream);
         for (const s of res.start_screens) records.setStartScreen(s.stream, s.start_screen);
         r.sent += res.accepted;
         r.duplicates += res.duplicates;
@@ -213,6 +221,8 @@ export class RecordForwarder {
           e instanceof EngineCallError ? { transient: e.transient, message: e.message } : { transient: false, message: errorMessage(e) };
         records.markForwardFailed(stream.stream, why.message, this.d.clock.now().toISOString());
         return why;
+      } finally {
+        this.inFlight.delete(stream.stream);
       }
     }
   }

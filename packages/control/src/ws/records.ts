@@ -193,9 +193,9 @@ export class RecordFrames {
       result: value,
       kept,
     });
-    // What the instance's records say of it changed: the newest check is another, or says something else.
+    // What the instance's records say of it changed: the newest check says something else than the one before.
     const now = this.d.store.appHealth.of(key)[0];
-    const changed = kept && (!was || was.check !== now?.check || JSON.stringify(was.result) !== JSON.stringify(now?.result));
+    const changed = kept && (!was || JSON.stringify(was.result) !== JSON.stringify(now?.result));
     if (changed) this.d.forwarder?.healthChanged(jobId, key);
     await this.frames.get('appHealth')?.(this.job(agentId, jobId), health);
   }

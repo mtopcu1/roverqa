@@ -23,12 +23,16 @@ type PayloadOf<T extends AgentMessage['type']> = Extract<AgentMessage, { type: T
 let srv: Srv | null = null;
 const agents: FakeAgent[] = [];
 afterEach(async () => {
+  slowEngine = null;
   for (const a of agents.splice(0)) await a.close();
   await srv?.cleanup();
   srv = null;
 });
 
 /** A running control with an agent that holds one job of a run that just started. */
+/** Set: every call to the engine waits for it first (a slow engine). */
+let slowEngine: Promise<void> | null = null;
+
 async function running(engine: FakeRecordEngine | null) {
   const logs: Log[] = [];
   const s = await serverControl({
@@ -37,7 +41,10 @@ async function running(engine: FakeRecordEngine | null) {
       ? {
           config: recordEngineConfig(engine),
           env: { ROVERQA_TEST_ENGINE_TOKEN: engine.token },
-          fetch: (url: string | URL | Request, init?: RequestInit) => engine.fetch(String(url), init ?? {}),
+          fetch: async (url: string | URL | Request, init?: RequestInit) => {
+            await slowEngine;
+            return engine.fetch(String(url), init ?? {});
+          },
         }
       : {}),
   });
@@ -223,6 +230,27 @@ describe('records pass through control in order', () => {
     expect(again.flatMap((b) => b.map((r) => [r.record_no, healthOf(r)]))).toEqual([[1, 'unhealthy']]);
     expect(engine.records).toHaveLength(2);
     // The same check again changes nothing: nothing is sent for it.
+    expect(c.records.waiting()).toBe(0);
+  });
+
+  it('a check that arrives while the last record of a stream is at the engine is not lost: the record goes once more, with it', async () => {
+    const engine = new FakeRecordEngine();
+    const c = await running(engine);
+    // The engine is slow: the stream's one record, with nobody's check yet, is on its way to it.
+    let release = () => {};
+    slowEngine = new Promise<void>((r) => {
+      release = r;
+    });
+    await sendRecords(c.agent, c.jobId, [streamOf().input(0)]);
+    const blank = health('unhealthy', { check: 'start_screen', reporter: 'agent', at: '2026-12-01T10:00:01.000Z' });
+    await c.agent.acked(send(c.agent, 'app.health', { job_id: c.jobId, health: blank }));
+    expect(engine.batches).toHaveLength(0);
+    slowEngine = null;
+    release();
+    for (let i = 0; i < 20 && (c.records.waiting() > 0 || engine.batches.length < 2); i++) await c.records.flush();
+    // The record as it left, then once more with the check that landed meanwhile; the engine has the record once.
+    expect(engine.batches.map((b) => b.map((r) => [r.record_no, healthOf(r)]))).toEqual([[[0, 'unknown']], [[0, 'unhealthy']]]);
+    expect(engine.records).toHaveLength(1);
     expect(c.records.waiting()).toBe(0);
   });
 

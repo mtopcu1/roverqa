@@ -10,6 +10,7 @@ import { ManualClock } from '../src/util/clock.js';
 import { serverControl } from './helpers/control.js';
 import { fixtures } from './helpers/env.js';
 import { FakeSupervisor, joinHost } from './helpers/fake-supervisor.js';
+import { health } from './helpers/records.js';
 
 const IMAGE = 'registry.example.com/sample-app-rover:1.0.0';
 const KEY = 'net:http://localhost:3000';
@@ -304,26 +305,19 @@ describe('hosts report the app health', () => {
     expect(start.payload.agents[0]!.app).toMatchObject({ key: KEY, inside_agent: false });
   });
 
-  it('an agent that cannot reach the app at job start turns its row red', async () => {
+  it('an agent whose check of the app at job start fails turns its row red; how its job ended does not', async () => {
     const { ctl } = await connected(['app_health']);
     await ctl.health.run(null, false);
-    const job = { ...fixtures().jobs[0]!, status: 'blocked' as const, agent_id: null };
-    ctl.bus.publish('prj_taskboard', {
-      type: 'job.updated',
-      job: {
-        ...job,
-        infra_error: {
-          service: 'app',
-          kind: 'network',
-          http_status: null,
-          provider_message: 'ECONNREFUSED',
-          endpoint: 'http://localhost:3000/',
-          retry_at: null,
-          at: new Date().toISOString(),
-        },
-      },
-    });
+    const job = { ...fixtures().jobs[0]!, status: 'running' as const, agent_id: null, run_id: null };
+    ctl.store.putJob(job);
+    // The agent's words on its job's end are not a check: a blocked job alone leaves the row as it was.
+    ctl.bus.publish('prj_taskboard', { type: 'job.updated', job: { ...job, status: 'blocked' } });
+    await ctl.health.run(null, false);
+    expect((await row(ctl)).status).toBe('unknown');
+    // The check that failed is what the row shows (health/instances.ts decides it).
+    ctl.appInstances.health.agentCheck(job, health('unhealthy', { reporter: 'agent', at: new Date().toISOString() }));
     await expect.poll(async () => (await row(ctl)).status).toBe('fail');
     expect((await row(ctl)).source).toMatchObject({ by: 'agent' });
+    expect((await row(ctl)).detail).toContain('the app did not answer the agent');
   });
 });

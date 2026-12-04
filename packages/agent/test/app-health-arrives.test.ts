@@ -200,7 +200,7 @@ describe('the agent’s check of its app at job start reaches control and the ch
       await until(() => c.outbox.pendingCount === 0);
       await until(() => c.srv.control.store.job(a.job.id).status === 'completed');
       // The job row names the instance the job ran on, when the project hands instances out.
-      expect(c.srv.control.store.job(a.job.id).app_instance).toEqual(mode.instance ? { id: 'default', url: appUrl } : null);
+      expect(c.srv.control.store.job(a.job.id).app_instance ?? null).toEqual(mode.instance ? { id: 'default', url: appUrl } : null);
 
       // Both checks of the agent are kept for the job's app, as sent: the app answered, and its start screen showed something.
       const rows = c.srv.control.db.prepare('SELECT * FROM app_instance_health ORDER BY check_kind').all() as HealthRow[];

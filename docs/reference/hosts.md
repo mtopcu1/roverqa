@@ -212,7 +212,7 @@ What control does with an unhealthy instance. The check is what decides: the age
 | Situation | What happens |
 |---|---|
 | A job's instance fails a check | The job goes back to the queue and starts again on a fresh instance. Its waiting reason names the instance and the check |
-| A host does not reach the instance | The instance shows on the Health row and is taken last when a job needs one. Nothing else: a running job stays on it, and its own agent's check decides |
+| A host does not reach the instance | The instance shows on the Health row and is taken last when a job needs one. A running job stays on it, and its own agent's check decides; the host's check is the health the checker hears with the job's next records, until a newer check |
 | Records the job sent from that instance | Discarded: nothing of them becomes a lead, and a lead that already reached the inbox is closed with reason `app_unhealthy` |
 | Two fresh instances in a row fail too (`FRESH_INSTANCES_TO_BLOCK`) | The job ends `blocked` with the check that failed. The other jobs of that run are not started again after a failed check |
 | Two instances in a row start on the same screen the project does not know | The app changed, not the instance: the second instance is healthy and the job goes on |
